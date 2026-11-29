@@ -180,15 +180,9 @@ def test_docstrings_use_no_sphinx_roles_or_grouped_parameters():
 
 
 def test_visualization_reference_documents_every_public_chart_function():
-    import ast
+    import fastmob_vis
 
-    init = ast.parse((ROOT / "fastmob-vis" / "fastmob_vis" / "__init__.py").read_text())
-    exported = {
-        element.value
-        for node in init.body
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "__all__" for t in node.targets)
-        for element in node.value.elts
-    }
+    exported = set(fastmob_vis.__all__)
     page = (DOCS / "reference" / "visualization.md").read_text(encoding="utf-8")
     documented = {target.rsplit(".", 1)[-1] for target in re.findall(r"^::: ([\w.]+)", page, re.MULTILINE)}
     # PALETTES is described in a table on the page; the two literature constants are listed in prose.
