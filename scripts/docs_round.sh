@@ -6,6 +6,6 @@ round="$1"; shift
 uv run --group docs zensical build --strict >/dev/null
 for p in "$@"; do
   name="$(echo "${p%/}" | tr / _)"; name="${name:-home}"
-  uv run --with playwright python scripts/capture_docs_pages.py "AI/docs_audit/runs/pages/r${round}" "$p" >/dev/null 2>&1
+  uv run --with playwright python scripts/capture_docs_pages.py "AI/docs_audit/runs/pages/r${round}" "$p" >/dev/null
   echo "captured $name r${round}"
 done
