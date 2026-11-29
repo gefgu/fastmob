@@ -47,7 +47,7 @@ env -u CONDA_PREFIX uv run maturin develop --release
 
 echo "==> Recording Scalene profile: $SCALENE_JSON"
 rm -f "$SCALENE_JSON" "$SCALENE_HTML" "$SCALENE_DIR/scalene-profile.html"
-uv run scalene run \
+uv run --no-sync scalene run \
     --memory \
     --profile-only "$SCALENE_SCOPE" \
     -o "$SCALENE_JSON" \
@@ -60,7 +60,7 @@ uv run scalene run \
 echo "==> Rendering Scalene HTML: $SCALENE_HTML"
 (
     cd "$SCALENE_DIR"
-    uv run scalene view --standalone "$(basename "$SCALENE_JSON")"
+    uv run --no-sync scalene view --standalone "$(basename "$SCALENE_JSON")"
     mv scalene-profile.html "$(basename "$SCALENE_HTML")"
 )
 
@@ -81,7 +81,7 @@ if [ -r /proc/sys/kernel/perf_event_paranoid ]; then
 fi
 
 rm -f "$SAMPLY_JSON"
-uv run samply record \
+uv run --no-sync samply record \
     --save-only \
     --rate "$RATE" \
     -o "$SAMPLY_JSON" \
@@ -99,4 +99,4 @@ echo "  Scalene HTML: $SCALENE_HTML"
 echo "  Samply JSON:  $SAMPLY_JSON"
 echo
 echo "Open Samply in the browser with:"
-echo "  uv run samply load $SAMPLY_JSON"
+echo "  uv run --no-sync samply load $SAMPLY_JSON"

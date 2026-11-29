@@ -23,11 +23,16 @@ PHASE="all"
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --phase) PHASE="$2"; shift 2 ;;
+        --phase) PHASE="${2:-}"; shift $(( $# > 1 ? 2 : 1 )) ;;
         --phase=*) PHASE="${1#*=}"; shift ;;
         *) echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
+
+case "$PHASE" in
+    all|fastmob|skmob|plots) ;;
+    *) echo "Unknown --phase '$PHASE' (expected: all, fastmob, skmob or plots)"; exit 1 ;;
+esac
 
 mkdir -p "$LOG_DIR"
 
@@ -77,6 +82,11 @@ if [ "$PHASE" = "all" ] || [ "$PHASE" = "fastmob" ]; then
     echo
     echo "==> Phase 0: Building fastmob._core in ${MAIN_VENV#$REPO_ROOT/} ..."
     run_job "build_fastmob_core" "$MAIN_VENV" "build" -m maturin develop --uv
+    if [ "${#FAILURES[@]}" -gt 0 ]; then
+        echo "==> Build failed; not running benchmarks against a stale extension."
+        printf '    - %s\n' "${FAILURES[@]}"
+        exit 1
+    fi
 fi
 
 # ── Phase 1: fastmob benchmarks (always fresh) ────────────────────────────────
