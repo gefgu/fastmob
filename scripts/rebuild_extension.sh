@@ -6,10 +6,10 @@
 # pip inside that environment with ensurepip.
 #
 # Usage:
-#   bash scripts/update_skmob.sh                 # update .venv
-#   bash scripts/update_skmob.sh .venv
-#   bash scripts/update_skmob.sh .venv-skmob
-#   bash scripts/update_skmob.sh --env .venv-skmob
+#   bash scripts/rebuild_extension.sh                 # update .venv
+#   bash scripts/rebuild_extension.sh .venv
+#   bash scripts/rebuild_extension.sh .venv-skmob
+#   bash scripts/rebuild_extension.sh --env .venv-skmob
 
 set -euo pipefail
 

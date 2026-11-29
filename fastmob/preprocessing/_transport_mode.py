@@ -4,9 +4,7 @@ Ported from trackintel's `predict_transport_mode`/`calculate_modal_split`
 (`analysis/labelling.py`, `analysis/modal_split.py`). Operates on the small,
 already-aggregated per-tripleg summary table (one row per tripleg, never per
 raw GPS fix), so -- like `fastmob.preprocessing.cluster`/`stay_locations`/
-`segment` before it -- this is plain Narwhals, no new Rust kernel needed;
-CLAUDE.md's mandatory Rust-kernel workflow applies to `fastmob/measures/*`,
-not every public function.
+`segment` before it -- these operations use Narwhals directly.
 """
 
 from __future__ import annotations

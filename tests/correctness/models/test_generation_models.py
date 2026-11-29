@@ -122,8 +122,7 @@ def test_gravity_generate_matches_formula(deterrence_func_type, args, deterrence
     # this independently-computed NumPy expectation diverge by ~1e-7 relative
     # even though both implement the same formula; rtol=1e-7 (the default) is
     # tight enough to catch a real formula mismatch but not this reordering
-    # noise. See "skmob comparison correctness tests" in CLAUDE.md for the
-    # same kind of narrow, documented tolerance relaxation.
+    # noise.
     np.testing.assert_allclose(
         result.to_matrix(), _expected_gravity(tess, deterrence, gravity_type, out_format), rtol=1e-6
     )

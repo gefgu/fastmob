@@ -143,7 +143,7 @@ def test_learn_notebooks_pin_the_minimum_release():
     version = re.search(r'^version = "([^"]+)"', cargo, re.MULTILINE).group(1)
     assert len(pins) == 1, f"notebooks disagree on the minimum fastmob version: {pins}"
     assert pins <= {version}, f"notebooks need fastmob>={pins} but the package is {version}"
-    assert f"fastmob>={pins.pop()}" in (ROOT / "binder" / "requirements.txt").read_text()
+    assert f"fastmob[vis]>={pins.pop()}" in (ROOT / "binder" / "requirements.txt").read_text().splitlines()
 
 
 def test_reference_module_pages_have_a_generated_catalogue():

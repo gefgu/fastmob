@@ -56,3 +56,43 @@ After running a notebook with charts, shrink it with `uv run python scripts/comp
 (`scripts/render_echarts_widget.js`), so building the docs needs Node.js and `fastmob-vis`.
 Reference catalogues are grouped by task in `docs/reference_groups.json`;
 `scripts/update_reference_tables.py` fails when the groups and a page's `:::` entries differ.
+
+## Repository boundaries
+
+This repository owns the Python API, its PyO3 extension in `fastmob-py/`, and
+the ecosystem documentation. Kernels live in
+[fastmob-core](https://github.com/gefgu/fastmob-core). The Polars API lives in
+[fastmob-rs](https://github.com/gefgu/fastmob-rs). The optional chart implementation
+lives in [fastmob-vis](https://github.com/gefgu/fastmob-vis).
+[fastmob_benchmarks](https://github.com/gefgu/fastmob_benchmarks) owns performance
+workloads, profiling, figures generated from benchmark results, and comparison
+environments. Python correctness tests and their reference fixtures live here.
+
+Keep `.cargo/config.toml` for builds that enable NumKong and retain the notices
+under `licenses/fastmob-core/` in Python distributions. Keep
+`binder/requirements.txt` aligned with the dependencies needed to open the
+published notebooks, including `fastmob[vis]`.
+
+## Development and release
+
+Use `uv` for Python environments. See [the contributor guide](docs/CONTRIBUTING.md)
+for setup and verification. Run `bash scripts/rebuild_extension.sh` to rebuild the
+native extension in an existing `.venv`, or pass `.venv-skmob` for the isolated
+scikit-mobility correctness environment.
+
+The Python distribution version comes from `fastmob-py/Cargo.toml`. When preparing
+a release, update the release notes and run `uv run python scripts/sync_docs_version.py`.
+Tags named `fastmob-vX.Y.Z` trigger the wheel and source distribution workflow.
+Use `scripts/build_release_wheels.sh` to reproduce supported Linux jobs locally.
+
+## DataFrame and binding conventions
+
+- Use Narwhals for DataFrame operations in `fastmob/`. Preserve the caller's backend
+  when assembling results. Keep pandas and Polars imports in tests and examples.
+- For new trajectory kernels, follow the existing indexed dispatch in
+  `fastmob/measures/individual/jump_lengths.py`. Use backend-native column
+  extraction and preserve row validity through the indexed Rust path.
+- Prefer Arrow for dense numeric buffers. Reuse existing PyO3 adapters and
+  register new extension functions in `fastmob-py/src/lib.rs`.
+- Add Python correctness coverage in the matching subtree under
+  `tests/correctness/`. Add or update performance workloads in the benchmark repo.
