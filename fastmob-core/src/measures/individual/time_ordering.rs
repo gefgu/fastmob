@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fearless_simd::{Level, Simd, dispatch, prelude::*};
+use fearless_simd_macros::simd;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::sync::OnceLock;
@@ -92,7 +93,7 @@ const SIMD_SCAN_CHUNK: usize = 1 << 16;
 ///
 /// Compares a block of adjacent pairs at once and only drops to a scalar scan
 /// for blocks that contain a change, which are rare (about one per user).
-#[inline(always)]
+#[simd]
 fn chunk_boundaries<S: Simd>(simd: S, values: &[i64], lo: usize, hi: usize, out: &mut Vec<u64>) {
     let lanes = S::i64s::LEN;
     let mut j = lo;
