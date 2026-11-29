@@ -493,7 +493,7 @@ def draw_plot(
         fontsize=SPEEDUP_HEADER_FONT_SIZE,
         clip_on=False,
     )
-    for index, (group_y, row) in enumerate(zip(y_positions, rows, strict=True)):
+    for group_y, row in zip(y_positions, rows, strict=True):
         original_y = group_y - pair_offset
         optimized_y = group_y + pair_offset
         original_label_inside = row["original"] >= x_max * 0.06
@@ -983,7 +983,7 @@ def draw_memory_plot(
         fontsize=SPEEDUP_HEADER_FONT_SIZE,
         clip_on=False,
     )
-    for index, (group_y, row) in enumerate(zip(y_positions, rows, strict=True)):
+    for group_y, row in zip(y_positions, rows, strict=True):
         original_y = group_y - pair_offset
         optimized_y = group_y + pair_offset
         original_label_inside = row["original"] >= x_max * 0.06
