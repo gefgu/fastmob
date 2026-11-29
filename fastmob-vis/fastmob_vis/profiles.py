@@ -244,7 +244,7 @@ def _box_stats(values: np.ndarray) -> list[float] | None:
     ]
 
 
-def _grid_layout(count: int) -> tuple[int, int, list[dict[str, str]], list[dict[str, Any]]]:
+def _grid_layout(count: int) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     ncols = 2 if count > 1 else 1
     nrows = math.ceil(count / ncols)
     left_margin, right_margin, h_gap = 7.0, 3.0, 9.0
@@ -266,7 +266,7 @@ def _grid_layout(count: int) -> tuple[int, int, list[dict[str, str]], list[dict[
             }
         )
         title_anchors.append({"left": f"{left + cell_w / 2:.2f}%", "top": f"{max(top - 5.0, 0.0):.2f}%"})
-    return nrows, ncols, grids, title_anchors
+    return grids, title_anchors
 
 
 def plot_profile_metrics(
@@ -345,7 +345,7 @@ def plot_profile_metrics(
                 by_profile[profile] = metric_values[mask]
             values[metric][str(name)] = by_profile
 
-    _nrows, _ncols, grids, title_anchors = _grid_layout(len(metrics))
+    grids, title_anchors = _grid_layout(len(metrics))
 
     titles: list[dict[str, Any]] = [
         {
