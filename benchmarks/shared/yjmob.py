@@ -57,8 +57,3 @@ def load_yjmob(data_path: Path, *, n_users: int | None = None) -> Any:
 
     kept_uids = df.get_column("uid").unique(maintain_order=True).head(n_users)
     return df.filter(pl.col("uid").is_in(kept_uids))
-
-
-def load_yjmob_pandas(data_path: Path, *, n_users: int | None = None) -> Any:
-    """Same as :func:`load_yjmob`, converted to pandas for pandas-backend timings."""
-    return load_yjmob(data_path, n_users=n_users).to_pandas()

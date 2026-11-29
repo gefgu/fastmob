@@ -12,8 +12,6 @@ from fastmob.core import Locations, TrajDataFrame
 from ._validation import require_positive_finite
 from .gravity import Gravity
 
-LATITUDE = "lat"
-LONGITUDE = "lng"
 RELEVANCE = "relevance"
 
 
