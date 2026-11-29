@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/spatial/distance_straight_line.py."""
+"""Correctness tests for fastmob/measures/individual/distance_straight_line.py."""
 
 from __future__ import annotations
 
