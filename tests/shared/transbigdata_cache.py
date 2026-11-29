@@ -1,13 +1,13 @@
 """Utilities for loading cached TransBigData reference results.
 
 Populated by running the real ``transbigdata.traj_mapmatch`` once (see
-``tests/populate_transbigdata_cache.py`` / ``scripts/populate_transbigdata_cache.sh``)
+``tests/populate_transbigdata_cache.py``)
 against a small synthetic road network built as an osmnx-style
 ``networkx.MultiDiGraph`` (nodes carry ``x``/``y`` lon/lat attributes, edges
 carry a ``geometry`` LineString attribute) -- the exact input shape
 ``traj_mapmatch`` requires ("a networkx multidigraph, created by osmnx").
 ``osmnx``/``networkx`` are only ever used inside this comparison harness,
-never by fastmob's own code (see CLAUDE.md).
+outside the Fastmob package.
 
 The resulting parquet files are committed here; fastmob's normal test suite
 never invokes transbigdata/osmnx/networkx at test time. TransBigData's own

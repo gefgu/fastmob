@@ -37,18 +37,20 @@ bash scripts/setup_env.sh --python 3.12
 ```
 
 The main environment deliberately excludes third-party comparison libraries
-with incompatible dependency stacks. Create those only when needed, for
-example `bash scripts/setup_benchmark_env.sh skmob --python 3.10`. Supported
-environment names and pins live in `benchmarks/environments/`.
+with incompatible dependency stacks. Set up those environments in the
+[`fastmob_benchmarks` repository](https://github.com/gefgu/fastmob_benchmarks),
+which owns the setup script and dependency pins. For example, from that
+checkout run `bash scripts/setup_benchmark_env.sh skmob --python 3.10`.
 
 ## Make a focused change
 
 - **Python API or dataframe behaviour:** keep public functions backend-agnostic
   through Narwhals and add pandas coverage; add Polars coverage when the change
   touches dispatch, schema, null, ordering, or return-type behaviour.
-- **Rust kernel:** update the binding layer in `fastmob-py/` as well as the core
-  implementation, preserve Arrow-compatible inputs, and rebuild with
-  `maturin develop` before testing.
+- **Rust kernel:** update the implementation in
+  [`fastmob-core`](https://github.com/gefgu/fastmob-core) and any affected binding
+  in `fastmob-py/`. Preserve Arrow-compatible inputs and rebuild with Maturin
+  before testing.
 - **Public behaviour:** add a regression test in the closest existing module.
   Test the user-visible contract, including columns, units, ordering, errors,
   and edge cases—not only a private helper.

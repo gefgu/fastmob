@@ -35,7 +35,7 @@ def _query_timestamps_s(at: Any) -> np.ndarray:
     Accepts anything NumPy's ``datetime64`` constructor understands (Python
     ``datetime``, ``numpy.datetime64``, ISO-8601 strings, pandas
     ``Timestamp`` objects, ...) without importing pandas/polars directly
-    (forbidden under `fastmob/`, see CLAUDE.md).
+    (forbidden under `fastmob/`, see AGENTS.md).
     """
     values = [at] if isinstance(at, (str, bytes)) or not hasattr(at, "__iter__") else at
     arr = np.asarray(values, dtype="datetime64[ns]")

@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 # Create the standard contributor environment.
-#
-# Third-party comparison libraries deliberately use their own environments:
-#   bash scripts/setup_benchmark_env.sh skmob
-#   bash scripts/setup_benchmark_env.sh pymove --python 3.10
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
