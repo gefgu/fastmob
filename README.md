@@ -121,3 +121,10 @@ If you use Fastkit-Mobility in research, please cite the
   url       = {https://inria.hal.science/hal-05755990}
 }
 ```
+
+## Fastmob repositories
+
+- [Rust kernels](https://github.com/gefgu/fastmob-core)
+- [Rust API preview](https://github.com/gefgu/fastmob-rs)
+- [Visualization](https://github.com/gefgu/fastmob-vis)
+- [Benchmarks and reproduction scripts](https://github.com/gefgu/fastmob_benchmarks)

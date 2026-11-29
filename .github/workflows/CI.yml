@@ -49,21 +49,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build Rust extension
-        run: uv run --with maturin maturin develop
-
-      - name: Verify publishable Rust core
-        run: |
-          cargo test -p fastmob-core --no-default-features --locked
-          cargo test -p fastmob-core --all-features --locked
-          cargo clippy -p fastmob-core --all-targets --all-features --locked -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc -p fastmob-core --all-features --no-deps --locked
-          cargo package -p fastmob-core --locked
+        run: uv run --group dev --extra vis --with maturin maturin develop
 
       - name: Ruff
-        run: uv run --group dev ruff check
+        run: uv run --group dev --extra vis ruff check
 
       - name: Tests
-        run: uv run --group dev pytest --ignore=tests/docs  # the docs workflow converts the notebooks first
+        run: |
+          uv run --group dev --extra vis python -c "import fastmob_vis"
+          uv run --group dev --extra vis pytest --ignore=tests/docs  # the docs workflow converts the notebooks first
 
   linux-wheels:
     name: Linux wheels (${{ matrix.target }})
