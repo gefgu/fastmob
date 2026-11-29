@@ -544,8 +544,6 @@ fn append_force_rows(
 }
 
 fn push_result(
-    normal_user_indices: &mut Vec<usize>,
-    risks: &mut Vec<f64>,
     force_rows: &mut Vec<ForceRow>,
     force_instances: bool,
     kind: AttackKind,
@@ -559,10 +557,6 @@ fn push_result(
         append_force_rows(force_rows, kind, user_idx, instance_id, prob, instance);
     } else if prob > *max_prob {
         *max_prob = prob;
-    }
-    if !force_instances {
-        let _ = normal_user_indices;
-        let _ = risks;
     }
 }
 
@@ -680,8 +674,6 @@ pub fn privacy_assess_risk_impl(
             }
             let prob = 1.0 / match_count as f64;
             push_result(
-                &mut normal_user_indices,
-                &mut risks,
                 &mut force_rows,
                 force_instances,
                 attack_kind,
