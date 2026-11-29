@@ -330,6 +330,13 @@ def is_valid_memory(value: Any) -> bool:
     return value >= 0 and math.isfinite(value)
 
 
+def memory_reduction_pct(original_mb: float, optimized_mb: float) -> float:
+    """Percent memory reduction; 0.0 when the baseline is 0 MB (no baseline to reduce from)."""
+    if original_mb <= 0:
+        return 0.0
+    return (original_mb - optimized_mb) / original_mb * 100.0
+
+
 def display_metric_name(metric: str) -> str:
     return metric.replace("_", " ").replace("kl2", "")
 
@@ -857,7 +864,7 @@ def memory_metric_rows(
     for metric in metric_names:
         orig_mb = float(original_metrics[metric]["maximum_peak_memory_mb"])
         opt_mb = float(optimized_metrics[metric]["maximum_peak_memory_mb"])
-        reduction_pct = (orig_mb - opt_mb) / orig_mb * 100.0
+        reduction_pct = memory_reduction_pct(orig_mb, opt_mb)
         rows.append({"metric": metric, "original": orig_mb, "optimized": opt_mb, "reduction_pct": reduction_pct})
     if sort_mode == "speedup":
         rows.sort(key=lambda r: r["reduction_pct"], reverse=True)
@@ -1466,7 +1473,7 @@ def _memory_location_only_rows(
         opt_mb = opt_m.get("maximum_peak_memory_mb")
         if not is_valid_memory(orig_mb) or not is_valid_memory(opt_mb):
             continue
-        reduction_pct = (float(orig_mb) - float(opt_mb)) / float(orig_mb) * 100.0
+        reduction_pct = memory_reduction_pct(float(orig_mb), float(opt_mb))
         rows.append(
             {
                 "metric": display_metric_name(model),
@@ -1546,7 +1553,7 @@ def _memory_agent_based_rows(
             opt_mb = opt_m.get("maximum_peak_memory_mb")
             if not is_valid_memory(orig_mb) or not is_valid_memory(opt_mb):
                 continue
-            reduction_pct = (float(orig_mb) - float(opt_mb)) / float(orig_mb) * 100.0
+            reduction_pct = memory_reduction_pct(float(orig_mb), float(opt_mb))
             loc_label = format_size_label(n_locs)
             rows.append(
                 {
