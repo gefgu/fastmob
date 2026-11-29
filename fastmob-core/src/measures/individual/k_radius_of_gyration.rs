@@ -86,6 +86,8 @@ fn k_radius_for_weighted_locations(coords: &[(f64, f64)], visit_counts: &[u64], 
     (sum_sq / total_weight).sqrt()
 }
 
+// TODO(cleanup): `valid_rows` is indexed without checking its length (and `ends`/indices are trusted). Python callers validate, direct Rust callers
+// TODO(cleanup): (e.g. fastmob-rs) do not: return Err or debug_assert on mismatched lengths.
 pub fn k_radius_of_gyration_indexed_impl(
     latitudes: &[f64],
     longitudes: &[f64],

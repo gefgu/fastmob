@@ -168,6 +168,7 @@ class TrajDataFrame(BaseDataFrame):
             col_dtype = nw_df.schema[self.datetime_col]
             if not isinstance(col_dtype, nw.Datetime):
                 if "polars" in str(type(self.df)).lower():
+                    # TODO(cleanup): CLAUDE.md forbids polars/pandas imports under fastmob/. Replace with Narwhals `str.to_datetime(time_zone="UTC")`.
                     import polars as pl
 
                     native_pl_df = nw_df.to_native()
@@ -757,6 +758,8 @@ class TrajDataFrame(BaseDataFrame):
         >>> tess = tiler.get("squared", base_shape="New York City", meters=2000)  # doctest: +SKIP
         >>> mapped = tdf.mapping(tess)  # doctest: +SKIP
         """
+        # TODO(cleanup): the pandas import below is forbidden under fastmob/ by CLAUDE.md without written approval;
+        # it comes with geopandas here, so ask the owner or return a Narwhals frame instead.
         try:
             import geopandas as gpd
             import pandas as pd

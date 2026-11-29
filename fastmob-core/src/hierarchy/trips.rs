@@ -211,6 +211,7 @@ pub fn trips_from_timeline_impl(
     })
 }
 
+// TODO(cleanup): destination scan is O(n^2) per user when origins never close; profile before optimising.
 #[allow(clippy::too_many_arguments)]
 pub fn tours_from_trips_impl(
     uid_codes: &[u32],

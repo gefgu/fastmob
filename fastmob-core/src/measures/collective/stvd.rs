@@ -49,6 +49,7 @@ fn expand_row(
     Ok(())
 }
 
+// TODO(cleanup): every 10-minute slot is materialised before de-duplication, so memory grows with total stay duration; profile before optimising.
 /// Aggregate coded stays into `(area_code, ten-minute-bin, mean_volume)` rows.
 ///
 /// `area_codes`/`user_codes`/`starts_us`/`ends_us` are dense value buffers (Unix

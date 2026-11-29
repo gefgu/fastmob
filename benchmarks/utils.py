@@ -126,6 +126,7 @@ def run_timed_call(
         print(f"    Round {i + 1}: {duration:.4f} seconds")
 
     summary = summarize_times(times)
+    # TODO(cleanup): iterations=0 makes summary values None and this format raises TypeError; print "n/a" or reject iterations < 1.
     print(f"    Average Time: {summary['average_seconds']:.4f} s")
     print(f"    Minimum Time: {summary['minimum_seconds']:.4f} s")
     return {
@@ -261,6 +262,7 @@ def run_profiled_call_isolated(
     retries: int,
     case_timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
+    # TODO(cleanup): "fork" is unavailable on Windows (and not the default on macOS); the benchmarks are Linux-only today.
     ctx = mp.get_context("fork")
     attempts = retries + 1
     last_reason = "benchmark did not produce a result"

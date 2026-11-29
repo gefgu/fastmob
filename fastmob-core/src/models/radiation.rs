@@ -8,6 +8,7 @@ use crate::utils::haversine::haversine_km;
 
 type RadiationResult = Result<(Vec<usize>, Vec<usize>, Vec<f64>), String>;
 
+// TODO(cleanup): builds O(n^2) (origin, destination, probability) triples; profile before optimising.
 pub fn model_radiation_probabilities_impl(
     latitudes: &[f64],
     longitudes: &[f64],

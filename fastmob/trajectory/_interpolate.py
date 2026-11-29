@@ -25,6 +25,7 @@ from fastmob.utils._common import (
 # Bare extractor supplies numeric timestamps to the interpolation kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go
 # to Arrow unconditionally.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
@@ -71,6 +72,7 @@ INTERPOLATE_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
 def interpolate(
     traj: Any,
     method: str = "linear",
+    # TODO(cleanup): validate sampling_rate_s > 0 (not checked here or in Rust).
     sampling_rate_s: float = 3600.0,
     *,
     datetime_col: str | None = None,
