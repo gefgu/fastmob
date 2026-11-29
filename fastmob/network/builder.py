@@ -3,8 +3,8 @@
 Fetches ``theme=transportation/type=segment`` for a bbox, splits each
 segment's geometry into pieces between consecutive connectors (the routing
 decision points along the segment), and turns those pieces into directed
-graph edges weighted by travel time (roads: 80% of the speed limit, falling
-back to a class-based default; rail: a fixed class-based speed).
+graph edges weighted by travel time (car roads: 80% of the speed limit, falling
+back to a class-based default; walking: a fixed pace; rail: a fixed class-based speed).
 
 Connector coordinates are derived by linearly interpolating each segment's
 own geometry at the connector's ``at`` fraction, so a separate
@@ -13,8 +13,11 @@ own geometry at the connector's ``at`` fraction, so a separate
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -24,12 +27,38 @@ from .speeds import (
     DEFAULT_RAIL_CLASSES,
     DEFAULT_RAIL_SPEED_KMH_BY_CLASS,
     DEFAULT_SPEED_KMH_BY_CLASS,
+    DEFAULT_WALK_SPEED_KMH,
     DRIVABLE_CLASSES,
+    WALKABLE_CLASSES,
 )
 
 logger = logging.getLogger(__name__)
 
 _MPH_TO_KMH = 1.609344
+_ROAD_CACHE_VERSION = 1
+_ROAD_CACHE_KEY = b"fastmob.road_key"
+_ROAD_CACHE_GENERATION = b"fastmob.road_generation"
+
+_NODES_SCHEMA = pa.schema(
+    [
+        ("node_idx", pa.int64()),
+        ("connector_id", pa.string()),
+        ("lat", pa.float64()),
+        ("lng", pa.float64()),
+    ]
+)
+_EDGES_SCHEMA = pa.schema(
+    [
+        ("from_node", pa.int64()),
+        ("to_node", pa.int64()),
+        ("length_m", pa.float64()),
+        ("speed_kmh", pa.float64()),
+        ("weight_ds", pa.int64()),
+        ("class", pa.string()),
+        ("segment_id", pa.string()),
+        ("name", pa.string()),
+    ]
+)
 
 
 def _is_missing_or_empty(value) -> bool:
@@ -48,8 +77,15 @@ def _is_missing_or_empty(value) -> bool:
     return len(value) == 0
 
 
-def _speed_kmh_for_pair(speed_limits, road_class: str, from_at: float, to_at: float) -> float:
-    default = DEFAULT_SPEED_KMH_BY_CLASS.get(road_class, DEFAULT_SPEED_KMH_BY_CLASS["residential"])
+def _speed_kmh_for_pair(
+    speed_limits,
+    road_class: str,
+    from_at: float,
+    to_at: float,
+    default_by_class: dict[str, float] | None = None,
+) -> float:
+    table = default_by_class or DEFAULT_SPEED_KMH_BY_CLASS
+    default = table.get(road_class, table.get("residential", DEFAULT_SPEED_KMH_BY_CLASS["residential"]))
     if _is_missing_or_empty(speed_limits):
         return default
 
@@ -105,6 +141,126 @@ def _direction_for_pair(access_restrictions) -> str | None:
     return "both"
 
 
+_FOOT_MODES = ("foot", "pedestrian")
+
+
+def _walk_direction(access_restrictions, from_at, to_at) -> str | None:
+    """Resolve access independently in each heading over the connector piece."""
+    available = []
+    for heading in ("forward", "backward"):
+        denials = []
+        allowances = []
+        for entry in access_restrictions or []:
+            if not entry:
+                continue
+            when = entry.get("when") or {}
+            if when.get("heading") not in (None, heading):
+                continue
+            if any(when.get(key) for key in ("during", "using", "vehicle", "recognized")):
+                continue
+            modes = {str(mode).lower() for mode in (when.get("mode") or [])}
+            foot = bool(modes.intersection(_FOOT_MODES))
+            start, end = entry.get("between") or (0.0, 1.0)
+            start, end = max(start, from_at), min(end, to_at)
+            if start >= end:
+                continue
+            access = entry.get("access_type")
+            if access == "denied" and (not modes or foot):
+                denials.append((start, end))
+            elif access in ("allowed", "designated") and foot:
+                allowances.append((start, end))
+
+        # Adjacent allowances can jointly cover a denied interval. Any
+        # uncovered overlap closes the connector piece in this heading.
+        allowances.sort()
+        for start, end in denials:
+            covered_until = start
+            for allowed_start, allowed_end in allowances:
+                if allowed_start > covered_until:
+                    break
+                covered_until = max(covered_until, allowed_end)
+            if covered_until < end:
+                break
+        else:
+            available.append(heading)
+    return "both" if len(available) == 2 else next(iter(available), None)
+
+
+def _segment_source(overture_release: str) -> str:
+    """The Parquet glob of the Overture transportation segments of a release (replaced by a local file in tests)."""
+    return f"s3://overturemaps-us-west-2/release/{overture_release}/theme=transportation/type=segment/*"
+
+
+def _fetch_pieces(duckdb, overture_release, subtype, classes, bbox, road_fields):
+    """Pieces of the Overture segments between consecutive connectors, one row per piece.
+
+    ``length_m`` is the length along the segment between the two connectors (the geometry cut at their ``at``
+    fractions, measured on the spheroid), so a curved piece is not shortened to the straight line.
+    """
+    min_lon, min_lat, max_lon, max_lat = bbox
+    if not classes:
+        raise ValueError("classes must name at least one road class")
+    class_list = ", ".join("'" + str(c).replace("'", "''") + "'" for c in classes)
+    extra = "speed_limits, access_restrictions," if road_fields else ""
+    carried = "o1.speed_limits, o1.access_restrictions," if road_fields else ""
+    duckdb.sql("INSTALL spatial; LOAD spatial;")
+    try:  # DuckDB 2.x asks for the axis order explicitly; older versions have no such setting
+        duckdb.sql("SET geometry_always_xy = true")
+        along = "ST_LineSubstring(o1.geometry, o1.at, o2.at)"
+    except duckdb.Error:  # ST_Length_Spheroid expects latitude first there
+        along = "ST_FlipCoordinates(ST_LineSubstring(o1.geometry, o1.at, o2.at))"
+    return duckdb.sql(f"""
+        SET s3_region = 'us-west-2';
+
+        WITH segs AS (
+            SELECT
+                id AS segment_id,
+                names.primary AS name,
+                class,
+                {extra}
+                geometry,
+                UNNEST(connectors) AS conn
+            FROM read_parquet(
+                '{_segment_source(overture_release)}',
+                filename=true, hive_partitioning=1
+            )
+            WHERE subtype = '{subtype}'
+              AND class IN ({class_list})
+              AND bbox.xmin <= {max_lon} AND bbox.xmax >= {min_lon}
+              AND bbox.ymin <= {max_lat} AND bbox.ymax >= {min_lat}
+        ),
+        ordered AS (
+            SELECT
+                segment_id, name, class, {extra} geometry,
+                conn.connector_id AS connector_id,
+                conn.at AS at,
+                ROW_NUMBER() OVER (PARTITION BY segment_id ORDER BY conn.at) AS rn
+            FROM segs
+        ),
+        pairs AS (
+            SELECT
+                o1.segment_id,
+                o1.name,
+                o1.class AS segment_class,
+                {carried}
+                o1.connector_id AS from_connector,
+                o1.at AS from_at,
+                o2.connector_id AS to_connector,
+                o2.at AS to_at,
+                ST_Y(ST_LineInterpolatePoint(o1.geometry, o1.at)) AS from_lat,
+                ST_X(ST_LineInterpolatePoint(o1.geometry, o1.at)) AS from_lng,
+                ST_Y(ST_LineInterpolatePoint(o1.geometry, o2.at)) AS to_lat,
+                ST_X(ST_LineInterpolatePoint(o1.geometry, o2.at)) AS to_lng,
+                CASE WHEN o2.at > o1.at
+                     THEN ST_Length_Spheroid({along})
+                     ELSE 0 END AS length_m
+            FROM ordered o1
+            JOIN ordered o2 ON o1.segment_id = o2.segment_id AND o2.rn = o1.rn + 1
+        )
+        SELECT * FROM pairs
+    """).to_arrow_table()
+
+
 def _require_duckdb():
     try:
         import duckdb
@@ -121,31 +277,35 @@ def _nodes_table(node_coords: dict[str, tuple[float, float]]) -> tuple[pa.Table,
     connector_to_idx = {cid: i for i, cid in enumerate(connector_ids)}
     nodes_df = pa.table(
         {
-            "node_idx": pa.array(range(len(connector_ids)), type=pa.int64()),
-            "connector_id": pa.array(connector_ids, type=pa.string()),
-            "lat": pa.array([node_coords[c][0] for c in connector_ids], type=pa.float64()),
-            "lng": pa.array([node_coords[c][1] for c in connector_ids], type=pa.float64()),
-        }
+            "node_idx": range(len(connector_ids)),
+            "connector_id": connector_ids,
+            "lat": (node_coords[c][0] for c in connector_ids),
+            "lng": (node_coords[c][1] for c in connector_ids),
+        },
+        schema=_NODES_SCHEMA,
     )
     return nodes_df, connector_to_idx
 
 
 def _edges_table(
-    records: list[tuple[str, str, float, float, int, str]],
+    records: list[tuple[str, str, float, float, int, str, str, str | None]],
     connector_to_idx: dict[str, int],
 ) -> pa.Table:
     """Build the ``edges_df`` table from ``(from_connector, to_connector, length_m,
-    speed_kmh, weight_ds, class)`` records, resolving connector ids to dense node ids.
+    speed_kmh, weight_ds, class, segment_id, name)`` records, resolving connector ids to dense node ids.
     """
     return pa.table(
         {
-            "from_node": pa.array([connector_to_idx[r[0]] for r in records], type=pa.int64()),
-            "to_node": pa.array([connector_to_idx[r[1]] for r in records], type=pa.int64()),
-            "length_m": pa.array([r[2] for r in records], type=pa.float64()),
-            "speed_kmh": pa.array([r[3] for r in records], type=pa.float64()),
-            "weight_ds": pa.array([r[4] for r in records], type=pa.int64()),
-            "class": pa.array([r[5] for r in records], type=pa.string()),
-        }
+            "from_node": (connector_to_idx[r[0]] for r in records),
+            "to_node": (connector_to_idx[r[1]] for r in records),
+            "length_m": (r[2] for r in records),
+            "speed_kmh": (r[3] for r in records),
+            "weight_ds": (r[4] for r in records),
+            "class": (r[5] for r in records),
+            "segment_id": (r[6] for r in records),
+            "name": (r[7] for r in records),
+        },
+        schema=_EDGES_SCHEMA,
     )
 
 
@@ -155,8 +315,18 @@ def fetch_road_network(
     max_lon: float,
     max_lat: float,
     overture_release: str,
+    mode: str = "drive",
+    classes: list[str] | None = None,
+    speed_kmh_by_class: dict[str, float] | None = None,
+    directed: bool | None = None,
 ) -> tuple[pa.Table, pa.Table]:
-    """Fetch and build a car-routable graph from Overture road segments.
+    """Fetch and build a routable graph from Overture road segments, for cars or for pedestrians.
+
+    With ``mode="drive"`` (default) the graph is for cars: the drivable classes, travel time at 80% of the speed
+    limit (or of the class speed when the segment has none) and one-way streets honoured. With ``mode="walk"``
+    it is for pedestrians: footways, steps, paths and pedestrian streets plus the streets that can be walked
+    (not motorways or trunk roads), edges usable both ways at a fixed walking speed of 5.04 km/h (1.4 m/s), leaving out
+    pieces where access is denied to pedestrians (an explicit foot allowance, as on pedestrian-only streets, wins).
 
     Parameters
     ----------
@@ -171,103 +341,82 @@ def fetch_road_network(
     overture_release : str
         Overture Maps release to read, as listed in the public bucket, for
         example ``"2025-06-25.0"``. Overture removes old releases.
+    mode : {"drive", "walk"}, optional
+        The kind of network. Default ``"drive"``.
+    classes : list of str, optional
+        Overture road classes to keep. Default: the drivable classes for ``"drive"``, the walkable classes
+        (``fastmob.network.speeds.WALKABLE_CLASSES``) for ``"walk"``.
+    speed_kmh_by_class : dict of str to float, optional
+        Speed in km/h for each class, which overrides the default. For ``"drive"`` it applies to segments that have
+        no speed limit; for ``"walk"`` it replaces the walking speed of that class.
+    directed : bool, optional
+        Whether one-way (heading) restrictions are honoured: those that apply to cars for ``"drive"`` and those that
+        apply to pedestrians for ``"walk"``. Default ``True`` for ``"drive"`` and ``False`` for ``"walk"``;
+        ``False`` makes every edge usable in both directions.
 
     Returns
     -------
-    nodes_df
-        ``nodes_df``: ``node_idx`` (dense, 0-based), ``connector_id``,
-        ``lat``, ``lng``. ``edges_df``: ``from_node``, ``to_node``,
-        ``length_m``, ``speed_kmh``, ``weight_ds``, ``class``.
-    edges_df
-        ``nodes_df``: ``node_idx`` (dense, 0-based), ``connector_id``,
-        ``lat``, ``lng``. ``edges_df``: ``from_node``, ``to_node``,
-        ``length_m``, ``speed_kmh``, ``weight_ds``, ``class``.
+    nodes_df : pyarrow.Table
+        ``node_idx`` (dense, 0-based), ``connector_id``, ``lat``, ``lng``.
+    edges_df : pyarrow.Table
+        ``from_node``, ``to_node``, ``length_m``, ``speed_kmh``, ``weight_ds``, ``class``, ``segment_id`` (the
+        Overture segment the edge belongs to) and ``name`` (its primary street name, null when it has none). An
+        edge is the piece of a segment between two connectors; ``length_m`` is measured along the street, so
+        curved pieces are not shortened to the straight line. ``RoadNetwork.build`` ignores the extra columns.
+
+    Raises
+    ------
+    ValueError
+        If ``mode`` is not ``"drive"`` or ``"walk"``.
     """
+    if mode not in ("drive", "walk"):
+        raise ValueError(f"mode must be 'drive' or 'walk', got {mode!r}")
+    walk = mode == "walk"
+    if directed is None:
+        directed = not walk
     duckdb = _require_duckdb()
 
-    class_list = ", ".join(f"'{c}'" for c in DRIVABLE_CLASSES)
-    logger.info("Fetching Overture Maps %s road segments ...", overture_release)
-    df = duckdb.sql(f"""
-        INSTALL spatial;  LOAD spatial;
-        SET s3_region = 'us-west-2';
-
-        WITH segs AS (
-            SELECT
-                id AS segment_id,
-                class,
-                speed_limits,
-                access_restrictions,
-                geometry,
-                UNNEST(connectors) AS conn
-            FROM read_parquet(
-                's3://overturemaps-us-west-2/release/{overture_release}/theme=transportation/type=segment/*',
-                filename=true, hive_partitioning=1
-            )
-            WHERE subtype = 'road'
-              AND class IN ({class_list})
-              AND bbox.xmin BETWEEN {min_lon} AND {max_lon}
-              AND bbox.ymin BETWEEN {min_lat} AND {max_lat}
-        ),
-        ordered AS (
-            SELECT
-                segment_id, class, speed_limits, access_restrictions, geometry,
-                conn.connector_id AS connector_id,
-                conn.at AS at,
-                ROW_NUMBER() OVER (PARTITION BY segment_id ORDER BY conn.at) AS rn
-            FROM segs
-        ),
-        pairs AS (
-            SELECT
-                o1.segment_id,
-                o1.class AS road_class,
-                o1.speed_limits,
-                o1.access_restrictions,
-                o1.connector_id AS from_connector,
-                o1.at AS from_at,
-                o2.connector_id AS to_connector,
-                o2.at AS to_at,
-                ST_Y(ST_LineInterpolatePoint(o1.geometry, o1.at)) AS from_lat,
-                ST_X(ST_LineInterpolatePoint(o1.geometry, o1.at)) AS from_lng,
-                ST_Y(ST_LineInterpolatePoint(o1.geometry, o2.at)) AS to_lat,
-                ST_X(ST_LineInterpolatePoint(o1.geometry, o2.at)) AS to_lng
-            FROM ordered o1
-            JOIN ordered o2 ON o1.segment_id = o2.segment_id AND o2.rn = o1.rn + 1
-        )
-        SELECT
-            road_class, speed_limits, access_restrictions,
-            from_connector, from_at, to_connector, to_at,
-            from_lat, from_lng, to_lat, to_lng,
-            2 * 6371000 * ASIN(SQRT(
-                POWER(SIN(RADIANS((to_lat - from_lat) / 2)), 2) +
-                COS(RADIANS(from_lat)) * COS(RADIANS(to_lat)) *
-                POWER(SIN(RADIANS((to_lng - from_lng) / 2)), 2)
-            )) AS length_m
-        FROM pairs
-    """).to_arrow_table()
-
+    road_classes = list(classes) if classes is not None else list(WALKABLE_CLASSES if walk else DRIVABLE_CLASSES)
+    speeds = dict(speed_kmh_by_class or {})
+    drive_speeds = {**DEFAULT_SPEED_KMH_BY_CLASS, **speeds}
+    logger.info("Fetching Overture Maps %s road segments (%s) ...", overture_release, mode)
+    df = _fetch_pieces(
+        duckdb, overture_release, "road", road_classes, (min_lon, min_lat, max_lon, max_lat), road_fields=True
+    )
     logger.info("Fetched %d road segment pieces; deriving speeds/direction ...", df.num_rows)
 
     node_coords: dict[str, tuple[float, float]] = {}
-    records: list[tuple[str, str, float, float, int, str]] = []
+    records: list[tuple[str, str, float, float, int, str, str, str | None]] = []
 
     for row in df.to_pylist():
-        speed_kmh = _speed_kmh_for_pair(row["speed_limits"], row["road_class"], row["from_at"], row["to_at"])
-        direction = _direction_for_pair(row["access_restrictions"])
+        if row["from_at"] == row["to_at"]:
+            continue
+        road_class = row["segment_class"]
+        if walk:
+            direction = _walk_direction(row["access_restrictions"], row["from_at"], row["to_at"])
+            if direction is not None and not directed:
+                direction = "both"
+            speed_kmh = float(speeds.get(road_class, DEFAULT_WALK_SPEED_KMH))
+            speed_mps = speed_kmh / 3.6
+        else:
+            speed_kmh = _speed_kmh_for_pair(
+                row["speed_limits"], road_class, row["from_at"], row["to_at"], default_by_class=drive_speeds
+            )
+            direction = _direction_for_pair(row["access_restrictions"])
+            if direction is not None and not directed:
+                direction = "both"
+            speed_mps = (speed_kmh * CAR_SPEED_FACTOR) / 3.6
         if direction is None or speed_kmh <= 0:
             continue
         length_m = float(row["length_m"]) if row["length_m"] and row["length_m"] > 0 else 0.1
-        speed_mps = (speed_kmh * CAR_SPEED_FACTOR) / 3.6
         weight_ds = max(1, round(length_m / speed_mps * 10))
         node_coords[row["from_connector"]] = (row["from_lat"], row["from_lng"])
         node_coords[row["to_connector"]] = (row["to_lat"], row["to_lng"])
+        tail = (length_m, speed_kmh, weight_ds, road_class, row["segment_id"], row["name"])
         if direction in ("both", "forward"):
-            records.append(
-                (row["from_connector"], row["to_connector"], length_m, speed_kmh, weight_ds, row["road_class"])
-            )
+            records.append((row["from_connector"], row["to_connector"], *tail))
         if direction in ("both", "backward"):
-            records.append(
-                (row["to_connector"], row["from_connector"], length_m, speed_kmh, weight_ds, row["road_class"])
-            )
+            records.append((row["to_connector"], row["from_connector"], *tail))
 
     nodes_df, connector_to_idx = _nodes_table(node_coords)
     edges_df = _edges_table(records, connector_to_idx)
@@ -283,6 +432,10 @@ def build_road_graph(
     overture_release: str,
     nodes_output: str,
     edges_output: str,
+    mode: str = "drive",
+    classes: list[str] | None = None,
+    speed_kmh_by_class: dict[str, float] | None = None,
+    directed: bool | None = None,
 ) -> tuple[pa.Table, pa.Table]:
     """Load a saved road graph from disk, or fetch it from Overture Maps and save it.
 
@@ -306,22 +459,76 @@ def build_road_graph(
         Paths of the Parquet files for the graph nodes and edges.
     edges_output : str
         Paths of the Parquet files for the graph nodes and edges.
+    mode : {"drive", "walk"}, optional
+        As in ``fetch_road_network``. Saved graphs are reused when their configuration matches. Older caches
+        without configuration metadata are rebuilt.
+    classes : optional
+        As in ``fetch_road_network``.
+    speed_kmh_by_class : optional
+        As in ``fetch_road_network``.
+    directed : optional
+        As in ``fetch_road_network``.
 
     Returns
     -------
     (nodes, edges) : tuple of pyarrow.Table
         As returned by ``fetch_road_network``: nodes with ``node_idx``, ``connector_id``, ``lat``, ``lng``; edges with
-        ``from_node``, ``to_node``, ``length_m``, ``speed_kmh``, ``weight_ds`` (travel time in deciseconds) and ``class``.
+        ``from_node``, ``to_node``, ``length_m``, ``speed_kmh``, ``weight_ds`` (travel time in deciseconds), ``class``,
+        ``segment_id`` and ``name``.
     """
-    if Path(nodes_output).exists() and Path(edges_output).exists():
-        logger.info("Loading cached road graph from %s / %s ...", nodes_output, edges_output)
-        return pq.read_table(nodes_output), pq.read_table(edges_output)
+    if mode not in ("drive", "walk"):
+        raise ValueError(f"mode must be 'drive' or 'walk', got {mode!r}")
+    paths = (Path(nodes_output), Path(edges_output))
+    if paths[0].resolve() == paths[1].resolve():
+        raise ValueError("nodes_output and edges_output must be different paths")
+    defaults = WALKABLE_CLASSES if mode == "walk" else DRIVABLE_CLASSES
+    classes = sorted(set(defaults if classes is None else classes))
+    speeds = {name: float(value) for name, value in (speed_kmh_by_class or {}).items()}
+    directed = mode == "drive" if directed is None else directed
+    bbox = [float(value) for value in (min_lon, min_lat, max_lon, max_lat)]
+    config = {
+        "version": _ROAD_CACHE_VERSION,
+        "bbox": bbox,
+        "overture_release": overture_release,
+        "mode": mode,
+        "classes": classes,
+        "speed_kmh_by_class": speeds,
+        "directed": directed,
+    }
+    key = json.dumps(config, sort_keys=True).encode()
+    try:
+        with pq.ParquetFile(paths[0]) as nodes_file, pq.ParquetFile(paths[1]) as edges_file:
+            files = (nodes_file, edges_file)
+            schemas = [file.schema_arrow for file in files]
+            metadata = [schema.metadata or {} for schema in schemas]
+            generation = metadata[0].get(_ROAD_CACHE_GENERATION)
+            if generation and all(
+                schema.equals(expected, check_metadata=False)
+                and tags.get(_ROAD_CACHE_KEY) == key
+                and tags.get(_ROAD_CACHE_GENERATION) == generation
+                for expected, schema, tags in zip((_NODES_SCHEMA, _EDGES_SCHEMA), schemas, metadata, strict=True)
+            ):
+                return tuple(file.read().replace_schema_metadata(None) for file in files)
+    except (FileNotFoundError, pa.ArrowInvalid):
+        pass
 
-    nodes_df, edges_df = fetch_road_network(min_lon, min_lat, max_lon, max_lat, overture_release)
-    Path(nodes_output).parent.mkdir(parents=True, exist_ok=True)
-    Path(edges_output).parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(nodes_df, nodes_output)
-    pq.write_table(edges_df, edges_output)
+    nodes_df, edges_df = fetch_road_network(*bbox, overture_release, mode, classes, speeds, directed)
+    generation = uuid4().hex.encode()
+    temporary_paths = []
+    temporary_directories = []
+    try:
+        for table, path in zip((nodes_df, edges_df), paths, strict=True):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary_directory = TemporaryDirectory(dir=path.parent)
+            temporary_directories.append(temporary_directory)
+            temporary_paths.append(Path(temporary_directory.name) / path.name)
+            tags = {_ROAD_CACHE_KEY: key, _ROAD_CACHE_GENERATION: generation}
+            pq.write_table(table.replace_schema_metadata(tags), temporary_paths[-1])
+        for temporary, path in zip(temporary_paths, paths, strict=True):
+            temporary.replace(path)
+    finally:
+        for temporary_directory in temporary_directories:
+            temporary_directory.cleanup()
     logger.info(
         "Saved road graph: %d nodes, %d directed edges -> %s, %s",
         nodes_df.num_rows,
@@ -374,66 +581,16 @@ def fetch_rail_network(
 
     rail_classes = classes or DEFAULT_RAIL_CLASSES
     speed_by_class = speed_kmh_by_class or DEFAULT_RAIL_SPEED_KMH_BY_CLASS
-    class_list = ", ".join(f"'{c}'" for c in rail_classes)
     logger.info("Fetching Overture Maps %s rail segments ...", overture_release)
-    df = duckdb.sql(f"""
-        INSTALL spatial;  LOAD spatial;
-        SET s3_region = 'us-west-2';
-
-        WITH segs AS (
-            SELECT
-                id AS segment_id,
-                class,
-                geometry,
-                UNNEST(connectors) AS conn
-            FROM read_parquet(
-                's3://overturemaps-us-west-2/release/{overture_release}/theme=transportation/type=segment/*',
-                filename=true, hive_partitioning=1
-            )
-            WHERE subtype = 'rail'
-              AND class IN ({class_list})
-              AND bbox.xmin BETWEEN {min_lon} AND {max_lon}
-              AND bbox.ymin BETWEEN {min_lat} AND {max_lat}
-        ),
-        ordered AS (
-            SELECT
-                segment_id, class, geometry,
-                conn.connector_id AS connector_id,
-                conn.at AS at,
-                ROW_NUMBER() OVER (PARTITION BY segment_id ORDER BY conn.at) AS rn
-            FROM segs
-        ),
-        pairs AS (
-            SELECT
-                o1.segment_id,
-                o1.class AS rail_class,
-                o1.connector_id AS from_connector,
-                o1.at AS from_at,
-                o2.connector_id AS to_connector,
-                o2.at AS to_at,
-                ST_Y(ST_LineInterpolatePoint(o1.geometry, o1.at)) AS from_lat,
-                ST_X(ST_LineInterpolatePoint(o1.geometry, o1.at)) AS from_lng,
-                ST_Y(ST_LineInterpolatePoint(o1.geometry, o2.at)) AS to_lat,
-                ST_X(ST_LineInterpolatePoint(o1.geometry, o2.at)) AS to_lng
-            FROM ordered o1
-            JOIN ordered o2 ON o1.segment_id = o2.segment_id AND o2.rn = o1.rn + 1
-        )
-        SELECT
-            rail_class, from_connector, from_at, to_connector, to_at,
-            from_lat, from_lng, to_lat, to_lng,
-            2 * 6371000 * ASIN(SQRT(
-                POWER(SIN(RADIANS((to_lat - from_lat) / 2)), 2) +
-                COS(RADIANS(from_lat)) * COS(RADIANS(to_lat)) *
-                POWER(SIN(RADIANS((to_lng - from_lng) / 2)), 2)
-            )) AS length_m
-        FROM pairs
-    """).to_arrow_table()
+    df = _fetch_pieces(
+        duckdb, overture_release, "rail", rail_classes, (min_lon, min_lat, max_lon, max_lat), road_fields=False
+    )
 
     logger.info("Fetched %d rail segment pieces; deriving weights ...", df.num_rows)
     node_coords: dict[str, tuple[float, float]] = {}
-    records: list[tuple[str, str, float, float, int, str]] = []
+    records: list[tuple[str, str, float, float, int, str, str, str | None]] = []
     for row in df.to_pylist():
-        speed_kmh = float(speed_by_class.get(row["rail_class"], default_speed_kmh))
+        speed_kmh = float(speed_by_class.get(row["segment_class"], default_speed_kmh))
         if speed_kmh <= 0:
             continue
         length_m = float(row["length_m"]) if row["length_m"] and row["length_m"] > 0 else 0.1
@@ -441,8 +598,9 @@ def fetch_rail_network(
         weight_ds = max(1, round(length_m / speed_mps * 10))
         node_coords[row["from_connector"]] = (row["from_lat"], row["from_lng"])
         node_coords[row["to_connector"]] = (row["to_lat"], row["to_lng"])
-        records.append((row["from_connector"], row["to_connector"], length_m, speed_kmh, weight_ds, row["rail_class"]))
-        records.append((row["to_connector"], row["from_connector"], length_m, speed_kmh, weight_ds, row["rail_class"]))
+        tail = (length_m, speed_kmh, weight_ds, row["segment_class"], row["segment_id"], row["name"])
+        records.append((row["from_connector"], row["to_connector"], *tail))
+        records.append((row["to_connector"], row["from_connector"], *tail))
 
     nodes_df, connector_to_idx = _nodes_table(node_coords)
     edges_df = _edges_table(records, connector_to_idx)
