@@ -59,30 +59,6 @@ pub fn validate_coord_ends(
     validate_ends(latitudes.len(), ends)
 }
 
-pub fn validate_indexed_ranges(
-    value_len: usize,
-    indices: &[usize],
-    ranges: &[(usize, usize)],
-) -> Result<(), String> {
-    let n_indices = indices.len();
-    for &(start, end) in ranges {
-        if start > end {
-            return Err("range start must be less than or equal to range end".to_string());
-        }
-        if end > n_indices {
-            return Err("range end must be within index array bounds".to_string());
-        }
-    }
-
-    for &idx in indices {
-        if idx >= value_len {
-            return Err("index must be within coordinate array bounds".to_string());
-        }
-    }
-
-    Ok(())
-}
-
 pub fn validate_indexed_ends(
     value_len: usize,
     indices: &[usize],
@@ -107,18 +83,6 @@ pub fn validate_indexed_ends(
     }
 
     Ok(())
-}
-
-pub fn validate_indexed_coord_ranges(
-    latitudes: &[f64],
-    longitudes: &[f64],
-    indices: &[usize],
-    ranges: &[(usize, usize)],
-) -> Result<(), String> {
-    if latitudes.len() != longitudes.len() {
-        return Err("latitudes and longitudes must have the same length".to_string());
-    }
-    validate_indexed_ranges(latitudes.len(), indices, ranges)
 }
 
 pub fn validate_indexed_coord_ends(
@@ -170,27 +134,6 @@ pub fn validate_indexed_coord_ends_u64(
     validate_indexed_ends_u64(latitudes.len(), indices, ends)
 }
 
-pub fn ranges_from_starts_ends(
-    starts: &[usize],
-    ends: &[usize],
-) -> Result<Vec<(usize, usize)>, String> {
-    if starts.len() != ends.len() {
-        return Err("range starts and ends must have the same length".to_string());
-    }
-
-    starts
-        .iter()
-        .zip(ends)
-        .map(|(&start, &end)| {
-            if start > end {
-                Err("range start must be less than or equal to range end".to_string())
-            } else {
-                Ok((start, end))
-            }
-        })
-        .collect()
-}
-
 pub fn ranges_from_ends(ends: &[usize]) -> Result<Vec<(usize, usize)>, String> {
     let mut ranges = Vec::with_capacity(ends.len());
     let mut start = 0usize;
@@ -202,10 +145,6 @@ pub fn ranges_from_ends(ends: &[usize]) -> Result<Vec<(usize, usize)>, String> {
         start = end;
     }
     Ok(ranges)
-}
-
-pub fn ends_from_ranges(ranges: &[(usize, usize)]) -> Vec<usize> {
-    ranges.iter().map(|&(_, end)| end).collect()
 }
 
 pub type UserIndexRanges = (Vec<u64>, Vec<(u64, u64)>);
@@ -261,41 +200,6 @@ pub fn user_indices_for_u32_codes(
     Ok((indices, ranges))
 }
 
-/// Splits a `Vec<(usize, usize)>` of ranges into two parallel `Vec<usize>` of starts and ends.
-pub fn split_ranges(ranges: Vec<(usize, usize)>) -> (Vec<usize>, Vec<usize>) {
-    ranges.into_iter().unzip()
-}
-
-/// Extracts each element of a slice as `Option<T>`, mapping NaN f64 values to `None`.
-pub fn f64_option_values(values: &[f64]) -> Vec<Option<f64>> {
-    values
-        .iter()
-        .map(|&v| if v.is_nan() { None } else { Some(v) })
-        .collect()
-}
-
-/// Builds contiguous `(start, end)` ranges from a slice of values that has been sorted by an
-/// index permutation, grouping consecutive equal values.
-pub fn ranges_from_sorted_values<T: PartialEq>(
-    values: &[T],
-    indices: &[usize],
-) -> Vec<(usize, usize)> {
-    if indices.is_empty() {
-        return Vec::new();
-    }
-
-    let mut ranges = Vec::new();
-    let mut start = 0usize;
-    for pos in 1..indices.len() {
-        if values[indices[pos]] != values[indices[pos - 1]] {
-            ranges.push((start, pos));
-            start = pos;
-        }
-    }
-    ranges.push((start, indices.len()));
-    ranges
-}
-
 /// Computes the median of a mutable slice in-place using quickselect (O(n) average).
 pub fn median_slice_in_place(v: &mut [f64]) -> f64 {
     let n = v.len();
@@ -310,15 +214,6 @@ pub fn median_slice_in_place(v: &mut [f64]) -> f64 {
     } else {
         v[mid]
     }
-}
-
-pub fn validate_uid_len(n: usize, uid_len: usize) -> Result<(), String> {
-    if n != uid_len {
-        return Err(
-            "uids, latitudes, longitudes, and timestamps must have the same length".to_string(),
-        );
-    }
-    Ok(())
 }
 
 /// Are all values finite -- no NaN, no infinity?
@@ -342,29 +237,6 @@ pub fn all_finite(values: &[f64]) -> bool {
         }
         bad == 0
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::all_finite;
-
-    #[test]
-    fn all_finite_accepts_only_real_numbers() {
-        assert!(all_finite(&[]));
-        assert!(all_finite(&[0.0, -1.5, 1e300]));
-        assert!(!all_finite(&[0.0, f64::NAN]));
-        assert!(!all_finite(&[f64::INFINITY]));
-        assert!(!all_finite(&[f64::NEG_INFINITY, 1.0]));
-    }
-
-    #[test]
-    fn all_finite_finds_a_late_value_across_chunks() {
-        let mut values = vec![1.0f64; 200_000];
-        assert!(all_finite(&values));
-        let last = values.len() - 1;
-        values[last] = f64::NAN;
-        assert!(!all_finite(&values));
-    }
 }
 
 /// Debug-build check for kernels that write results through raw pointers from several threads:
@@ -401,5 +273,28 @@ pub fn debug_assert_disjoint_ranges(n: usize, ranges: &[(usize, usize)]) {
             );
             previous_end = end;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all_finite;
+
+    #[test]
+    fn all_finite_accepts_only_real_numbers() {
+        assert!(all_finite(&[]));
+        assert!(all_finite(&[0.0, -1.5, 1e300]));
+        assert!(!all_finite(&[0.0, f64::NAN]));
+        assert!(!all_finite(&[f64::INFINITY]));
+        assert!(!all_finite(&[f64::NEG_INFINITY, 1.0]));
+    }
+
+    #[test]
+    fn all_finite_finds_a_late_value_across_chunks() {
+        let mut values = vec![1.0f64; 200_000];
+        assert!(all_finite(&values));
+        let last = values.len() - 1;
+        values[last] = f64::NAN;
+        assert!(!all_finite(&values));
     }
 }

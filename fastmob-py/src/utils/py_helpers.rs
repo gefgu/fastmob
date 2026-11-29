@@ -437,8 +437,3 @@ pub fn validate_indexed_ends_u64(value_len: usize, indices: &[u64], ends: &[u64]
     }
     Ok(())
 }
-
-#[allow(dead_code)]
-pub fn split_ranges(ranges: Vec<(usize, usize)>) -> (Vec<usize>, Vec<usize>) {
-    ranges.into_iter().unzip()
-}
