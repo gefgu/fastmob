@@ -1,5 +1,7 @@
 use rayon::prelude::*;
 
+use crate::utils::haversine::EARTH_RADIUS_KM;
+
 pub fn rog_for_presorted_slices(
     latitudes: &[f64],
     longitudes: &[f64],
@@ -28,7 +30,7 @@ pub fn rog_for_presorted_slices(
             let dlng = longitudes[idx].to_radians() - cm_lng_rad;
             let a = (dlat / 2.0).sin().powi(2)
                 + cos_cm_lat * lat_rad.cos() * (dlng / 2.0).sin().powi(2);
-            let d = 2.0 * a.sqrt().asin() * 6371.0088;
+            let d = 2.0 * a.sqrt().asin() * EARTH_RADIUS_KM;
             d * d
         })
         .sum();
@@ -68,7 +70,7 @@ pub fn rog_for_indexed_slice(
             let dlng = longitudes[idx].to_radians() - cm_lng_rad;
             let a = (dlat / 2.0).sin().powi(2)
                 + cos_cm_lat * lat_rad.cos() * (dlng / 2.0).sin().powi(2);
-            let d = 2.0 * a.sqrt().asin() * 6371.0088;
+            let d = 2.0 * a.sqrt().asin() * EARTH_RADIUS_KM;
             d * d
         })
         .sum();
@@ -76,6 +78,8 @@ pub fn rog_for_indexed_slice(
     (sum_sq / n as f64).sqrt()
 }
 
+// TODO(cleanup): `valid_rows` is indexed without checking its length (and `ends`/indices are trusted). Python callers validate, direct Rust callers
+// TODO(cleanup): (e.g. fastmob-rs) do not: return Err or debug_assert on mismatched lengths.
 pub fn radius_of_gyration_presorted_impl(
     latitudes: &[f64],
     longitudes: &[f64],
