@@ -4,6 +4,7 @@ import fastmob
 import numpy as np
 import pandas as pd
 import polars as pl
+import pyarrow as pa
 import pytest
 
 
@@ -208,3 +209,45 @@ def test_cpc_input_checks_on_column_arguments():
         fastmob.common_part_of_commuters(good, good, observed_columns={"destination": "origin"})
     odd = pd.DataFrame({"df": [1], "origin": ["a"], "destination": ["b"], "flow": [1]})
     assert fastmob.common_part_of_commuters(odd, odd) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("metric", [fastmob.common_part_of_commuters, fastmob.common_part_of_links])
+@pytest.mark.parametrize(
+    "str_type",
+    [
+        "large_string",
+        pytest.param(
+            "string_view",
+            marks=pytest.mark.skipif(not hasattr(pa, "string_view"), reason="PyArrow lacks string_view"),
+        ),
+    ],
+)
+def test_metrics_preserve_endpoint_identity_across_arrow_types(metric, str_type):
+    flow = [2, 4]
+    observed = pa.table(
+        {
+            "origin": pa.array(["1", "unused"]).dictionary_encode(),
+            "destination": pa.array([1, None], type=pa.int64()),
+            "flow": flow,
+        }
+    )
+    predicted = pa.table(
+        {
+            "origin": pa.array(["1", "unused"], type=getattr(pa, str_type)()),
+            "destination": pa.array([1, None], type=pa.uint64()),
+            "flow": flow,
+        }
+    )
+    assert metric(observed, predicted) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("metric", [fastmob.common_part_of_commuters, fastmob.common_part_of_links])
+def test_metrics_preserve_large_unsigned_ids_with_signed_ids(metric):
+    large_id = pa.table(
+        {
+            "origin": pa.array([2**63, 1], type=pa.uint64()),
+            "destination": pa.array([-1, 1], type=pa.int64()),
+            "flow": [2, 4],
+        }
+    )
+    assert metric(large_id, large_id.slice(0, 1)) == pytest.approx(1.0)
