@@ -35,7 +35,6 @@ from benchmark_env import detect_cpu_info, get_default_output_dir
 
 DEFAULT_AGENT_COUNTS = [2, 10, 50]
 DEFAULT_LOCATION_COUNTS = [12, 50, 200]
-DEFAULT_SIZES = DEFAULT_LOCATION_COUNTS
 MODEL_SEED = 2
 MODEL_START = "2020-01-01 08:00:00"
 MODEL_END = "2020-01-01 14:00:00"
@@ -67,12 +66,6 @@ TRAJECTORY_MODEL_BENCHMARKS = tuple(spec for spec in MODEL_BENCHMARKS if spec.ki
 
 class SkippedBenchmark(Exception):
     """Raised when a model benchmark cannot run in the selected library."""
-
-
-def size_label(size: int) -> str:
-    if size >= 1_000 and size % 1_000 == 0:
-        return f"{size // 1_000}k"
-    return str(size)
 
 
 def positive_int(value: str) -> int:
@@ -476,50 +469,6 @@ def benchmark_model(
     except Exception as exc:  # noqa: BLE001
         print(f"    error: {exc}")
         return error_result(str(exc), profile)
-
-
-def benchmark_size(
-    library: str,
-    base_tessellation: Any,
-    diary_training: Any,
-    size: int,
-    *,
-    iterations: int,
-    sleep_seconds: float,
-    profile: str = "speed",
-    specs: tuple[BenchmarkSpec, ...] = MODEL_BENCHMARKS,
-) -> dict[str, Any]:
-    size_tessellation = expand_tessellation(base_tessellation, size)
-    n_agents = DEFAULT_AGENT_COUNTS[0]
-    print(f"\nSize {size_label(size)} ({len(size_tessellation)} locations)")
-    try:
-        tessellation, diary = prepare_library_inputs(library, size_tessellation, diary_training)
-    except SkippedBenchmark as exc:
-        return {
-            "size": size,
-            "label": size_label(size),
-            "locations": len(size_tessellation),
-            "metrics": {spec.name: skipped_result(str(exc), profile) for spec in specs},
-        }
-
-    return {
-        "size": size,
-        "label": size_label(size),
-        "locations": len(size_tessellation),
-        "metrics": {
-            spec.name: benchmark_model(
-                spec,
-                library,
-                tessellation,
-                diary,
-                profile=profile,
-                iterations=iterations,
-                sleep_seconds=sleep_seconds,
-                n_agents=n_agents if spec in TRAJECTORY_MODEL_BENCHMARKS else None,
-            )
-            for spec in specs
-        },
-    }
 
 
 def benchmark_location_case(

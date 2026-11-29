@@ -10,7 +10,6 @@ from fastmob import _core
 from fastmob.core import FlowDataFrame, Locations
 
 RELEVANCE = "relevance"
-TILE_ID = "tile_id"
 TOT_OUTFLOW = "tot_outflow"
 
 

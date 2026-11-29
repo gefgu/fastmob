@@ -72,10 +72,6 @@ DISTANCE_METHODS = ("dtw", "frechet", "hausdorff", "lcss")
 SMOOTH_METHODS = ("kalman_cv",)
 
 
-class SkippedMetric(Exception):
-    """Raised when a metric cannot be benchmarked in the selected library."""
-
-
 # ---------------------------------------------------------------------------
 # Data loading (all column names -- `user`/`check-in_time`/`latitude`/
 # `longitude` -- are already in fastmob's auto-detection candidate lists, so
