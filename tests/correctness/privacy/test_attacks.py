@@ -81,7 +81,7 @@ def test_invalid_tolerance(function, trajectory):
         function(trajectory, 1, tolerance=1.1)
 
 
-def test_presorted_path_matches_default(trajectory):
+def test_location_sequence_risk_is_deterministic(trajectory):
     expected = privacy.location_sequence_risk(trajectory, 2)
     actual = privacy.location_sequence_risk(trajectory, 2)
     pd.testing.assert_frame_equal(actual, expected)
