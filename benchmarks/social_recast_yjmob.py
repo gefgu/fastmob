@@ -3,6 +3,7 @@
 Use --extension to compare isolated release binaries without installing them.
 Results include exact output digests, stage timings, and process peak RSS.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -45,10 +46,17 @@ def worker(args):
     mark("load")
     df = latlng_to_h3(df, resolution=9, output_col="location_id")
     mark("h3")
-    df = df.sort(["uid", "timestamp"]).with_columns(
-        pl.col("timestamp").shift(-1).over("uid")
-        .fill_null(pl.col("timestamp") + pl.duration(minutes=30)).alias("finished_at")
-    ).rename({"timestamp": "started_at"})
+    df = (
+        df.sort(["uid", "timestamp"])
+        .with_columns(
+            pl.col("timestamp")
+            .shift(-1)
+            .over("uid")
+            .fill_null(pl.col("timestamp") + pl.duration(minutes=30))
+            .alias("finished_at")
+        )
+        .rename({"timestamp": "started_at"})
+    )
     locations = df.group_by("location_id").agg(
         pl.col("lat").mean().alias("center_lat"), pl.col("lon").mean().alias("center_lng")
     )
@@ -106,8 +114,17 @@ def main():
     results = []
     for rows in args.rows:
         for iteration in range(args.iterations):
-            command = [sys.executable, __file__, "--worker", "--data-path", str(args.data_path),
-                       "--rows", str(rows), "--replicas", str(args.replicas)]
+            command = [
+                sys.executable,
+                __file__,
+                "--worker",
+                "--data-path",
+                str(args.data_path),
+                "--rows",
+                str(rows),
+                "--replicas",
+                str(args.replicas),
+            ]
             if args.extension:
                 command += ["--extension", str(args.extension.resolve())]
             try:

@@ -66,13 +66,19 @@ def _plot_ecdf(
     right_points = thin_points(compute_ecdf(right_arr, cdf_cutoff))
     x_name = f"{x_label.upper()} · {x_unit.upper()}" if x_unit else x_label.upper()
 
-    series_inputs = _build_series_inputs(
-        [(str(labels[0]), left_points), (str(labels[1]), right_points)], p
-    )
+    series_inputs = _build_series_inputs([(str(labels[0]), left_points), (str(labels[1]), right_points)], p)
     option_json = build_ecdf_option_json(
-        series_inputs, title, x_name, x_unit, x_label,
-        p["bg"], p["axis"], p["grid"],
-        FONT_SANS, FONT_SERIF, FONT_MONO,
+        series_inputs,
+        title,
+        x_name,
+        x_unit,
+        x_label,
+        p["bg"],
+        p["axis"],
+        p["grid"],
+        FONT_SANS,
+        FONT_SERIF,
+        FONT_MONO,
     )
     return EChartsFigure(
         json.loads(option_json),

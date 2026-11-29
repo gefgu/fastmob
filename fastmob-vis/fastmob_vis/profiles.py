@@ -36,9 +36,7 @@ def _ordered_profiles(profiles: Sequence[str]) -> list[str]:
     return ordered
 
 
-def _resolve_profile_colors(
-    profiles: Sequence[str], p: dict, profile_colors: dict | None
-) -> dict[str, str]:
+def _resolve_profile_colors(profiles: Sequence[str], p: dict, profile_colors: dict | None) -> dict[str, str]:
     if profile_colors is not None:
         missing = [profile for profile in profiles if profile not in profile_colors]
         if missing:
@@ -159,10 +157,7 @@ def plot_mobility_profiles(
     p = resolve_palette(palette)
     ordered = _ordered_profiles(all_labels)
     colors = _resolve_profile_colors(ordered, p, profile_colors)
-    symbols = {
-        name: _DATASET_SYMBOLS[index % len(_DATASET_SYMBOLS)]
-        for index, name in enumerate(dataset_names)
-    }
+    symbols = {name: _DATASET_SYMBOLS[index % len(_DATASET_SYMBOLS)] for index, name in enumerate(dataset_names)}
 
     option = base_option(title, p, "mobility_profiles")
     legend_names: list[str] = []

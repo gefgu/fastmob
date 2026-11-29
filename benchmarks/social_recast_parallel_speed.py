@@ -53,7 +53,19 @@ def _run_with_threads(args: argparse.Namespace, threads: int | None) -> dict[str
         env.pop("RAYON_NUM_THREADS", None)
     else:
         env["RAYON_NUM_THREADS"] = str(threads)
-    command = [sys.executable, __file__, "--child", "--users", str(args.users), "--days", str(args.days), "--locations", str(args.locations), "--replicas", str(args.replicas)]
+    command = [
+        sys.executable,
+        __file__,
+        "--child",
+        "--users",
+        str(args.users),
+        "--days",
+        str(args.days),
+        "--locations",
+        str(args.locations),
+        "--replicas",
+        str(args.replicas),
+    ]
     output = subprocess.check_output(command, text=True, env=env)
     return json.loads(output)
 
@@ -71,7 +83,12 @@ def main() -> None:
         return
     single = _run_with_threads(args, 1)
     default = _run_with_threads(args, None)
-    print(json.dumps({"single_thread": single, "rayon_default": default, "speedup": single["seconds"] / default["seconds"]}, indent=2))
+    print(
+        json.dumps(
+            {"single_thread": single, "rayon_default": default, "speedup": single["seconds"] / default["seconds"]},
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -39,10 +39,17 @@ def benchmark_contact_network(data_path: Path, n_users: int) -> dict:
 
     df = load_yjmob(data_path, n_users=n_users)
     df = latlng_to_h3(df, resolution=H3_RESOLUTION, output_col="location_id")
-    df = df.sort(["uid", "timestamp"]).with_columns(
-        pl.col("timestamp").shift(-1).over("uid")
-        .fill_null(pl.col("timestamp") + pl.duration(minutes=30)).alias("finished_at")
-    ).rename({"timestamp": "started_at"})
+    df = (
+        df.sort(["uid", "timestamp"])
+        .with_columns(
+            pl.col("timestamp")
+            .shift(-1)
+            .over("uid")
+            .fill_null(pl.col("timestamp") + pl.duration(minutes=30))
+            .alias("finished_at")
+        )
+        .rename({"timestamp": "started_at"})
+    )
     locations = df.group_by("location_id").agg(
         pl.col("lat").mean().alias("center_lat"), pl.col("lon").mean().alias("center_lng")
     )

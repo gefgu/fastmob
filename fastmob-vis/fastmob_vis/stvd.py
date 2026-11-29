@@ -113,9 +113,7 @@ def _prepare_layers(
                 "MultiPolygon",
             }:
                 raise ValueError(f"{label} geometry must be Polygon or MultiPolygon")
-            all_pairs.extend(
-                _coordinate_pairs(geometry.get("coordinates"), geometry["type"], f"{label} geometry")
-            )
+            all_pairs.extend(_coordinate_pairs(geometry.get("coordinates"), geometry["type"], f"{label} geometry"))
 
             properties = feature.get("properties")
             if not isinstance(properties, dict):
@@ -124,18 +122,12 @@ def _prepare_layers(
                 if property_name not in properties:
                     raise ValueError(f"{label} is missing property {property_name!r}")
 
-            volume_diff = _finite_number(
-                properties[volume_diff_property], f"{label} property {volume_diff_property!r}"
-            )
-            peak_shift = _finite_number(
-                properties[peak_shift_property], f"{label} property {peak_shift_property!r}"
-            )
+            volume_diff = _finite_number(properties[volume_diff_property], f"{label} property {volume_diff_property!r}")
+            peak_shift = _finite_number(properties[peak_shift_property], f"{label} property {peak_shift_property!r}")
             if not 0 <= peak_shift <= 12:
                 raise ValueError(f"{label} peak shift must be in [0, 12] hours")
 
-            x_bin, y_bin, bivariate_class = _classify(
-                volume_diff, peak_shift, volume_threshold
-            )
+            x_bin, y_bin, bivariate_class = _classify(volume_diff, peak_shift, volume_threshold)
             properties["_fastmobVis"] = {
                 "area": str(properties[area_property]),
                 "volumeDiff": volume_diff,
@@ -154,9 +146,7 @@ def _prepare_layers(
     return prepared, [(west + east) / 2, (south + north) / 2]
 
 
-def _prepare_zoom_mapping(
-    zoom_to_resolution: Mapping[int, int], available_resolutions: set[int]
-) -> list[list[int]]:
+def _prepare_zoom_mapping(zoom_to_resolution: Mapping[int, int], available_resolutions: set[int]) -> list[list[int]]:
     if not isinstance(zoom_to_resolution, Mapping) or not zoom_to_resolution:
         raise ValueError("zoom_to_resolution must be a non-empty mapping")
 
@@ -166,9 +156,7 @@ def _prepare_zoom_mapping(
             raise ValueError("zoom thresholds must be non-negative integers")
         resolution = _resolution(raw_resolution, "zoom resolution")
         if resolution not in available_resolutions:
-            raise ValueError(
-                f"zoom_to_resolution references missing layer resolution {resolution}"
-            )
+            raise ValueError(f"zoom_to_resolution references missing layer resolution {resolution}")
         mapping.append([raw_zoom, resolution])
 
     mapping.sort(key=lambda item: item[0])
@@ -259,8 +247,7 @@ def plot_stvd_comparison(
     if isinstance(zoom, bool) or not isinstance(zoom, int) or zoom < 0:
         raise ValueError("zoom must be a non-negative integer")
     if not all(
-        isinstance(value, str) and value
-        for value in (area_property, volume_diff_property, peak_shift_property)
+        isinstance(value, str) and value for value in (area_property, volume_diff_property, peak_shift_property)
     ):
         raise ValueError("property names must be non-empty strings")
     if not isinstance(tile_url, str) or not tile_url:

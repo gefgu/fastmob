@@ -262,9 +262,7 @@ def plot_truncated_powerlaw_fits(
 
     curve_x = _curve_range([item[4] for item in normalized], n_points, logarithmic=True)
     p = resolve_palette(palette)
-    option = _base_law_option(
-        title=title, p=p, chart_type="mobility_law", x_label=x_label, y_label=y_label, x_log=True
-    )
+    option = _base_law_option(title=title, p=p, chart_type="mobility_law", x_label=x_label, y_label=y_label, x_log=True)
     for index, (c, r0, beta, kappa, x, y, label) in enumerate(normalized):
         role = _role(index)
         color = p[role]
@@ -384,9 +382,7 @@ def plot_lognormal_fits(
     for index, (x, y, mu, sigma, label) in enumerate(normalized):
         role = _role(index)
         color = p[role]
-        curve_y = np.exp(-((np.log(curve_x) - mu) ** 2) / (2 * sigma**2)) / (
-            curve_x * sigma * np.sqrt(2 * np.pi)
-        )
+        curve_y = np.exp(-((np.log(curve_x) - mu) ** 2) / (2 * sigma**2)) / (curve_x * sigma * np.sqrt(2 * np.pi))
         option["series"].append(_scatter_series(label, x, y, color))
         option["series"].append(
             _line_series(
@@ -403,9 +399,7 @@ def plot_lognormal_fits(
         mu, sigma = _finite_parameters(reference_parameters, 2, "reference_parameters")
         if sigma <= 0:
             raise ValueError("reference sigma must be positive")
-        reference_y = np.exp(-((np.log(curve_x) - mu) ** 2) / (2 * sigma**2)) / (
-            curve_x * sigma * np.sqrt(2 * np.pi)
-        )
+        reference_y = np.exp(-((np.log(curve_x) - mu) ** 2) / (2 * sigma**2)) / (curve_x * sigma * np.sqrt(2 * np.pi))
         option["series"].append(
             _line_series(
                 reference_label,
@@ -494,9 +488,7 @@ def plot_distance_frequency_law(
 
     curve_x = _curve_range([item[0] for item in normalized], n_points, logarithmic=True)
     p = resolve_palette(palette)
-    option = _base_law_option(
-        title=title, p=p, chart_type="mobility_law", x_label=x_label, y_label=y_label, x_log=True
-    )
+    option = _base_law_option(title=title, p=p, chart_type="mobility_law", x_label=x_label, y_label=y_label, x_log=True)
     for index, (x, y, eta, mu, label) in enumerate(normalized):
         role = _role(index)
         color = p[role]
