@@ -15,8 +15,8 @@ mod utils;
 use pyo3::prelude::*;
 
 use integration::events_py;
-use measures::collective::{interest_network, square_displacement, visitation_law};
 use measures::collective::stvd;
+use measures::collective::{interest_network, square_displacement, visitation_law};
 #[cfg(feature = "stvd-emd")]
 use measures::evaluation::stvd_emd;
 use measures::evaluation::{cpc, jsd, kl_divergence, wasserstein};
