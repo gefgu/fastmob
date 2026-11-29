@@ -12,8 +12,6 @@ from fastmob import _core
 DATETIME = "datetime"
 UID = "uid"
 
-_N_STATES = 48  # 24 hours × 2 typicality values
-
 
 class MarkovDiaryGenerator:
     """Markov diary learner and generator: when a person is at home or away, hour by hour.
@@ -84,9 +82,7 @@ class MarkovDiaryGenerator:
             raise ValueError("granularity_minutes must be a positive divisor of 1440")
         self._cdf_matrix_flat: pa.Array | None = None
         self._name = name
-        self._granularity_minutes = int(granularity_minutes)
         self._slots_per_day = 1440 // int(granularity_minutes)
-        self._time_slot_length = f"{int(granularity_minutes)}min"
 
     @property
     def name(self):
@@ -194,10 +190,3 @@ class MarkovDiaryGenerator:
             type=pa.timestamp("s"),
         )
         return pa.table({DATETIME: timestamps, "abstract_location": pa.array(locs_arr).slice(start, end - start)})
-
-    def _generate_list(self, diary_length, start_date, random_state=None):
-        """Compatibility shim used by STS_epr — returns list of [datetime, abstract_location]."""
-        return [
-            [row[DATETIME], row["abstract_location"]]
-            for row in self.generate(diary_length, start_date, random_state=random_state).to_pylist()
-        ]

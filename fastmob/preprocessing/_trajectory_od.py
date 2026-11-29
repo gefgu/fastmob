@@ -17,7 +17,6 @@ from fastmob.utils._common import (
 from ._h3 import latlng_to_h3
 
 _ORIGIN_COL = "__od_origin_cell__"
-_DESTINATION_COL = "__od_destination_cell__"
 
 
 def trajectory_to_od(

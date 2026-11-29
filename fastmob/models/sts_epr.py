@@ -196,7 +196,7 @@ class STS_epr:
             raise ValueError("Argument 'n_agents' must be > 0.")
         if start_date > end_date:
             raise ValueError("Argument 'start_date' must be prior to 'end_date'.")
-        if not hasattr(diary_generator, "_cdf_matrix_flat"):
+        if getattr(diary_generator, "_cdf_matrix_flat", None) is None:
             raise ValueError("diary_generator has not been fitted. Call fit() first.")
 
         if not isinstance(spatial_tessellation, Locations):
@@ -287,6 +287,7 @@ class STS_epr:
 
         agent_values = agent_ids.to_pylist()
         if map_ids:
+            # The Rust kernel numbers agents from 1 (see fastmob-core/src/models/sts_epr.rs); the gid map is 0-based.
             uid_out = [dict_gid_to_uid[int(g) - 1] for g in agent_values]
         else:
             uid_out = agent_values

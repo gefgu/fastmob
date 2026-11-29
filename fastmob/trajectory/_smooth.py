@@ -49,6 +49,7 @@ def _to_new_series_values(values: Any) -> Any:
 # Bare extractor supplies numeric timestamps to the smoothing kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go
 # to Arrow unconditionally.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 

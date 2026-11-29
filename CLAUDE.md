@@ -9,12 +9,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Architecture
 
 ```
-src/lib.rs           ← Rust extension compiled to fastmob/_core.*.so
+fastmob-core/         ← pure-Rust kernels (no Python); also used by fastmob-rs
+fastmob-py/           ← PyO3 bindings, compiled to fastmob/_core.*.so (module `fastmob._core`)
+fastmob-rs/           ← public Rust DataFrame API (polars) built on fastmob-core
+fastmob-vis/          ← optional Python wheel (`fastmob[vis]`): Narwhals-native ECharts charts
 fastmob/_core         ← compiled artifact (do not edit manually)
 fastmob/measures/     ← Python measure implementations; each calls into _core
 fastmob/__init__.py   ← re-exports public API
-tests/correctness/   ← correctness tests (no optional deps required)
-benchmarks/    ← pytest-benchmark tests comparing skmob vs fastmob
+tests/correctness/    ← correctness tests (no optional deps required)
+benchmarks/           ← pytest-benchmark tests comparing skmob vs fastmob
+scripts/              ← shell and Python helpers for tests, benchmarks, profiling, docs, releases
 ```
 
 **Data flow for a measure (e.g. `jump_lengths`):**
@@ -29,7 +33,7 @@ benchmarks/    ← pytest-benchmark tests comparing skmob vs fastmob
 
 Always use `uv` for python installation procedures.
 
-Requires: Rust toolchain + `maturin` + Python ≥ 3.8.
+Requires: Rust toolchain + `maturin` + Python ≥ 3.9.
 
 ```bash
 # Development build (editable install of the Rust extension)
@@ -63,7 +67,7 @@ Dev dependencies are declared in the `dev` dependency group in `pyproject.toml` 
 
 ## Tests
 
-Use the shell scripts under `tests/` for normal verification. They activate `.venv`, rebuild `fastmob._core` when needed, and forward any extra arguments to pytest or the underlying tool.
+Use the shell scripts under `scripts/` for normal verification. They activate `.venv`, rebuild `fastmob._core` when needed, and forward any extra arguments to pytest or the underlying tool.
 
 ```bash
 # Correctness only, excluding skmob comparisons by default
@@ -154,7 +158,7 @@ uv run --group docs zensical serve
 uv run --group docs zensical build
 ```
 
-Documentation source pages live in `docs/src/`. The `docs/features/` subdirectory holds internal planning files and is intentionally excluded from the published site nav. `docs/DESIGN.md` is the Zensical design system reference.
+Documentation source pages live in `docs/src/`. The `docs/features/` subdirectory holds internal planning files and is intentionally excluded from the published site nav.
 
 ### Notebook documentation pages
 
@@ -203,7 +207,7 @@ Reference pages group their catalogue by task through `docs/reference_groups.jso
 page order, and the `:::` entries of each); `scripts/update_reference_tables.py` fails when the groups and the
 page's directives differ.
 
-API reference pages under `docs/src/reference/` should begin with a compact summary table immediately after the H1. Use the table shape `API | Description`, link each public object to its generated anchor, and keep descriptions short, factual, and consistent with the object's first docstring sentence when possible. Skip navigation-only index pages.
+API reference pages under `docs/src/reference/` should begin with a compact summary table immediately after the H1. Use the table shape `API | Description | Example`, link each public object to its generated anchor, and keep descriptions short, factual, and consistent with the object's first docstring sentence when possible. Skip navigation-only index pages.
 
 ### Measures sidebar
 
@@ -213,7 +217,7 @@ Do not replace this with a client-side DOM rewrite: external scripts miss Zensic
 
 ## Benchmarks
 
-`scripts/run_benchmarks.sh` is environment-aware. It rebuilds `fastmob._core` in `.venv`, runs fastmob pandas/Polars benchmarks there, runs `@pytest.mark.skmob` comparison benchmarks in `.venv-skmob`, and runs `@pytest.mark.movingpandas` benchmarks only from an environment where `movingpandas` imports. Keep skmob comparisons out of `.venv`; that environment uses the modern Shapely stack and cannot import scikit-mobility.
+`scripts/run_benchmarks.sh` is environment-aware. It rebuilds `fastmob._core` in `.venv`, runs fastmob pandas/Polars benchmarks there, runs `@pytest.mark.skmob` comparison benchmarks in `.venv-skmob`, and runs `@pytest.mark.movingpandas` benchmarks only from an environment where `movingpandas` imports. Keep skmob comparisons out of `.venv`; that environment uses the modern Shapely stack and cannot import scikit-mobility. The benchmark and profiling scripts default to a Python 3.12 environment at `.venv-py312` (create it with `bash scripts/setup_env.sh --python 3.12 --venv .venv-py312`).
 
 ```bash
 # Benchmark table printed to stdout
@@ -375,7 +379,7 @@ numeric array that is a direct argument to a Rust kernel) by
 ["Arrow-only Rust bindings for dense numeric arrays"](#arrow-only-rust-bindings-for-dense-numeric-arrays)
 below — new measures should follow that convention, not this one. `TrajectoryDispatcher`
 remains the right tool only for the index/uid-metadata builders in `fastmob/utils/_common.py`
-(`_build_indexed_user_ranges_fast`, `_build_time_ordered_user_ranges`,
+(`_build_indexed_user_ranges`, `_build_time_ordered_user_ranges`,
 `_build_presorted_user_ends`) and their Rust counterparts (`indexed_user_indices`,
 `time_ordered_user_indices`, `presorted_user_starts_ends_*`) — these move small per-user
 boundary arrays, not measure data, and the NumPy-vs-Arrow choice there is about avoiding a
@@ -573,7 +577,7 @@ Measures that emit a variable number of output rows per user (e.g. `location_fre
   for i, (s, e) in enumerate(zip(out_starts.tolist(), out_ends.tolist())):
       uid_vals_all.extend([uid_values[i]] * (e - s))
   ```
-- For `uid_col=None`, `_build_indexed_user_ranges_fast` emits a single range `[0, N)`; the uid column is omitted from the result dict.
+- For `uid_col=None`, `_build_indexed_user_ranges` emits a single range `[0, N)`; the uid column is omitted from the result dict.
 - User-boundary arrays are always NumPy `usize` even in the Arrow route — they are index metadata, not data values.
 - Rust sorts per-user results before returning (e.g. by `-count, lat, lng` for frequency measures) so ranks are implicit (1, 2, … in output order) and computed in Python.
 - See `src/location_frequency.rs` and `src/recency_rank.rs` as reference implementations. Compare with `src/spatial_counts.rs` (scalar-per-user) and `src/jump_lengths.rs` (single flat value column + boundaries).
@@ -585,7 +589,7 @@ When adding a measure, choose the output pattern based on cardinality:
 - **Scalar per user** (e.g. `radius_of_gyration`, `number_of_locations`): use `_dispatch_kernel`, return one value per user. See `src/spatial_counts.rs`.
 - **Variable rows per user** (e.g. `location_frequency`, `recency_rank`): return flat arrays + `(out_user_starts, out_user_ends)` usize arrays from Rust. See `src/location_frequency.rs`.
 
-1. Add the Rust kernel to `src/lib.rs` and expose it via `m.add_function(...)` in the `_core` pymodule.
+1. Add the Rust kernel under `fastmob-core/src/`, add its PyO3 binding under `fastmob-py/src/`, and register it with `m.add_function(...)` in `fastmob-py/src/lib.rs` (the `_core` pymodule).
 2. Run `maturin develop` to rebuild.
 3. Create the Python wrapper in `fastmob/measures/individual.py` (or a new file), following the pattern of `jump_lengths`.
 4. Re-export from `fastmob/measures/__init__.py` and `fastmob/__init__.py`.

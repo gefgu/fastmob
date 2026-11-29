@@ -9,10 +9,9 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, TimeUnit};
 use fastmob_core::measures::individual::time_ordering::{
-    presorted_ranges_for_u32_codes, run_boundaries, run_boundaries_i64, runs_are_grouped,
-    split_ordered_index_ranges, time_ordered_indices_for_u32_codes,
-    time_ordered_indices_single_user, validate_non_decreasing_timestamps,
-    validate_non_decreasing_within_ends,
+    presorted_ranges_for_u32_codes, run_boundaries, split_ordered_index_ranges,
+    time_ordered_indices_for_u32_codes, time_ordered_indices_single_user,
+    validate_non_decreasing_timestamps, validate_non_decreasing_within_ends,
 };
 use fastmob_core::utils::all_finite;
 use pyo3::exceptions::PyValueError;
@@ -109,43 +108,6 @@ pub fn validate_timestamps_sorted(py: Python<'_>, timestamps: &Bound<'_, PyAny>)
     Ok(py.detach(|| validate_non_decreasing_timestamps(timestamps.values())))
 }
 
-/// Run starts, run ends and (when `check_grouped`) whether the runs are
-/// grouped, for the primitive types a flat adjacent-compare can scan.
-type RunScan = (Vec<u64>, Vec<u64>, Option<bool>);
-
-/// Scan `array` for runs of equal adjacent values. `None` when the type is not
-/// a flat primitive this scan handles.
-fn scan_runs(py: Python<'_>, array: &dyn Array, check_grouped: bool) -> Option<RunScan> {
-    macro_rules! scan_as {
-        ($arrow_type:ty, $scan:path) => {
-            if let Some(typed) = array.as_any().downcast_ref::<PrimitiveArray<$arrow_type>>() {
-                let values = typed.values();
-                return Some(py.detach(|| {
-                    let (starts, ends) = $scan(values);
-                    let grouped = check_grouped.then(|| runs_are_grouped(values, &starts));
-                    (starts, ends, grouped)
-                }));
-            }
-        };
-    }
-
-    scan_as!(Int64Type, run_boundaries_i64);
-    scan_as!(Int8Type, run_boundaries);
-    scan_as!(Int16Type, run_boundaries);
-    scan_as!(Int32Type, run_boundaries);
-    scan_as!(UInt8Type, run_boundaries);
-    scan_as!(UInt16Type, run_boundaries);
-    scan_as!(UInt32Type, run_boundaries);
-    scan_as!(UInt64Type, run_boundaries);
-    scan_as!(Date32Type, run_boundaries);
-    scan_as!(Date64Type, run_boundaries);
-    scan_as!(TimestampSecondType, run_boundaries);
-    scan_as!(TimestampMillisecondType, run_boundaries);
-    scan_as!(TimestampMicrosecondType, run_boundaries);
-    scan_as!(TimestampNanosecondType, run_boundaries);
-    None
-}
-
 /// Start/end offsets of each maximal run of equal uid values, or `None` when
 /// the column's type is not one this can scan directly.
 ///
@@ -163,31 +125,36 @@ pub fn value_run_boundaries(
     if array.null_count() != 0 {
         return Ok(None);
     }
-    Ok(scan_runs(py, array.as_ref(), false)
-        .map(|(starts, ends, _)| (index_results(starts), index_results(ends))))
-}
 
-/// Like `value_run_boundaries`, but also reports whether the runs are grouped
-/// (no value starts two runs), so callers skip a separate uniqueness pass.
-/// Returns `None` for anything the flat-buffer scan declines.
-#[pyfunction]
-pub fn value_run_boundaries_checked(
-    py: Python<'_>,
-    values: &Bound<'_, PyAny>,
-) -> PyResult<Option<(PyArray, PyArray, bool)>> {
-    let (array, _field) = extract_arrow_array(values, "values")?.into_inner();
-    if array.null_count() != 0 {
-        return Ok(None);
+    macro_rules! boundaries_for {
+        ($($arrow_type:ty),+ $(,)?) => {
+            $(
+                if let Some(typed) = array.as_any().downcast_ref::<PrimitiveArray<$arrow_type>>() {
+                    let values = typed.values();
+                    let (starts, ends) = py.detach(|| run_boundaries(values));
+                    return Ok(Some((index_results(starts), index_results(ends))));
+                }
+            )+
+        };
     }
-    Ok(
-        scan_runs(py, array.as_ref(), true).map(|(starts, ends, grouped)| {
-            (
-                index_results(starts),
-                index_results(ends),
-                grouped.unwrap_or(false),
-            )
-        }),
-    )
+
+    boundaries_for!(
+        Int8Type,
+        Int16Type,
+        Int32Type,
+        Int64Type,
+        UInt8Type,
+        UInt16Type,
+        UInt32Type,
+        UInt64Type,
+        Date32Type,
+        Date64Type,
+        TimestampSecondType,
+        TimestampMillisecondType,
+        TimestampMicrosecondType,
+        TimestampNanosecondType,
+    );
+    Ok(None)
 }
 
 /// Validate that timestamps rise within every run delimited by `ends`.

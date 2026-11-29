@@ -5,9 +5,9 @@ use arrow_array::{
 };
 use arrow_buffer::ScalarBuffer;
 use fastmob_core::social::co_presence_network::{
-    aggregate_flat_events, contact_graph_metrics, event_graphs, expected_degree_graph,
-    flatten_events, local_clustering_coefficients, recast_classify, rnd_graph, t_rnd_graph,
-    topological_overlaps, validate_recast,
+    aggregate_flat_events, event_graphs, expected_degree_graph, flatten_events,
+    local_clustering_coefficients, recast_classify, rnd_graph, t_rnd_graph, topological_overlaps,
+    validate_recast,
 };
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
@@ -79,24 +79,6 @@ fn validate_graph(node_count: usize, from: &[u32], to: &[u32]) -> PyResult<()> {
         ));
     }
     Ok(())
-}
-
-#[pyfunction]
-#[pyo3(name = "contact_graph_metrics")]
-pub fn contact_graph_metrics_py<'py>(
-    py: Python<'py>,
-    node_count: usize,
-    edge_from: PyReadonlyArray1<'py, u32>,
-    edge_to: PyReadonlyArray1<'py, u32>,
-) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>)> {
-    let from = edge_from.as_slice()?;
-    let to = edge_to.as_slice()?;
-    validate_graph(node_count, from, to)?;
-    let metrics = py.detach(|| contact_graph_metrics(node_count, from, to));
-    Ok((
-        metrics.clustering_coefficient.into_pyarray(py),
-        metrics.topological_overlap.into_pyarray(py),
-    ))
 }
 
 #[pyfunction]

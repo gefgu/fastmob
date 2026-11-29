@@ -15,8 +15,8 @@ mod utils;
 use pyo3::prelude::*;
 
 use integration::events_py;
-use measures::collective::{interest_network, square_displacement, visitation_law};
 use measures::collective::stvd;
+use measures::collective::{interest_network, square_displacement, visitation_law};
 #[cfg(feature = "stvd-emd")]
 use measures::evaluation::stvd_emd;
 use measures::evaluation::{cpc, jsd, kl_divergence, wasserstein};
@@ -121,10 +121,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     m.add_function(wrap_pyfunction!(time_ordering::value_run_boundaries, m)?)?;
     m.add_function(wrap_pyfunction!(
-        time_ordering::value_run_boundaries_checked,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
         total_distance::total_distance_presorted,
         m
     )?)?;
@@ -219,10 +215,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(
-        co_presence_network::contact_graph_metrics_py,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
         co_presence_network::recast_local_clustering_coefficients_py,
         m
     )?)?;
@@ -265,10 +257,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hierarchy_py::trips_from_timeline, m)?)?;
     m.add_function(wrap_pyfunction!(hierarchy_py::tours_from_trips, m)?)?;
     m.add_class::<road_graph_py::RoadNetworkHandle>()?;
-    m.add_function(wrap_pyfunction!(
-        road_graph_py::subsample_waypoints_arrow,
-        m
-    )?)?;
     m.add_function(wrap_pyfunction!(road_graph_py::nearest_nodes_arrow, m)?)?;
     m.add_function(wrap_pyfunction!(
         events_py::nearest_event_within_window_numpy,
@@ -438,15 +426,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(
-        models::epr::model_truncated_power_law_samples,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
-        models::distance::model_distance_matrix_numpy,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(models::epr::model_epr_simulate_agents, m)?)?;
-    m.add_function(wrap_pyfunction!(
         models::epr::model_epr_simulate_agents_arrow,
         m
     )?)?;
@@ -513,10 +492,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     m.add_function(wrap_pyfunction!(
         models::sts_epr::model_sts_epr_simulate_agents_arrow,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
-        models::ditras::model_ditras_simulate_agents,
         m
     )?)?;
     m.add_function(wrap_pyfunction!(

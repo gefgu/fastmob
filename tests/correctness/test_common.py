@@ -637,26 +637,6 @@ class TestBuildPresortedUserEnds:
         assert uid_values.to_pylist() == [1, 3, 9]
         assert ends.to_pylist() == [2, 4, 5]
 
-    @pytest.mark.parametrize(
-        ("uids", "grouped"),
-        [
-            ([1, 1, 2, 2, 3], True),
-            ([1, 1, 2, 2, 1], False),
-            (["a", "a", "b", "a"], None),
-        ],
-    )
-    def test_reports_whether_uids_are_grouped_only_when_the_scan_can_tell(self, uids, grouped):
-        import narwhals as nw
-        from fastmob.utils._common import _presorted_user_ends_and_grouped
-
-        df = nw.from_native(pd.DataFrame({"uid": uids}), eager_only=True)
-
-        _, _, checked = _presorted_user_ends_and_grouped(df, "uid", check_grouped=True)
-        _, _, unchecked = _presorted_user_ends_and_grouped(df, "uid")
-
-        assert checked is grouped
-        assert unchecked is None
-
     def test_builds_empty_ends_for_empty_uid_dataframe(self):
         import narwhals as nw
         from fastmob.measures._common import _build_presorted_user_ends

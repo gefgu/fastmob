@@ -9,6 +9,8 @@ import pyarrow.compute as pc
 from fastmob import _core
 from fastmob.core import Locations, TrajDataFrame
 
+from ._validation import require_positive_finite
+
 
 class GeoSim:
     """GeoSim social trajectory generator.
@@ -123,6 +125,8 @@ class GeoSim:
         tau=17,
         min_wait_time_hours=1,
     ):
+        require_positive_finite("tau", tau)
+        require_positive_finite("min_wait_time_hours", min_wait_time_hours)
         self.name = name
         self.rho = rho
         self.gamma = gamma
@@ -241,8 +245,8 @@ class GeoSim:
             float(self.gamma),
             float(self.alpha),
             float(self.beta),
-            float(self.tau),
-            float(self.min_wait_time_hours),
+            require_positive_finite("tau", self.tau),
+            require_positive_finite("min_wait_time_hours", self.min_wait_time_hours),
             start_ts,
             end_ts,
             indipendency_window_s,

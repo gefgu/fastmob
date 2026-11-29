@@ -14,6 +14,7 @@ import argparse
 import csv
 import json
 import re
+import sys
 from pathlib import Path
 
 import nbformat
@@ -122,7 +123,13 @@ def main() -> None:
     index = {
         sym: {"page": h["example_path"], "anchor": h["anchor"], "title": h["use_case"]} for sym, h in found.items()
     }
-    Path("docs/reference_examples.json").write_text(json.dumps(index, indent=1, sort_keys=True) + "\n")
+    if index:
+        Path("docs/reference_examples.json").write_text(json.dumps(index, indent=1, sort_keys=True) + "\n")
+    else:
+        print(
+            "no successful notebook runs found (pass --logs): leaving docs/reference_examples.json untouched",
+            file=sys.stderr,
+        )
     fn = [r for r in rows if r["kind"] in ("function", "method") and r["status"] != "excluded"]
     covered = [r for r in fn if r["status"] == "covered"]
     print(f"covered {len(covered)}/{len(fn)} = {len(covered) / len(fn):.1%}")
