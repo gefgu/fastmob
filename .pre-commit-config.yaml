@@ -13,3 +13,9 @@ repos:
         language: system
         pass_filenames: false
         files: ^(Cargo\.(toml|lock)|src/.*\.rs)$
+      - id: api-coverage
+        name: regenerate docs/API_COVERAGE.md
+        entry: .venv/bin/python scripts/gen_api_coverage.py
+        language: system
+        pass_filenames: false
+        files: ^fastmob/.*\.py$
