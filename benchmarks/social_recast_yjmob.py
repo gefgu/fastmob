@@ -117,7 +117,7 @@ def main():
                     check=False,
                     text=True,
                     timeout=args.timeout,
-                    env={**os.environ, "FASTMOB_RECAST_PROFILE": "1"},
+                    env={**os.environ, "FASTMOB_PROFILE_RECAST": "1"},
                 )
                 result = json.loads(completed.stdout) if completed.returncode == 0 else {"error": completed.stderr}
                 result["profile"] = completed.stderr.splitlines()
