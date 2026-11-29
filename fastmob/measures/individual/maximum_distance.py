@@ -6,7 +6,6 @@ import narwhals as nw
 
 from fastmob._core import maximum_distance_indexed, maximum_distance_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
@@ -14,8 +13,6 @@ from fastmob.utils._common import (
     _extract_timestamp_arrow,
     _to_native,
 )
-
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def maximum_distance(
