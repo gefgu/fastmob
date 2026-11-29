@@ -267,9 +267,6 @@ class H3TessellationTiler(TessellationTiler):
             return list(dict.fromkeys(hexagons))
         return list(self._get_hexagons(geom, resolution))
 
-    def _extract_geometry(self, base_shape):
-        return base_shape.geometry.__geo_interface__["features"][0]["geometry"]
-
     def _get_hexagons(self, x, resolution):
         from fastmob._core import h3_polygons_to_cells
 
