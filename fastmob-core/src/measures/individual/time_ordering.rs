@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use fearless_simd::{Level, Simd, dispatch, prelude::*};
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+use std::sync::OnceLock;
 
 pub type IndexRanges = Vec<(u64, u64)>;
 pub type OrderedIndexRanges = (Vec<u64>, IndexRanges);
@@ -73,6 +76,85 @@ pub fn run_boundaries<T: PartialEq + Sync>(values: &[T]) -> (Vec<u64>, Vec<u64>)
     let mut ends = boundaries;
     ends.push(n as u64);
     (starts, ends)
+}
+
+/// SIMD capability level, detected once: `Level::new` probes the CPU, which is
+/// far too slow to repeat on every call.
+static SIMD_LEVEL: OnceLock<Level> = OnceLock::new();
+
+/// Rows per rayon task in `run_boundaries_i64`. Large enough that the per-task
+/// result vector and dispatch cost vanish, small enough to spread 4M rows across
+/// every core.
+const SIMD_SCAN_CHUNK: usize = 1 << 16;
+
+/// Push every position `j` in `[lo, hi)` where `values[j - 1] != values[j]`.
+/// Requires `lo >= 1`.
+///
+/// Compares a block of adjacent pairs at once and only drops to a scalar scan
+/// for blocks that contain a change, which are rare (about one per user).
+#[inline(always)]
+fn chunk_boundaries<S: Simd>(simd: S, values: &[i64], lo: usize, hi: usize, out: &mut Vec<u64>) {
+    let lanes = S::i64s::LEN;
+    let mut j = lo;
+    while j + lanes <= hi {
+        let previous = S::i64s::from_slice(simd, &values[j - 1..j - 1 + lanes]);
+        let current = S::i64s::from_slice(simd, &values[j..j + lanes]);
+        if previous.simd_ne(current).any_true() {
+            for k in j..j + lanes {
+                if values[k - 1] != values[k] {
+                    out.push(k as u64);
+                }
+            }
+        }
+        j += lanes;
+    }
+    for k in j..hi {
+        if values[k - 1] != values[k] {
+            out.push(k as u64);
+        }
+    }
+}
+
+/// SIMD variant of `run_boundaries` for `i64` columns; same output.
+pub fn run_boundaries_i64(values: &[i64]) -> (Vec<u64>, Vec<u64>) {
+    let n = values.len();
+    if n == 0 {
+        return (Vec::new(), Vec::new());
+    }
+
+    let level = *SIMD_LEVEL.get_or_init(Level::new);
+    let chunks: Vec<Vec<u64>> = (0..n.div_ceil(SIMD_SCAN_CHUNK))
+        .into_par_iter()
+        .map(|chunk| {
+            // Position 0 is never a boundary: it has no predecessor.
+            let lo = (chunk * SIMD_SCAN_CHUNK).max(1);
+            let hi = ((chunk + 1) * SIMD_SCAN_CHUNK).min(n);
+            let mut boundaries = Vec::new();
+            if lo < hi {
+                dispatch!(level, simd => chunk_boundaries(simd, values, lo, hi, &mut boundaries));
+            }
+            boundaries
+        })
+        .collect();
+
+    let total: usize = chunks.iter().map(Vec::len).sum();
+    let mut starts = Vec::with_capacity(total + 1);
+    starts.push(0);
+    for chunk in &chunks {
+        starts.extend_from_slice(chunk);
+    }
+    let mut ends = starts[1..].to_vec();
+    ends.push(n as u64);
+    (starts, ends)
+}
+
+/// True when `values` is grouped: no value leads two runs. `starts` are the run
+/// starts from `run_boundaries`. Exits at the first repeated leading value.
+pub fn runs_are_grouped<T: std::hash::Hash + Eq>(values: &[T], starts: &[u64]) -> bool {
+    let mut seen = FxHashSet::with_capacity_and_hasher(starts.len(), Default::default());
+    starts
+        .iter()
+        .all(|&start| seen.insert(&values[start as usize]))
 }
 
 pub fn presorted_ranges_for_u32_codes(codes: &[u32]) -> (Vec<u64>, Vec<u64>) {
@@ -698,6 +780,47 @@ mod tests {
             let run = &values[start as usize..end as usize];
             assert!(run.iter().all(|value| *value == run[0]));
         }
+    }
+
+    #[test]
+    fn simd_run_boundaries_match_the_scalar_scan_across_chunk_edges() {
+        for n in [
+            1,
+            2,
+            7,
+            8,
+            9,
+            SIMD_SCAN_CHUNK - 1,
+            SIMD_SCAN_CHUNK,
+            SIMD_SCAN_CHUNK + 1,
+            3 * SIMD_SCAN_CHUNK + 5,
+        ] {
+            // Uneven runs, plus a change landing exactly on the chunk edge.
+            let mut values: Vec<i64> = (0..n as i64).map(|row| row / (row % 7 + 1)).collect();
+            if n > SIMD_SCAN_CHUNK {
+                values[SIMD_SCAN_CHUNK] = -1;
+            }
+            assert_eq!(
+                run_boundaries_i64(&values),
+                run_boundaries(&values),
+                "n = {n}"
+            );
+        }
+        assert_eq!(run_boundaries_i64(&[]), (Vec::new(), Vec::new()));
+        assert_eq!(run_boundaries_i64(&[4; 100]), (vec![0], vec![100]));
+    }
+
+    #[test]
+    fn runs_are_grouped_rejects_a_value_that_leads_two_runs() {
+        let grouped = [1i64, 1, 2, 2, 3];
+        let (starts, _) = run_boundaries(&grouped);
+        assert!(runs_are_grouped(&grouped, &starts));
+
+        let ungrouped = [1i64, 1, 2, 1];
+        let (starts, _) = run_boundaries(&ungrouped);
+        assert!(!runs_are_grouped(&ungrouped, &starts));
+
+        assert!(runs_are_grouped::<i64>(&[], &[]));
     }
 
     #[test]
