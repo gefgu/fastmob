@@ -13,8 +13,11 @@ own geometry at the connector's ``at`` fraction, so a separate
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -32,6 +35,30 @@ from .speeds import (
 logger = logging.getLogger(__name__)
 
 _MPH_TO_KMH = 1.609344
+_ROAD_CACHE_VERSION = 1
+_ROAD_CACHE_KEY = b"fastmob.road_key"
+_ROAD_CACHE_GENERATION = b"fastmob.road_generation"
+
+_NODES_SCHEMA = pa.schema(
+    [
+        ("node_idx", pa.int64()),
+        ("connector_id", pa.string()),
+        ("lat", pa.float64()),
+        ("lng", pa.float64()),
+    ]
+)
+_EDGES_SCHEMA = pa.schema(
+    [
+        ("from_node", pa.int64()),
+        ("to_node", pa.int64()),
+        ("length_m", pa.float64()),
+        ("speed_kmh", pa.float64()),
+        ("weight_ds", pa.int64()),
+        ("class", pa.string()),
+        ("segment_id", pa.string()),
+        ("name", pa.string()),
+    ]
+)
 
 
 def _is_missing_or_empty(value) -> bool:
@@ -117,39 +144,46 @@ def _direction_for_pair(access_restrictions) -> str | None:
 _FOOT_MODES = ("foot", "pedestrian")
 
 
-def _walk_direction(access_restrictions) -> str | None:
-    """Return 'both', 'forward', 'backward', or None (not walkable) from a piece's access restrictions.
+def _walk_direction(access_restrictions, from_at, to_at) -> str | None:
+    """Resolve access independently in each heading over the connector piece."""
+    available = []
+    for heading in ("forward", "backward"):
+        denials = []
+        allowances = []
+        for entry in access_restrictions or []:
+            if not entry:
+                continue
+            when = entry.get("when") or {}
+            if when.get("heading") not in (None, heading):
+                continue
+            if any(when.get(key) for key in ("during", "using", "vehicle", "recognized")):
+                continue
+            modes = {str(mode).lower() for mode in (when.get("mode") or [])}
+            foot = bool(modes.intersection(_FOOT_MODES))
+            start, end = entry.get("between") or (0.0, 1.0)
+            start, end = max(start, from_at), min(end, to_at)
+            if start >= end:
+                continue
+            access = entry.get("access_type")
+            if access == "denied" and (not modes or foot):
+                denials.append((start, end))
+            elif access in ("allowed", "designated") and foot:
+                allowances.append((start, end))
 
-    Only unconditional restrictions count (those with ``during``, ``using``, ``vehicle`` or ``recognized``
-    conditions apply only sometimes, so they do not close the piece). A restriction applies to pedestrians when it
-    names no mode or names foot. An explicit ``allowed`` or ``designated`` entry for foot overrides denials
-    (a pedestrian-only street is ``denied`` for all modes and ``allowed`` for foot).
-    """
-    if _is_missing_or_empty(access_restrictions):
-        return "both"
-    denied_forward = denied_backward = False
-    for entry in access_restrictions:
-        if not entry:
-            continue
-        when = entry.get("when") or {}
-        if any(when.get(key) for key in ("during", "using", "vehicle", "recognized")):
-            continue
-        modes = [str(m).lower() for m in (when.get("mode") or [])]
-        names_foot = any(m in _FOOT_MODES for m in modes)
-        if entry.get("access_type") in ("allowed", "designated") and names_foot:
-            return "both"
-        if entry.get("access_type") != "denied" or (modes and not names_foot):
-            continue
-        heading = when.get("heading")
-        denied_forward = denied_forward or heading in (None, "forward")
-        denied_backward = denied_backward or heading in (None, "backward")
-    if denied_forward and denied_backward:
-        return None
-    if denied_forward:
-        return "backward"
-    if denied_backward:
-        return "forward"
-    return "both"
+        # Adjacent allowances can jointly cover a denied interval. Any
+        # uncovered overlap closes the connector piece in this heading.
+        allowances.sort()
+        for start, end in denials:
+            covered_until = start
+            for allowed_start, allowed_end in allowances:
+                if allowed_start > covered_until:
+                    break
+                covered_until = max(covered_until, allowed_end)
+            if covered_until < end:
+                break
+        else:
+            available.append(heading)
+    return "both" if len(available) == 2 else next(iter(available), None)
 
 
 def _segment_source(overture_release: str) -> str:
@@ -192,8 +226,8 @@ def _fetch_pieces(duckdb, overture_release, subtype, classes, bbox, road_fields)
             )
             WHERE subtype = '{subtype}'
               AND class IN ({class_list})
-              AND bbox.xmin BETWEEN {min_lon} AND {max_lon}
-              AND bbox.ymin BETWEEN {min_lat} AND {max_lat}
+              AND bbox.xmin <= {max_lon} AND bbox.xmax >= {min_lon}
+              AND bbox.ymin <= {max_lat} AND bbox.ymax >= {min_lat}
         ),
         ordered AS (
             SELECT
@@ -243,11 +277,12 @@ def _nodes_table(node_coords: dict[str, tuple[float, float]]) -> tuple[pa.Table,
     connector_to_idx = {cid: i for i, cid in enumerate(connector_ids)}
     nodes_df = pa.table(
         {
-            "node_idx": pa.array(range(len(connector_ids)), type=pa.int64()),
-            "connector_id": pa.array(connector_ids, type=pa.string()),
-            "lat": pa.array([node_coords[c][0] for c in connector_ids], type=pa.float64()),
-            "lng": pa.array([node_coords[c][1] for c in connector_ids], type=pa.float64()),
-        }
+            "node_idx": range(len(connector_ids)),
+            "connector_id": connector_ids,
+            "lat": (node_coords[c][0] for c in connector_ids),
+            "lng": (node_coords[c][1] for c in connector_ids),
+        },
+        schema=_NODES_SCHEMA,
     )
     return nodes_df, connector_to_idx
 
@@ -261,15 +296,16 @@ def _edges_table(
     """
     return pa.table(
         {
-            "from_node": pa.array([connector_to_idx[r[0]] for r in records], type=pa.int64()),
-            "to_node": pa.array([connector_to_idx[r[1]] for r in records], type=pa.int64()),
-            "length_m": pa.array([r[2] for r in records], type=pa.float64()),
-            "speed_kmh": pa.array([r[3] for r in records], type=pa.float64()),
-            "weight_ds": pa.array([r[4] for r in records], type=pa.int64()),
-            "class": pa.array([r[5] for r in records], type=pa.string()),
-            "segment_id": pa.array([r[6] for r in records], type=pa.string()),
-            "name": pa.array([r[7] for r in records], type=pa.string()),
-        }
+            "from_node": (connector_to_idx[r[0]] for r in records),
+            "to_node": (connector_to_idx[r[1]] for r in records),
+            "length_m": (r[2] for r in records),
+            "speed_kmh": (r[3] for r in records),
+            "weight_ds": (r[4] for r in records),
+            "class": (r[5] for r in records),
+            "segment_id": (r[6] for r in records),
+            "name": (r[7] for r in records),
+        },
+        schema=_EDGES_SCHEMA,
     )
 
 
@@ -342,6 +378,7 @@ def fetch_road_network(
 
     road_classes = list(classes) if classes is not None else list(WALKABLE_CLASSES if walk else DRIVABLE_CLASSES)
     speeds = dict(speed_kmh_by_class or {})
+    drive_speeds = {**DEFAULT_SPEED_KMH_BY_CLASS, **speeds}
     logger.info("Fetching Overture Maps %s road segments (%s) ...", overture_release, mode)
     df = _fetch_pieces(
         duckdb, overture_release, "road", road_classes, (min_lon, min_lat, max_lon, max_lat), road_fields=True
@@ -352,17 +389,18 @@ def fetch_road_network(
     records: list[tuple[str, str, float, float, int, str, str, str | None]] = []
 
     for row in df.to_pylist():
+        if row["from_at"] == row["to_at"]:
+            continue
         road_class = row["segment_class"]
         if walk:
-            direction = _walk_direction(row["access_restrictions"])
+            direction = _walk_direction(row["access_restrictions"], row["from_at"], row["to_at"])
             if direction is not None and not directed:
                 direction = "both"
             speed_kmh = float(speeds.get(road_class, DEFAULT_WALK_SPEED_KMH))
             speed_mps = speed_kmh / 3.6
         else:
-            table = {**DEFAULT_SPEED_KMH_BY_CLASS, **speeds}
             speed_kmh = _speed_kmh_for_pair(
-                row["speed_limits"], road_class, row["from_at"], row["to_at"], default_by_class=table
+                row["speed_limits"], road_class, row["from_at"], row["to_at"], default_by_class=drive_speeds
             )
             direction = _direction_for_pair(row["access_restrictions"])
             if direction is not None and not directed:
@@ -422,8 +460,8 @@ def build_road_graph(
     edges_output : str
         Paths of the Parquet files for the graph nodes and edges.
     mode : {"drive", "walk"}, optional
-        As in ``fetch_road_network``. A saved graph is read back whatever ``mode`` is, so use different output
-        paths for the drive and the walk network.
+        As in ``fetch_road_network``. Saved graphs are reused when their configuration matches. Older caches
+        without configuration metadata are rebuilt.
     classes : optional
         As in ``fetch_road_network``.
     speed_kmh_by_class : optional
@@ -438,17 +476,59 @@ def build_road_graph(
         ``from_node``, ``to_node``, ``length_m``, ``speed_kmh``, ``weight_ds`` (travel time in deciseconds), ``class``,
         ``segment_id`` and ``name``.
     """
-    if Path(nodes_output).exists() and Path(edges_output).exists():
-        logger.info("Loading cached road graph from %s / %s ...", nodes_output, edges_output)
-        return pq.read_table(nodes_output), pq.read_table(edges_output)
+    if mode not in ("drive", "walk"):
+        raise ValueError(f"mode must be 'drive' or 'walk', got {mode!r}")
+    paths = (Path(nodes_output), Path(edges_output))
+    if paths[0].resolve() == paths[1].resolve():
+        raise ValueError("nodes_output and edges_output must be different paths")
+    defaults = WALKABLE_CLASSES if mode == "walk" else DRIVABLE_CLASSES
+    classes = sorted(set(defaults if classes is None else classes))
+    speeds = {name: float(value) for name, value in (speed_kmh_by_class or {}).items()}
+    directed = mode == "drive" if directed is None else directed
+    bbox = [float(value) for value in (min_lon, min_lat, max_lon, max_lat)]
+    config = {
+        "version": _ROAD_CACHE_VERSION,
+        "bbox": bbox,
+        "overture_release": overture_release,
+        "mode": mode,
+        "classes": classes,
+        "speed_kmh_by_class": speeds,
+        "directed": directed,
+    }
+    key = json.dumps(config, sort_keys=True).encode()
+    try:
+        with pq.ParquetFile(paths[0]) as nodes_file, pq.ParquetFile(paths[1]) as edges_file:
+            files = (nodes_file, edges_file)
+            schemas = [file.schema_arrow for file in files]
+            metadata = [schema.metadata or {} for schema in schemas]
+            generation = metadata[0].get(_ROAD_CACHE_GENERATION)
+            if generation and all(
+                schema.equals(expected, check_metadata=False)
+                and tags.get(_ROAD_CACHE_KEY) == key
+                and tags.get(_ROAD_CACHE_GENERATION) == generation
+                for expected, schema, tags in zip((_NODES_SCHEMA, _EDGES_SCHEMA), schemas, metadata, strict=True)
+            ):
+                return tuple(file.read().replace_schema_metadata(None) for file in files)
+    except (FileNotFoundError, pa.ArrowInvalid):
+        pass
 
-    nodes_df, edges_df = fetch_road_network(
-        min_lon, min_lat, max_lon, max_lat, overture_release, mode, classes, speed_kmh_by_class, directed
-    )
-    Path(nodes_output).parent.mkdir(parents=True, exist_ok=True)
-    Path(edges_output).parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(nodes_df, nodes_output)
-    pq.write_table(edges_df, edges_output)
+    nodes_df, edges_df = fetch_road_network(*bbox, overture_release, mode, classes, speeds, directed)
+    generation = uuid4().hex.encode()
+    temporary_paths = []
+    temporary_directories = []
+    try:
+        for table, path in zip((nodes_df, edges_df), paths, strict=True):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary_directory = TemporaryDirectory(dir=path.parent)
+            temporary_directories.append(temporary_directory)
+            temporary_paths.append(Path(temporary_directory.name) / path.name)
+            tags = {_ROAD_CACHE_KEY: key, _ROAD_CACHE_GENERATION: generation}
+            pq.write_table(table.replace_schema_metadata(tags), temporary_paths[-1])
+        for temporary, path in zip(temporary_paths, paths, strict=True):
+            temporary.replace(path)
+    finally:
+        for temporary_directory in temporary_directories:
+            temporary_directory.cleanup()
     logger.info(
         "Saved road graph: %d nodes, %d directed edges -> %s, %s",
         nodes_df.num_rows,

@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import os
+from stat import S_IMODE
+from unittest.mock import Mock
+
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from fastmob.network import builder
 
@@ -22,6 +28,8 @@ def segments(tmp_path_factory):
     try:
         duckdb.sql("INSTALL spatial; LOAD spatial;")
     except Exception as error:  # noqa: BLE001 - no network to fetch the extension
+        if os.environ.get("FASTMOB_REQUIRE_DUCKDB_SPATIAL") == "1":
+            raise
         pytest.skip(f"DuckDB spatial extension unavailable: {error}")
     # id, subtype, class, name, speed limit (km/h), denied access, WKT (lon lat), connectors as (id, at)
     rows = [
@@ -46,6 +54,7 @@ def segments(tmp_path_factory):
         ("north", "road", "residential", "Northern", None, None, "LINESTRING(0 60, 0.01 60)", ["u", "v"]),
         ("outside", "road", "residential", "Elsewhere", None, None, "LINESTRING(5 5, 5.01 5)", ["w", "x"]),
         ("tram", "rail", "tram", "Line 1", None, None, "LINESTRING(0 0.06, 0.01 0.06)", ["m", "n"]),
+        ("zero_extent", "road", "residential", None, None, "foot", "LINESTRING(0 0.1, 0.01 0.1)", ["y", "z"]),
     ]
     values = []
     for sid, subtype, cls, name, limit, denied, wkt, conns in rows:
@@ -59,11 +68,11 @@ def segments(tmp_path_factory):
             "foot_forward": f"[{_entry('denied', heading='forward', mode=['foot'])}]",
         }[denied]
         name_sql = f"'{name}'" if name else "NULL"
-        connectors = f"[{{'connector_id': '{conns[0]}', 'at': 0.0::DOUBLE}}, {{'connector_id': '{conns[1]}', 'at': 1.0::DOUBLE}}]"
-        xmin, ymin = wkt[wkt.index("(") + 1 :].split(",")[0].split()
+        start, end = (0.5, 0.5) if sid == "zero_extent" else (0.0, 1.0)
+        connectors = f"[{{'connector_id': '{conns[0]}', 'at': {start}::DOUBLE}}, {{'connector_id': '{conns[1]}', 'at': {end}::DOUBLE}}]"
         values.append(
             f"('{sid}', '{subtype}', '{cls}', {{'primary': {name_sql}}}, {limits}, {access}, "
-            f"ST_GeomFromText('{wkt}'), {connectors}, {{'xmin': {xmin}::DOUBLE, 'ymin': {ymin}::DOUBLE}})"
+            f"ST_GeomFromText('{wkt}'), {connectors}, {{'xmin': ST_XMin(ST_GeomFromText('{wkt}')), 'ymin': ST_YMin(ST_GeomFromText('{wkt}')), 'xmax': ST_XMax(ST_GeomFromText('{wkt}')), 'ymax': ST_YMax(ST_GeomFromText('{wkt}'))}})"
         )
     duckdb.sql(
         "CREATE OR REPLACE TABLE seg AS SELECT * FROM (VALUES "
@@ -168,3 +177,106 @@ def test_rail_network_keeps_segment_id_and_name(local_source):
 def test_invalid_mode_is_rejected():
     with pytest.raises(ValueError, match="mode must be"):
         builder.fetch_road_network(*BOX, "test", mode="bike")
+
+
+def test_walk_access_respects_heading_and_extent():
+    deny = {"access_type": "denied", "between": [0.2, 0.4]}
+    allow = {"access_type": "allowed", "when": {"mode": ["foot"], "heading": "forward"}}
+    assert builder._walk_direction([deny, allow], 0.0, 0.5) == "forward"
+    assert builder._walk_direction([deny, allow], 0.5, 1.0) == "both"
+    assert builder._walk_direction([deny, {**allow, "between": [0.2, 0.3]}], 0.0, 0.5) is None
+
+
+def test_bbox_includes_crossing_road_and_rail(local_source):
+    bbox = (0.0005, -0.1, 0.0015, 0.1)
+    _, roads = builder.fetch_road_network(*bbox, "test")
+    _, rails = builder.fetch_rail_network(*bbox, "test")
+    assert "curve" in roads["segment_id"].to_pylist()
+    assert rails.num_rows > 0
+
+
+@pytest.mark.parametrize("mode", ["drive", "walk"])
+def test_equal_connector_positions_create_no_road_edge(local_source, mode):
+    nodes, edges = builder.fetch_road_network(*BOX, "test", mode=mode)
+
+    assert "zero_extent" not in edges["segment_id"].to_pylist()
+    assert {"y", "z"}.isdisjoint(nodes["connector_id"].to_pylist())
+
+
+@pytest.fixture
+def road_cache(local_source, tmp_path, monkeypatch):
+    nodes = tmp_path / "nodes.parquet"
+    edges = tmp_path / "edges.parquet"
+    fetch = Mock(wraps=builder.fetch_road_network)
+    monkeypatch.setattr(builder, "fetch_road_network", fetch)
+    request = {
+        **dict(zip(("min_lon", "min_lat", "max_lon", "max_lat"), BOX, strict=True)),
+        "overture_release": "test",
+        "nodes_output": nodes,
+        "edges_output": edges,
+        "classes": ["residential"],
+        "directed": True,
+    }
+    return request, fetch
+
+
+def test_road_cache_reuses_equivalent_request(road_cache):
+    request, fetch = road_cache
+    graph = builder.build_road_graph(**request)
+    assert builder.build_road_graph(**{**request, "directed": None}) == graph
+    assert fetch.call_count == 1
+
+
+def test_road_cache_preserves_normal_parquet_permissions(road_cache, tmp_path):
+    request, _ = road_cache
+    nodes, _ = builder.build_road_graph(**request)
+    direct_output = tmp_path / "direct.parquet"
+    pq.write_table(nodes, direct_output)
+
+    expected_mode = S_IMODE(direct_output.stat().st_mode)
+    assert S_IMODE(request["nodes_output"].stat().st_mode) == expected_mode
+    assert S_IMODE(request["edges_output"].stat().st_mode) == expected_mode
+
+
+@pytest.mark.parametrize(
+    ("setting", "changed_value"),
+    [
+        ("mode", "walk"),
+        ("classes", ["primary"]),
+        ("speed_kmh_by_class", {"residential": 45}),
+        ("directed", False),
+        ("min_lon", -0.2),
+        ("overture_release", "other"),
+    ],
+)
+def test_road_cache_invalidates_when_one_setting_changes(road_cache, setting, changed_value):
+    request, fetch = road_cache
+    builder.build_road_graph(**request)
+    builder.build_road_graph(**{**request, setting: changed_value})
+    assert fetch.call_count == 2
+
+
+@pytest.mark.parametrize("invalid_cache", ["legacy", "missing_column", "wrong_type", "mixed_generations"])
+def test_road_cache_rebuilds_invalid_files(road_cache, invalid_cache):
+    request, fetch = road_cache
+    nodes_path = request["nodes_output"]
+    edges_path = request["edges_output"]
+    builder.build_road_graph(**request)
+    edges = pq.read_table(edges_path)
+    if invalid_cache == "legacy":
+        pq.write_table(edges.replace_schema_metadata(None), edges_path)
+    elif invalid_cache == "missing_column":
+        pq.write_table(edges.drop(["name"]), edges_path)
+    elif invalid_cache == "wrong_type":
+        index = edges.schema.get_field_index("weight_ds")
+        invalid = edges.set_column(index, "weight_ds", edges["weight_ds"].cast(pa.string()))
+        pq.write_table(invalid, edges_path)
+    else:
+        old_nodes = nodes_path.read_bytes()
+        edges_path.unlink()
+        builder.build_road_graph(**request)
+        nodes_path.write_bytes(old_nodes)
+
+    rebuilds_before = fetch.call_count
+    builder.build_road_graph(**request)
+    assert fetch.call_count == rebuilds_before + 1

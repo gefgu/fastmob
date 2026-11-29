@@ -80,33 +80,81 @@ def _flow_arrays(table: Any, which: str, names: Mapping[str, str] | None):
     )
 
 
-def _harmonised_endpoints(*columns: Any) -> list[Any]:
-    """Give the four endpoint columns one Arrow type, so ids from different sources can be compared.
+def _endpoint_kind(dtype: pa.DataType):
+    if pa.types.is_integer(dtype):
+        return "integer"
+    if (
+        pa.types.is_string(dtype)
+        or pa.types.is_large_string(dtype)
+        or getattr(pa.types, "is_string_view", lambda _: False)(dtype)
+    ):
+        return "string"
+    return dtype
 
-    Dictionary (categorical) columns are decoded, string and large_string are unified, integers of different widths
-    or signs become int64 (uint64 when all are unsigned) and an empty or null-typed column takes the others' type.
-    Ids of really different kinds, such as integers and strings, raise a ``ValueError`` naming the types.
-    """
+
+def _harmonised_endpoints(
+    observed_origin: Any, observed_destination: Any, predicted_origin: Any, predicted_destination: Any
+) -> list[pa.Array]:
+    """Preserve endpoint identities across backends and Arrow representations."""
+    columns = (observed_origin, observed_destination, predicted_origin, predicted_destination)
     arrays = [_as_arrow(column) for column in columns]
     arrays = [a.combine_chunks() if isinstance(a, pa.ChunkedArray) else a for a in arrays]
     arrays = [a.dictionary_decode() if pa.types.is_dictionary(a.type) else a for a in arrays]
-    kinds = [a.type for a in arrays if len(a) > 0 and not pa.types.is_null(a.type)]
-    if not kinds:  # empty tables have no meaningful id type
-        return [pc.cast(a, pa.int64()) for a in arrays]
-    if all(pa.types.is_string(t) or pa.types.is_large_string(t) for t in kinds):
-        target = pa.large_string() if any(pa.types.is_large_string(t) for t in kinds) else pa.string()
-    elif all(pa.types.is_integer(t) for t in kinds):
-        target = pa.uint64() if all(pa.types.is_unsigned_integer(t) for t in kinds) else pa.int64()
-    elif all(t == kinds[0] for t in kinds):
-        target = kinds[0]
+    kinds = [_endpoint_kind(a.type) if a.null_count < len(a) else None for a in arrays]
+    for role, observed, predicted in (("origin", 0, 2), ("destination", 1, 3)):
+        left, right = kinds[observed], kinds[predicted]
+        if left is not None and right is not None and left != right:
+            raise ValueError(
+                f"the location ids of the two tables have incompatible types for {role}: "
+                f"observed {role} is {arrays[observed].type}, predicted {role} is {arrays[predicted].type}"
+            )
+
+    active = [a for a, kind in zip(arrays, kinds, strict=True) if kind is not None]
+    distinct = {kind for kind in kinds if kind is not None}
+    if not active:
+        target = pa.uint64()
+    elif distinct == {"integer"}:
+        target = pa.uint64() if all(pa.types.is_unsigned_integer(a.type) for a in active) else pa.int64()
+    elif distinct == {"string"}:
+        target = pa.string() if all(pa.types.is_string(a.type) for a in active) else pa.large_string()
+    elif len(distinct) == 1:
+        target = active[0].type
     else:
-        names = ["observed origin", "observed destination", "predicted origin", "predicted destination"]
-        raise ValueError(
-            "the location ids of the two tables have incompatible types: "
-            + ", ".join(f"{n} is {a.type}" for n, a in zip(names, arrays, strict=True))
-            + ". Convert them to the same kind (for example both to str) first."
-        )
-    return [a if a.type == target else pc.cast(a, target) for a in arrays]
+        target = None
+    if target is not None:
+        try:
+            return [
+                pa.nulls(len(a), type=target) if kind is None else pc.cast(a, target)
+                for a, kind in zip(arrays, kinds, strict=True)
+            ]
+        except pa.ArrowInvalid:
+            if distinct != {"integer"}:
+                raise
+
+    # Factorize each type namespace separately, then give its codes a disjoint
+    # range so equal-looking values from different namespaces are never loops.
+    result = [pa.nulls(len(a), type=pa.uint64()) for a in arrays]
+    offset = 0
+    for kind in dict.fromkeys(kinds):
+        if kind is None:
+            continue
+        indices = [i for i, value in enumerate(kinds) if value == kind]
+        if kind == "integer":
+            codebook = {}
+            for i in indices:
+                values = [
+                    None if value is None else codebook.setdefault(value, offset + len(codebook))
+                    for value in arrays[i].to_pylist()
+                ]
+                result[i] = pa.array(values, type=pa.uint64())
+            offset += len(codebook)
+        else:
+            columns = [pc.cast(arrays[i], pa.large_string()) if kind == "string" else arrays[i] for i in indices]
+            encoded = _joint_factorize_arrow_values(*columns)
+            for i, codes in zip(indices, encoded, strict=True):
+                result[i] = pc.add(pc.cast(codes, pa.uint64()), pa.scalar(offset, type=pa.uint64()))
+            offset += max(pc.max(codes).as_py() for codes in encoded) + 1
+    return result
 
 
 def _prepared_pairs(
