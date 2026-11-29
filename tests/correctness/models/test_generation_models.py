@@ -406,8 +406,8 @@ def test_sts_epr_does_not_build_default_distance_matrix(monkeypatch):
     bindings this used to patch (`model_social_graph_random_geometric` ->
     `..._arrow`, `markov_diary_batch_generate` -> `..._arrow`,
     `model_sts_epr_simulate_agents` -> `..._arrow`) and dropped the
-    `model_distance_matrix_numpy` call entirely, so there is nothing left in
-    that name to intercept.
+    distance-matrix call entirely (its binding has since been removed), so there
+    is nothing left to intercept.
     """
     import pyarrow as pa
 
