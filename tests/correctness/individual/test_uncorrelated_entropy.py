@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/visits/uncorrelated_entropy.py."""
+"""Correctness tests for fastmob/measures/individual/uncorrelated_entropy.py."""
 
 from __future__ import annotations
 

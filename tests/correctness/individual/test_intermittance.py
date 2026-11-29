@@ -1,4 +1,4 @@
-"""Correctness tests for intermittance_and_degree_of_return in fastmob.measures.individual.intermittance."""
+"""Correctness tests for intermittance_and_degree_of_return in fastmob.measures.individual.mobility_profiling."""
 
 from __future__ import annotations
 

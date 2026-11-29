@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/spatial/waiting_times.py."""
+"""Correctness tests for fastmob/measures/individual/waiting_times.py."""
 
 from __future__ import annotations
 
