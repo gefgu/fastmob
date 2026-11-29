@@ -495,8 +495,9 @@ def _build_user_ranges_auto(
     uid_values = (
         pa.array(_as_arrow(uid_values)) if uid_values is not None else pa.array(df.get_column(uid_col).to_arrow())
     )
-    labels, ends = _build_presorted_user_ends(df, uid_col, uid_values)
-    grouped = len(pc.unique(labels)) == len(labels)
+    labels, ends, grouped = _presorted_user_ends_and_grouped(df, uid_col, uid_values, check_grouped=True)
+    if grouped is None:
+        grouped = len(pc.unique(labels)) == len(labels)
     if grouped and (timestamps is None or validate_timestamps_within_ends(timestamps, ends)) and _coordinates_usable():
         return labels, None, ends
 
@@ -762,31 +763,51 @@ def _build_presorted_user_ends(
     an Arrow array hand it over rather than have it converted again; converting
     a 4M-row column measured ~6ms.
     """
-    import pyarrow as pa
-    import pyarrow.compute as pc
+    labels, ends, _ = _presorted_user_ends_and_grouped(df, uid_col, uid_values)
+    return labels, ends
 
-    from fastmob._core import value_run_boundaries
+
+def _presorted_user_ends_and_grouped(
+    df: nw.DataFrame,
+    uid_col: str | None,
+    uid_values: Any | None = None,
+    *,
+    check_grouped: bool = False,
+) -> tuple[Any | None, Any, bool | None]:
+    """`_build_presorted_user_ends` plus, on request, whether the uids are grouped.
+
+    With `check_grouped`, the same Rust scan that finds the run boundaries also
+    checks that no uid leads two runs, which saves a separate uniqueness pass.
+    The third element is ``None`` when that verdict was not produced -- it was
+    not requested, or the scan declined the column (strings, dictionaries,
+    nulls) -- and a caller that needs it must check uniqueness itself.
+    """
+    from fastmob._core import value_run_boundaries, value_run_boundaries_checked
 
     n = len(df)
     if uid_col is None:
-        return None, pa.array([] if n == 0 else [n], type=pa.uint64())
+        return None, pa.array([] if n == 0 else [n], type=pa.uint64()), None
 
     if uid_values is None:
         uid_values = pa.array(df.get_column(uid_col).to_arrow())
     if n == 0:
-        return uid_values.slice(0, 0), pa.array([], type=pa.uint64())
+        return uid_values.slice(0, 0), pa.array([], type=pa.uint64()), None
 
     # Comparing adjacent elements of a flat primitive buffer in Rust measured
     # ~15x cheaper than `run_end_encode` at 4M rows.  It declines anything whose
     # runs are not simply "adjacent values compare equal" -- strings,
     # dictionaries, a column with nulls -- which then takes the Arrow route.
-    boundaries = value_run_boundaries(uid_values)
-    if boundaries is not None:
-        starts, ends = boundaries
-        return pc.take(uid_values, pa.array(starts)), pa.array(ends)
+    if check_grouped:
+        scanned = value_run_boundaries_checked(uid_values)
+    else:
+        boundaries = value_run_boundaries(uid_values)
+        scanned = None if boundaries is None else (*boundaries, None)
+    if scanned is not None:
+        starts, ends, grouped = scanned
+        return pc.take(uid_values, pa.array(starts)), pa.array(ends), grouped
 
     encoded = pc.run_end_encode(uid_values)
-    return encoded.values, pc.cast(encoded.run_ends, pa.uint64())
+    return encoded.values, pc.cast(encoded.run_ends, pa.uint64()), None
 
 
 def _build_presorted_indices_and_ends(
