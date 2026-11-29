@@ -52,9 +52,7 @@ def _metric_input(data: Any) -> Any:
 def distribution_from_raw(data: Any, unknown_label: str = "UNKNOWN") -> tuple[list[str], list[float], list[int]]:
     from fastmob import visit_purpose_distribution
 
-    return distribution_from_precomputed(
-        visit_purpose_distribution(_metric_input(data), unknown_label=unknown_label)
-    )
+    return distribution_from_precomputed(visit_purpose_distribution(_metric_input(data), unknown_label=unknown_label))
 
 
 def distribution_from_precomputed(data: Any) -> tuple[list[str], list[float], list[int]]:
@@ -88,9 +86,7 @@ def distribution_from_precomputed(data: Any) -> tuple[list[str], list[float], li
 def transition_from_raw(data: Any, unknown_label: str = "UNKNOWN") -> tuple[list[str], list[list[float]]]:
     from fastmob import activity_transition_matrix
 
-    return matrix_from_precomputed(
-        activity_transition_matrix(_metric_input(data), unknown_label=unknown_label)
-    )
+    return matrix_from_precomputed(activity_transition_matrix(_metric_input(data), unknown_label=unknown_label))
 
 
 def matrix_from_precomputed(data: Any) -> tuple[list[str], list[list[float]]]:
@@ -115,7 +111,5 @@ def matrix_from_precomputed(data: Any) -> tuple[list[str], list[list[float]]]:
 def daily_from_raw(data: Any, unknown_label: str = "UNKNOWN") -> tuple[list[list[float]], list[str], int]:
     from fastmob import daily_activity_distribution
 
-    matrix, categories, n_bins = daily_activity_distribution(
-        _metric_input(data), unknown_label=unknown_label
-    )
+    matrix, categories, n_bins = daily_activity_distribution(_metric_input(data), unknown_label=unknown_label)
     return np.asarray(matrix, dtype=float).tolist(), [str(category) for category in categories], int(n_bins)
