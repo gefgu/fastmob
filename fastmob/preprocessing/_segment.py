@@ -45,6 +45,7 @@ def _assign_segment_column(df: nw.DataFrame, segment_ids: Any) -> Any:
 # Bare extractor is kept for the numeric timestamps_data input required by the
 # segmentation kernel. Ordering receives the original Arrow timestamp array
 # separately.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 

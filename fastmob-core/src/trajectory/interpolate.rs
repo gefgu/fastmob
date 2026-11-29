@@ -158,6 +158,7 @@ fn evaluate_cubic_spline(t: &[f64], y: &[f64], m: &[f64], seg: usize, query_t: f
 // Kinematic (velocity-continuous Hermite cubic) interpolation.
 // ---------------------------------------------------------------------------
 
+// TODO(cleanup): the 1e-12 determinant threshold is absolute: gaps shorter than ~3 ms silently return (0, 0); make it scale-relative.
 /// Solves `b, c` for `p(t) = x0 + v0*t + b*t^2/2 + c*t^3/6` such that
 /// `p(dt) = x1` and `p'(dt) = (x1 - x0) / dt` (the gap's own secant slope,
 /// used as the exit-velocity boundary condition -- matches PTRAIL's
@@ -213,6 +214,7 @@ fn fit_cubic_spline(times: &[f64], lats: &[f64], lngs: &[f64]) -> Option<CubicSp
 
 fn cubic_spline_point(spline: &CubicSplineFit, t0: f64, t_new: f64) -> Option<(f64, f64)> {
     let (sp_times, lat_m, sp_lats, lng_m, sp_lngs) = spline;
+    // TODO(cleanup): partial_cmp().unwrap() panics on NaN; use total_cmp and reject non-finite timestamps up front.
     match sp_times.binary_search_by(|probe| probe.partial_cmp(&t0).unwrap()) {
         Ok(seg) if seg + 1 < sp_times.len() => Some((
             evaluate_cubic_spline(sp_times, sp_lats, lat_m, seg, t_new),

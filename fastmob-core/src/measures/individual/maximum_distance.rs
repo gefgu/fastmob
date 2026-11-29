@@ -32,6 +32,8 @@ pub fn maximum_distance_impl(
     maximum_distance_ranges_impl(latitudes, longitudes, &ranges)
 }
 
+// TODO(cleanup): `valid_rows` is indexed without checking its length (and `ends`/indices are trusted). Python callers validate, direct Rust callers
+// TODO(cleanup): (e.g. fastmob-rs) do not: return Err or debug_assert on mismatched lengths.
 pub fn maximum_distance_indexed_impl(
     latitudes: &[f64],
     longitudes: &[f64],

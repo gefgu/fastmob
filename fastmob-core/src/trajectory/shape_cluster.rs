@@ -36,6 +36,7 @@ pub fn cluster_shape_signatures(
         if sig.len() != dim {
             return Err("all signatures must have the same length".to_string());
         }
+        // TODO(cleanup): shape signatures are narrowed from f64 to f32 before DBSCAN: check that this does not change cluster membership.
         flat.extend(sig.iter().map(|&v| v as f32));
     }
 
