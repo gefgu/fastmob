@@ -29,6 +29,11 @@ pub fn model_radiation_probabilities_impl(
                 return Vec::new();
             }
             let origin_relevance = relevances[origin];
+            // The radiation model normalises by the relevance outside the origin; with none there
+            // is nothing to distribute and the factor below would divide by zero.
+            if total_relevance - origin_relevance <= 0.0 {
+                return Vec::new();
+            }
             let normalization_factor = 1.0 / (1.0 - origin_relevance / total_relevance);
             let mut destinations_and_distances: Vec<(usize, f64)> = (0..n)
                 .filter(|&destination| destination != origin)

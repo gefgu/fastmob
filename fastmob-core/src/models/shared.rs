@@ -1,6 +1,13 @@
 use rand::Rng;
 
 pub(crate) fn sample_tpl_rng(rng: &mut impl Rng, xmin: f64, alpha: f64, lambda_: f64) -> f64 {
+    // The rejection loop below never terminates when xmin is not a finite positive number
+    // (the acceptance probability becomes 0 or NaN) or when lambda_ is not finite and positive.
+    // The Python wrappers validate these, so a violation here is a programming error: fail loudly.
+    assert!(
+        xmin.is_finite() && xmin > 0.0 && lambda_.is_finite() && lambda_ > 0.0 && alpha.is_finite(),
+        "sample_tpl_rng needs finite xmin > 0, lambda > 0 and a finite alpha (got xmin={xmin}, alpha={alpha}, lambda={lambda_})"
+    );
     loop {
         let u: f64 = rng.gen_range(0.0_f64..1.0);
         let x = xmin - (1.0 / lambda_) * (1.0 - u).ln();
