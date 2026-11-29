@@ -1,9 +1,8 @@
 use rayon::prelude::*;
 use std::sync::Arc;
 
-use crate::utils::haversine::haversine_km;
+use crate::utils::haversine::{EARTH_RADIUS_KM, haversine_km};
 
-const EARTH_RADIUS_KM: f64 = 6371.01;
 pub const EPR_OD_CACHE_SIZE: u64 = 2_000;
 
 fn haversine_km_radians(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {

@@ -3,6 +3,11 @@ use geo::{Distance, Haversine, Point};
 use numkong::Haversine as NumKongHaversine;
 use rayon::prelude::*;
 
+/// Mean earth radius in kilometres (the IUGG value, 6371.0088 km), matching `geo`'s Haversine
+/// radius so every distance in the library (`haversine_km`, the gravity model, planar
+/// projections, radius of gyration) agrees. Use this instead of writing the number again.
+pub const EARTH_RADIUS_KM: f64 = 6_371.008_8;
+
 #[cfg(feature = "numkong")]
 const GEO_HAVERSINE_RADIUS_M: f64 = 6_371_008.8;
 #[cfg(feature = "numkong")]
@@ -123,11 +128,6 @@ pub fn adjacent_haversine_max_km(
         .into_iter()
         .fold(0.0f64, f64::max)
 }
-
-/// Mean earth radius in kilometres, matching `geo`'s Haversine radius
-/// (`GEO_HAVERSINE_RADIUS_M` above, expressed in km) so planar-projected
-/// distances stay consistent with `haversine_km`.
-const EARTH_RADIUS_KM: f64 = 6371.0088;
 
 /// Project a slice of lat/lng points to local equirectangular planar
 /// kilometre coordinates around the slice's mean latitude.
