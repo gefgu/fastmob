@@ -167,13 +167,13 @@ def test_generate_daily_motifs_handles_unmatched_location():
     assert len(result) == 5
 
 
-def test_generate_daily_motifs_presorted_matches_default_path():
+def test_generate_daily_motifs_is_deterministic():
     sp, locations = _staypoints_and_locations()
-    default_result = sp.generate_daily_motifs(locations)
-    presorted_result = sp.generate_daily_motifs(locations)
+    first = sp.generate_daily_motifs(locations)
+    second = sp.generate_daily_motifs(locations)
     pd.testing.assert_frame_equal(
-        default_result.sort_values(["uid", "date"]).reset_index(drop=True),
-        presorted_result.sort_values(["uid", "date"]).reset_index(drop=True),
+        first.sort_values(["uid", "date"]).reset_index(drop=True),
+        second.sort_values(["uid", "date"]).reset_index(drop=True),
     )
 
 

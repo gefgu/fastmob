@@ -120,11 +120,13 @@ def test_od_matrix_weighted(backend):
 
 @pytest.mark.parametrize("backend", [pd.DataFrame, pl.DataFrame])
 def test_od_matrix_missing_weights_and_invalid_dtype(backend):
-    trips = backend({
-        "origin_area": ["A", "A", "B", "B"],
-        "destination_area": ["B", "B", "A", "A"],
-        "weight": [1.5, float("nan"), None, float("nan")],
-    })
+    trips = backend(
+        {
+            "origin_area": ["A", "A", "B", "B"],
+            "destination_area": ["B", "B", "A", "A"],
+            "weight": [1.5, float("nan"), None, float("nan")],
+        }
+    )
     result = od_matrix(trips, weight_col="weight")
     rows = result.to_dict("records") if backend is pd.DataFrame else result.to_dicts()
     assert [row["count"] for row in rows] == [1.5, 0.0]
