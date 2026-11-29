@@ -924,7 +924,17 @@ fn histogram_threshold(histogram: &FxHashMap<u32, usize>, p: f64) -> f64 {
     unreachable!()
 }
 
-/// Only one replica's aggregate and overlap are resident at a time.
+/// Each replica keeps its own workspace and returns only threshold summaries.
+#[cfg(feature = "recast-roaring-persistence")]
+#[path = "recast_persistence.rs"]
+mod roaring_persistence;
+
+#[cfg(feature = "recast-roaring-persistence")]
+type SamplingDay = (Vec<u32>, Vec<f64>, usize);
+
+#[cfg(feature = "recast-roaring-persistence")]
+type Aggregate = (Vec<u32>, Vec<u32>, Vec<f32>);
+
 fn classify_events_streaming(
     node_count: usize,
     temporal: TemporalEvents,
@@ -933,6 +943,10 @@ fn classify_events_streaming(
     seed: u64,
 ) -> RecastOutput {
     let started = Instant::now();
+    #[cfg(feature = "recast-roaring-persistence")]
+    let (edge_from, edge_to, persistence) =
+        roaring_persistence::observed_aggregate(node_count, &temporal.events);
+    #[cfg(not(feature = "recast-roaring-persistence"))]
     let (edge_from, edge_to, persistence) = aggregate(&temporal.events);
     profile("observed_aggregate", started, edge_from.len());
     let time_steps = temporal.events.len();
@@ -988,34 +1002,42 @@ fn classify_events_streaming(
                     .num_threads(workers_per_replica)
                     .build()
                     .unwrap();
-                let started = Instant::now();
-                let counts = pool.install(|| {
-                    sampling
-                        .par_iter()
-                        .enumerate()
-                        .fold(
-                            FxHashMap::default,
-                            |mut counts, (window, (order, seq, sum))| {
-                                let mut rng = Xoshiro256PlusPlus::seed_from_u64(stream_seed(
-                                    seed, replica, window,
-                                ));
-                                sample_ordered_edges(order, seq, *sum, &mut rng, |a, b| {
-                                    *counts.entry(edge(a, b)).or_insert(0usize) += 1;
-                                });
-                                counts
-                            },
-                        )
-                        .reduce(FxHashMap::default, |mut left, right| {
-                            for (edge, count) in right {
-                                *left.entry(edge).or_insert(0) += count;
-                            }
-                            left
-                        })
+                #[cfg(feature = "recast-roaring-persistence")]
+                let (from, to, persistence) = pool.install(|| {
+                    roaring_persistence::null_aggregate(node_count, sampling, replica, seed)
                 });
-                profile("null_sample_aggregate", started, counts.len());
-                let started = Instant::now();
-                let (from, to, persistence) = aggregate_from_counts(counts, time_steps);
-                profile("null_order", started, from.len());
+                #[cfg(not(feature = "recast-roaring-persistence"))]
+                let (from, to, persistence) = {
+                    let started = Instant::now();
+                    let counts = pool.install(|| {
+                        sampling
+                            .par_iter()
+                            .enumerate()
+                            .fold(
+                                FxHashMap::default,
+                                |mut counts, (window, (order, seq, sum))| {
+                                    let mut rng = Xoshiro256PlusPlus::seed_from_u64(stream_seed(
+                                        seed, replica, window,
+                                    ));
+                                    sample_ordered_edges(order, seq, *sum, &mut rng, |a, b| {
+                                        *counts.entry(edge(a, b)).or_insert(0usize) += 1;
+                                    });
+                                    counts
+                                },
+                            )
+                            .reduce(FxHashMap::default, |mut left, right| {
+                                for (edge, count) in right {
+                                    *left.entry(edge).or_insert(0) += count;
+                                }
+                                left
+                            })
+                    });
+                    profile("null_sample_aggregate", started, counts.len());
+                    let started = Instant::now();
+                    let (from, to, persistence) = aggregate_from_counts(counts, time_steps);
+                    profile("null_order", started, from.len());
+                    (from, to, persistence)
+                };
                 let started = Instant::now();
                 let overlap = pool.install(|| overlaps(node_count, &from, &to));
                 profile("null_overlap", started, from.len());
