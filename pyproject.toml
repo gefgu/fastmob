@@ -8,7 +8,7 @@ description = "High-performance mobility analysis with a Rust-accelerated core a
 readme = "README.md"
 requires-python = ">=3.9"
 license = "BSD-3-Clause"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "licenses/fastmob-core/*"]
 authors = [
     { name = "Gustavo Henrique Bruno dos Santos" },
 ]
@@ -87,11 +87,8 @@ docs = [
     "fastmob-vis>=0.1.1,<0.2",
 ]
 
-[tool.uv.sources]
-fastmob-vis = { path = "fastmob-vis", editable = true }
-
 [tool.pytest.ini_options]
-testpaths = ["tests", "benchmarks/tests"]
+testpaths = ["tests"]
 python_files = ["test_*.py"]
 
 [tool.coverage.run]
@@ -105,14 +102,9 @@ skip_covered = true
 [tool.ruff]
 target-version = "py39"
 line-length = 120
-src = ["fastmob", "scripts", "tests", "benchmarks"]
-extend-exclude = ["benchmarks/*.ipynb"]
+src = ["fastmob", "scripts", "tests"]
 
 [tool.ruff.lint.per-file-ignores]
-# These scripts intentionally modify sys.path before importing benchmark-only
-# and optional third-party dependencies.
-"benchmarks/*.py" = ["E402"]
-"benchmarks/**/*.py" = ["E402"]
 "tests/correctness/models/test_large_scale_parity.py" = ["E402"]
 "tests/correctness/tessellation/test_tilers.py" = ["E402"]
 "tests/populate_*.py" = ["E402"]

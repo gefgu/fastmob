@@ -202,7 +202,7 @@ These functions have no comparable implementation in the other libraries, so the
 The figures are drawn from the raw results of the sibling `fastmob_benchmarks` repository:
 
 ```bash
-uv run --no-project --with matplotlib python scripts/make_benchmark_figures.py
+uv run --no-project --with matplotlib python ../fastmob_benchmarks/scripts/make_benchmark_figures.py --bench-repo ../fastmob_benchmarks
 ```
 
 Each figure is one entry of `figures()` in that script, so a new comparison needs one new entry.

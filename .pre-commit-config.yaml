@@ -4,7 +4,7 @@ repos:
     hooks:
       - id: ruff-check
         args: [--fix]
-        files: ^(benchmarks|docs|fastmob|fastmob-vis|scripts|tests)/.*\.(py|ipynb)$
+        files: ^(docs|fastmob|scripts|tests)/.*\.(py|ipynb)$
   - repo: local
     hooks:
       - id: cargo-clippy
