@@ -49,7 +49,7 @@ if [ "$DEAD_CODE" -eq 1 ]; then
     echo "== Dead-code report (informational) =="
     if command -v vulture >/dev/null 2>&1; then
         # n_jobs is accepted for API compatibility; `arg` is a tracer callback signature.
-        vulture fastmob fastmob-vis/fastmob_vis --min-confidence 80 --ignore-names n_jobs,arg || true
+        vulture fastmob --min-confidence 80 --ignore-names n_jobs,arg || true
     else
         echo "vulture not installed (uv pip install vulture); skipping"
     fi

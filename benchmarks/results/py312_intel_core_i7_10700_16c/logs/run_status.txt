@@ -1,4 +1,0 @@
-PHASE=skmob
-JOB=skmob_individual_speed_workflow_tdf
-STATUS=running
-LAST_UPDATED=2026-06-10T16:55:27Z
