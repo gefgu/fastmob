@@ -109,7 +109,7 @@ def _match_user(rows, edges, network, radius_m, max_candidates, sigma_m, gap_sec
             layer_scores, pointers = [], []
             for right_idx, (right, emission) in enumerate(current):
                 best_score, best_left = -inf, -1
-                for left_idx, (_left, _emission) in enumerate(previous):
+                for left_idx, (_left, _) in enumerate(previous):
                     route_idx = left_idx * len(current) + right_idx
                     if not connected[route_idx]:
                         continue
