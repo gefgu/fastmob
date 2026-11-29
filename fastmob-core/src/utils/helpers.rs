@@ -366,3 +366,40 @@ mod tests {
         assert!(!all_finite(&values));
     }
 }
+
+/// Debug-build check for kernels that write results through raw pointers from several threads:
+/// every row index may appear at most once and must be in bounds, otherwise two users would
+/// write to the same slot (a data race).
+pub fn debug_assert_unique_indices(n: usize, indices: &[usize]) {
+    if cfg!(debug_assertions) {
+        let mut seen = vec![false; n];
+        for &idx in indices {
+            assert!(idx < n, "row index {idx} is out of bounds for {n} rows");
+            assert!(
+                !seen[idx],
+                "row index {idx} appears more than once; per-user writes would overlap"
+            );
+            seen[idx] = true;
+        }
+    }
+}
+
+/// Debug-build check that per-user ranges are in bounds and do not overlap.
+pub fn debug_assert_disjoint_ranges(n: usize, ranges: &[(usize, usize)]) {
+    if cfg!(debug_assertions) {
+        let mut sorted: Vec<(usize, usize)> = ranges.to_vec();
+        sorted.sort_unstable();
+        let mut previous_end = 0usize;
+        for (start, end) in sorted {
+            assert!(
+                start <= end && end <= n,
+                "range ({start}, {end}) is invalid for {n} rows"
+            );
+            assert!(
+                start >= previous_end,
+                "range ({start}, {end}) overlaps a previous range"
+            );
+            previous_end = end;
+        }
+    }
+}
