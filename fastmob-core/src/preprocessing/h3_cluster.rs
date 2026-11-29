@@ -61,6 +61,10 @@ fn cluster_cell_range(
 ) -> Result<Vec<i32>, String> {
     let mut cell_stats: FxHashMap<u64, CellStats> = FxHashMap::default();
     for (offset, &cell) in cells.iter().enumerate() {
+        // Rows with invalid or null coordinates carry no location: leave them as noise (-1).
+        if cell == INVALID_CELL {
+            continue;
+        }
         cell_stats
             .entry(cell)
             .and_modify(|stats| stats.count += 1)
@@ -129,6 +133,7 @@ pub fn h3_connected_components(
     group_ends: &[usize],
     resolution: Resolution,
     min_samples: usize,
+    valid_rows: Option<&[bool]>,
 ) -> Result<Vec<i32>, String> {
     if lats.len() != lngs.len() {
         return Err("latitude and longitude arrays must have the same length".to_string());
@@ -142,13 +147,13 @@ pub fn h3_connected_components(
         return Err("group_ends must be sorted and end at the coordinate length".to_string());
     }
 
-    let cells = batch_latlng_to_cells(lats, lngs, resolution, None);
-    if let Some(row) = cells.iter().position(|&cell| cell == INVALID_CELL) {
-        return Err(format!(
-            "invalid latitude/longitude at row {row}: ({}, {})",
-            lats[row], lngs[row]
-        ));
+    if valid_rows.is_some_and(|valid| valid.len() != lats.len()) {
+        return Err("valid_rows must have the same length as the coordinate arrays".to_string());
     }
+
+    // Invalid, non-finite, out-of-range or null coordinates map to INVALID_CELL and end up as
+    // noise, the same way `batch_latlng_to_cells` treats them everywhere else.
+    let cells = batch_latlng_to_cells(lats, lngs, resolution, valid_rows);
 
     let starts = std::iter::once(0)
         .chain(group_ends.iter().copied())
@@ -173,6 +178,7 @@ mod tests {
             &[3],
             Resolution::Eleven,
             1,
+            None,
         )
         .unwrap();
         assert_eq!(labels[0], labels[1]);
@@ -188,8 +194,23 @@ mod tests {
             &[3],
             Resolution::Eleven,
             2,
+            None,
         )
         .unwrap();
         assert_eq!(labels, vec![-1, -1, -1]);
+    }
+
+    #[test]
+    fn invalid_and_masked_rows_are_noise_without_failing_the_batch() {
+        let labels = h3_connected_components(
+            &[48.8566, f64::NAN, 48.8567, 48.8566],
+            &[2.3522, 2.3522, 2.3523, 2.3522],
+            &[4],
+            Resolution::Eleven,
+            1,
+            Some(&[true, true, true, false]),
+        )
+        .unwrap();
+        assert_eq!(labels, vec![0, -1, 0, -1]);
     }
 }
