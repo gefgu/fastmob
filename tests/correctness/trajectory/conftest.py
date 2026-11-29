@@ -23,7 +23,7 @@ import pytest
 
 def _interpolate_rows():
     rows = []
-    for i, (hour, lat) in enumerate(zip([0, 2, 3], [0.0, 1.0, 2.0])):
+    for hour, lat in zip([0, 2, 3], [0.0, 1.0, 2.0]):
         rows.append(
             {
                 "uid": "gap",
