@@ -67,8 +67,6 @@ def _normalize_frequency_for_narwhals(freq: str) -> str | None:
         return f"{count}{_CASE_SENSITIVE_ALIASES[unit]}"
     if any(char.isupper() for char in unit) and unit not in {"D", "H", "S", "T"}:
         return None
-    if unit == "M":
-        return None
     unit_key = unit.lower()
     normalized_unit = _FREQ_UNIT_ALIASES.get(unit_key)
     if normalized_unit is None:

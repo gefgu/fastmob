@@ -9,7 +9,6 @@ from fastmob._core import (
     individual_mobility_network_presorted,
 )
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
@@ -19,8 +18,6 @@ from fastmob.utils._common import (
     _to_native,
     _with_datetime_column,
 )
-
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def _unpack_network(raw: tuple[Any, ...]) -> tuple[Any, ...]:
