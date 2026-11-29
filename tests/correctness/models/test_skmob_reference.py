@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import random
 from typing import Any
 
-import numpy as np
 import pandas as pd
 import pytest
 from fastmob.models import MarkovDiaryGenerator, STS_epr
@@ -41,27 +39,11 @@ def model_diary_training() -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
-def _reset_model_rng(seed: int = MODEL_SEED) -> None:
-    np.random.seed(seed)
-    random.seed(seed)
-
-
 def _expected(models_reference: SkmobReferenceDataset, name: str) -> pd.DataFrame:
     expected = models_reference.result(name)
     if expected is None:
         pytest.skip(f"No cached skmob model output for {name}")
     return expected
-
-
-def _normalize_flow(df: Any) -> pd.DataFrame:
-    if hasattr(df, "df"):
-        df = df.df
-    out = pd.DataFrame(df).copy()
-    out = out[["origin", "destination", "flow"]]
-    out["origin"] = out["origin"].astype(str)
-    out["destination"] = out["destination"].astype(str)
-    out["flow"] = pd.to_numeric(out["flow"], errors="raise")
-    return out.sort_values(["origin", "destination"], kind="mergesort").reset_index(drop=True)
 
 
 def _normalize_trajectory(df: Any) -> pd.DataFrame:
