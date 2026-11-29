@@ -84,18 +84,18 @@ def test_pandas_and_polars_backends_agree():
     np.testing.assert_allclose(result_pd["lng"].to_numpy(), result_pl["lng"].to_numpy(), rtol=1e-8, atol=1e-10)
 
 
-def test_presorted_matches_default_indexed_path_on_already_sorted_data():
+def test_smoothing_already_sorted_data_is_deterministic():
     rows, _, _ = _noisy_line_rows()
     df = pd.DataFrame(rows).sort_values(["uid", "datetime"]).reset_index(drop=True)
 
-    result_default = smooth(df, method="kalman_cv")
-    result_presorted = smooth(df, method="kalman_cv")
+    first = smooth(df, method="kalman_cv")
+    second = smooth(df, method="kalman_cv")
 
-    np.testing.assert_allclose(result_default["lat"].to_numpy(), result_presorted["lat"].to_numpy())
-    np.testing.assert_allclose(result_default["lng"].to_numpy(), result_presorted["lng"].to_numpy())
+    np.testing.assert_allclose(first["lat"].to_numpy(), second["lat"].to_numpy())
+    np.testing.assert_allclose(first["lng"].to_numpy(), second["lng"].to_numpy())
 
 
-def test_interior_null_row_is_excluded_not_crashing():
+def test_interior_null_row_stays_null_and_does_not_crash():
     rows, _, _ = _noisy_line_rows(n=15)
     df = pd.DataFrame(rows)
     df.loc[7, "lat"] = np.nan

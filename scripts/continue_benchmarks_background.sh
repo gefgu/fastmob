@@ -15,6 +15,7 @@ export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/fastmob-matplotlib}"
 mkdir -p "$MPLCONFIGDIR"
 
 DRIVER_LOG="$LOG_DIR/background_continue_driver.log"
+FAILURES=()
 
 timestamp() {
     date -u +"%Y-%m-%dT%H:%M:%SZ"
@@ -39,6 +40,9 @@ run_if_missing() {
     local status=$?
     printf '%s\n' "$status" > "$LOG_DIR/${label}.status"
     log "finish $label: exit $status"
+    if [ "$status" -ne 0 ]; then
+        FAILURES+=("${label} (${status})")
+    fi
     return 0
 }
 
@@ -51,6 +55,9 @@ run_always() {
     local status=$?
     printf '%s\n' "$status" > "$LOG_DIR/${label}.status"
     log "finish $label: exit $status"
+    if [ "$status" -ne 0 ]; then
+        FAILURES+=("${label} (${status})")
+    fi
     return 0
 }
 
@@ -122,5 +129,10 @@ run_always \
     bash scripts/plot_all_comparisons.sh \
         --env-dir "$RESULTS_DIR" --input-order both
 
+if [ "${#FAILURES[@]}" -gt 0 ]; then
+    printf '%s\n' "${FAILURES[@]}" > "$RESULTS_DIR/background_continue.failed"
+    log "background continuation finished with ${#FAILURES[@]} failed job(s); see background_continue.failed"
+    exit 1
+fi
 touch "$RESULTS_DIR/background_continue.done"
 log "background continuation complete"

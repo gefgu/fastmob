@@ -54,10 +54,6 @@ LITERATURE_TO_FASTMOB_MOTIF_ID: dict[int, int] = {
 }
 
 LITERATURE_MOTIF_IDS = tuple(LITERATURE_TO_FASTMOB_MOTIF_ID.values())
-LITERATURE_MOTIF_ID_TO_ORDINAL = {
-    fastmob_motif_id: literature_motif_id
-    for literature_motif_id, fastmob_motif_id in LITERATURE_TO_FASTMOB_MOTIF_ID.items()
-}
 
 
 @cache
@@ -196,10 +192,7 @@ def map_motif_distribution_to_literature_basis(distribution_df: Any) -> list[dic
         percentages = [float(value) for value in column(distribution_df, "percentage")]
     else:
         total_count = sum(float(value) for value in counts)
-        percentages = [
-            (float(value) / total_count) * 100.0 if total_count > 0 else 0.0
-            for value in counts
-        ]
+        percentages = [(float(value) / total_count) * 100.0 if total_count > 0 else 0.0 for value in counts]
 
     for motif_id, percentage, count in zip(motif_ids, percentages, counts):
         try:

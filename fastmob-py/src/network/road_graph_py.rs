@@ -1,6 +1,6 @@
 use fastmob_core::network::road_graph::{
-    batch_nearest_coordinates, batch_road_distances, batch_road_routes, batch_route_edge_flows,
-    subsample_waypoints, RoadGraph,
+    RoadGraph, batch_nearest_coordinates, batch_road_distances, batch_road_routes,
+    batch_route_edge_flows,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -189,32 +189,6 @@ impl RoadNetworkHandle {
 }
 
 #[pyfunction]
-#[pyo3(name = "subsample_waypoints")]
-pub fn subsample_waypoints_arrow(
-    lats: PyArray,
-    lngs: PyArray,
-    times: PyArray,
-    max_points: usize,
-) -> PyResult<(PyArray, PyArray, PyArray)> {
-    let lats = as_f64_array(lats, "lats")?;
-    let lngs = as_f64_array(lngs, "lngs")?;
-    let times = as_i64_array(times, "times")?;
-    validate_equal_lengths(lats.len(), lngs.len(), "lats and lngs")?;
-    validate_equal_lengths(lats.len(), times.len(), "coordinates and times")?;
-    let (out_lats, out_lngs, out_times) = subsample_waypoints(
-        arrow_values(&lats),
-        arrow_values(&lngs),
-        arrow_i64_values(&times),
-        max_points,
-    );
-    Ok((
-        f64_results_into_arrow(out_lats),
-        f64_results_into_arrow(out_lngs),
-        i64_results_into_arrow(out_times),
-    ))
-}
-
-#[pyfunction]
 pub fn nearest_nodes_arrow(
     py: Python<'_>,
     query_lat: PyArray,
@@ -246,11 +220,7 @@ pub fn nearest_nodes_arrow(
         .zip(distances.iter())
         .map(
             |(node, &distance)| {
-                if distance <= max_distance_m {
-                    node
-                } else {
-                    -1
-                }
+                if distance <= max_distance_m { node } else { -1 }
             },
         )
         .collect();

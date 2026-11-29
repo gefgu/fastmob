@@ -124,38 +124,6 @@ run_comparison() {
     fi
 }
 
-run_model_comparison() {
-    local suite="$1"
-    local original_json="$2"
-    local optimized_json="$3"
-    local label="$4"
-    shift 4
-
-    if [ ! -f "$original_json" ]; then
-        echo "Skipping ${label}: missing $(basename "$original_json")"
-        return 0
-    fi
-    if [ ! -f "$optimized_json" ]; then
-        echo "Skipping ${label}: missing $(basename "$optimized_json")"
-        return 0
-    fi
-
-    echo
-    echo "==> Plotting ${label}"
-    if "$PYTHON" "$PLOT_SCRIPT" \
-        --original-json "$original_json" \
-        --optimized-json "$optimized_json" \
-        --suite "$suite" \
-        --output-dir "$OUTPUT_DIR" \
-        "$@"; then
-        echo "==> ${label}: ok"
-    else
-        local status=$?
-        echo "==> ${label}: failed with exit code ${status}"
-        FAILURES+=("${label} (${status})")
-    fi
-}
-
 for suite in individual collective preprocessing evaluation privacy; do
     for backend in pandas polars; do
         while IFS= read -r input_order; do

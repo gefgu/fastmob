@@ -98,7 +98,7 @@ def random_entropy(
     real_entropy : Entropy that captures temporal order and frequency of visits.
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,

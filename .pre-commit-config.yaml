@@ -12,4 +12,10 @@ repos:
         entry: cargo clippy --all-targets --all-features -- -D warnings
         language: system
         pass_filenames: false
-        files: ^(Cargo\.(toml|lock)|src/.*\.rs)$
+        files: ^(Cargo\.(toml|lock)|fastmob-[a-z]+/(Cargo\.toml|src/.*\.rs|tests/.*\.rs|benches/.*\.rs))$
+      - id: api-coverage
+        name: regenerate docs/API_COVERAGE.md
+        entry: .venv/bin/python scripts/gen_api_coverage.py
+        language: system
+        pass_filenames: false
+        files: ^fastmob/.*\.py$

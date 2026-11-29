@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-import time
 from collections.abc import Iterable
 from importlib import import_module
 from typing import Any
@@ -10,6 +8,8 @@ import narwhals as nw
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
+
+from ._profiling import StageTimer
 
 _ROW_ORDER_COL = "__fastmob_row_order__"
 
@@ -379,7 +379,7 @@ def _build_indexed_user_ranges(
 
     from fastmob._core import indexed_user_indices, single_user_indices, time_ordered_user_indices
 
-    profile = os.environ.get("FASTMOB_PROFILE_JUMP_LENGTHS") == "1"
+    timer = StageTimer("FASTMOB_PROFILE_JUMP_LENGTHS", "[jump_lengths] user ranges")
 
     if uid_col is None:
         if timestamps is None:
@@ -390,36 +390,20 @@ def _build_indexed_user_ranges(
 
     if uid_values is None:
         uid_values = pa.array(df.get_column(uid_col).to_arrow())
-    factorize_started = time.perf_counter()
     codes, representatives = _factorize_arrow_values(uid_values, sort=False)
-    if profile:
-        print(
-            f"[jump_lengths] user-ID factorization: "
-            f"{time.perf_counter() - factorize_started:.6f}s "
-            f"({len(representatives):,} groups)",
-            flush=True,
-        )
-    ordering_started = time.perf_counter()
+    timer.checkpoint("user_id_factorization")
     if timestamps is None:
         raw_indices, raw_ends = indexed_user_indices(codes, len(representatives))
     else:
         raw_indices, raw_ends = time_ordered_user_indices(codes, timestamps, len(representatives))
-    if profile:
-        print(
-            f"[jump_lengths] user/time ordering and range construction: {time.perf_counter() - ordering_started:.6f}s",
-            flush=True,
-        )
-    labels_started = time.perf_counter()
+    timer.checkpoint("ordering_and_ranges")
     labels = pc.take(uid_values, representatives)
     del codes
-    if profile:
-        print(
-            f"[jump_lengths] representative label extraction: {time.perf_counter() - labels_started:.6f}s",
-            flush=True,
-        )
+    timer.checkpoint("label_extraction")
     indices = pa.array(_as_arrow(raw_indices))
     ends = pa.array(_as_arrow(raw_ends))
     del raw_indices, raw_ends, representatives
+    timer.emit()
     return labels, indices, ends
 
 

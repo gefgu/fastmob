@@ -5,8 +5,8 @@
 //! signature values are already normalized to `[0,1]` and a plain Euclidean
 //! ball is the natural (and simpler) neighbourhood shape at that point.
 
-use linfa::traits::Transformer;
 use linfa::DatasetBase;
+use linfa::traits::Transformer;
 use linfa_clustering::Dbscan;
 use ndarray015::Array2;
 
@@ -36,6 +36,7 @@ pub fn cluster_shape_signatures(
         if sig.len() != dim {
             return Err("all signatures must have the same length".to_string());
         }
+        // TODO(cleanup): shape signatures are narrowed from f64 to f32 before DBSCAN: check that this does not change cluster membership.
         flat.extend(sig.iter().map(|&v| v as f32));
     }
 

@@ -346,11 +346,50 @@ def test_geosim_generates_trajectory():
     assert len(result) >= 2
 
 
+def _fitted_diary_generator() -> MarkovDiaryGenerator:
+    traj = pd.DataFrame(
+        {
+            "uid": [1, 1, 1, 1, 2, 2, 2],
+            "datetime": pd.to_datetime(
+                [
+                    "2020-01-01 00:00:00",
+                    "2020-01-01 01:00:00",
+                    "2020-01-01 02:00:00",
+                    "2020-01-01 03:00:00",
+                    "2020-01-01 00:00:00",
+                    "2020-01-01 01:00:00",
+                    "2020-01-01 02:00:00",
+                ]
+            ),
+            "cluster": [0, 1, 0, 1, 0, 0, 1],
+        }
+    )
+    mdg = MarkovDiaryGenerator()
+    mdg.fit(traj, 2, lid="cluster")
+    return mdg
+
+
+def test_sts_epr_requires_fitted_diary_generator():
+    start = pd.Timestamp("2020-01-01 00:00:00")
+    end = pd.Timestamp("2020-01-01 06:00:00")
+
+    with pytest.raises(ValueError, match="has not been fitted"):
+        STS_epr().generate(
+            start,
+            end,
+            _locations(_tessellation(3)),
+            MarkovDiaryGenerator(),
+            n_agents=2,
+            random_state=0,
+            relevance_column="relevance",
+        )
+
+
 def test_sts_epr_generates_trajectory():
     pytest.importorskip("igraph")
     start = pd.Timestamp("2020-01-01 00:00:00")
     end = pd.Timestamp("2020-01-01 06:00:00")
-    mdg = MarkovDiaryGenerator()
+    mdg = _fitted_diary_generator()
 
     result = STS_epr().generate(
         start, end, _locations(_tessellation(3)), mdg, n_agents=2, random_state=0, relevance_column="relevance"
@@ -367,8 +406,8 @@ def test_sts_epr_does_not_build_default_distance_matrix(monkeypatch):
     bindings this used to patch (`model_social_graph_random_geometric` ->
     `..._arrow`, `markov_diary_batch_generate` -> `..._arrow`,
     `model_sts_epr_simulate_agents` -> `..._arrow`) and dropped the
-    `model_distance_matrix_numpy` call entirely, so there is nothing left in
-    that name to intercept.
+    distance-matrix call entirely (its binding has since been removed), so there
+    is nothing left to intercept.
     """
     import pyarrow as pa
 
@@ -589,3 +628,38 @@ def test_gravity_matches_skmob_when_available():
     theirs = SkmobGravity().generate(tess, out_format="probabilities").to_matrix()
 
     np.testing.assert_allclose(ours, theirs, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("model_cls", [EPR, DensityEPR, SpatialEPR])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tau": 0},
+        {"tau": float("inf")},
+        {"tau": float("nan")},
+        {"min_wait_time_minutes": 0},
+        {"min_wait_time_minutes": -5},
+    ],
+)
+def test_epr_family_rejects_waiting_time_parameters_that_would_hang_the_sampler(model_cls, kwargs):
+    with pytest.raises(ValueError, match="finite number > 0"):
+        model_cls(**kwargs)
+
+
+@pytest.mark.parametrize("kwargs", [{"tau": 0}, {"tau": float("inf")}, {"min_wait_time_hours": 0}])
+def test_geosim_rejects_waiting_time_parameters_that_would_hang_the_sampler(kwargs):
+    with pytest.raises(ValueError, match="finite number > 0"):
+        GeoSim(**kwargs)
+
+
+def test_geosim_revalidates_waiting_time_parameters_when_generating():
+    model = GeoSim()
+    model.min_wait_time_hours = 0  # public attribute, changed after construction
+    with pytest.raises(ValueError, match="min_wait_time_hours"):
+        model.generate(
+            pd.Timestamp("2020-01-01"),
+            pd.Timestamp("2020-01-02"),
+            _locations(_tessellation(3)),
+            n_agents=2,
+            random_state=0,
+        )

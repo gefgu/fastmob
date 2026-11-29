@@ -12,8 +12,7 @@
 
 use polars::prelude::*;
 
-/// Mean Earth radius in kilometres, matching `fastmob-core`'s scalar kernel.
-const EARTH_RADIUS_KM: f64 = 6371.0088;
+use fastmob_core::utils::haversine::EARTH_RADIUS_KM;
 
 /// Great-circle distance in kilometres between two coordinate pairs.
 ///

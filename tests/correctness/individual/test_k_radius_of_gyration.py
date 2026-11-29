@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/spatial/k_radius_of_gyration.py."""
+"""Correctness tests for fastmob/measures/individual/k_radius_of_gyration.py."""
 
 from __future__ import annotations
 

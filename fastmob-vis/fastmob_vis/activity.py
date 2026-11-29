@@ -47,23 +47,18 @@ def _validate_categories(categories: Sequence[str], name: str) -> list[str]:
 def _normalize_transition_data(data: Any, name: str) -> tuple[list[str], np.ndarray]:
     data_columns = columns(data)
     is_labeled_matrix = (
-        hasattr(data, "index")
-        and not callable(data.index)
-        and hasattr(data, "columns")
-        and hasattr(data, "values")
+        hasattr(data, "index") and not callable(data.index) and hasattr(data, "columns") and hasattr(data, "values")
     )
     index_labels = [str(label) for label in data.index.tolist()] if is_labeled_matrix else []
     column_labels = [str(label) for label in data_columns]
     looks_like_square_matrix = (
-        is_labeled_matrix
-        and len(index_labels) == len(column_labels)
-        and set(index_labels) == set(column_labels)
+        is_labeled_matrix and len(index_labels) == len(column_labels) and set(index_labels) == set(column_labels)
     )
     # The output of `activity_transition_matrix` has an "activity" column plus one column per
     # activity: a finished matrix, not a table of visits.
-    is_activity_matrix = "activity" in data_columns and {str(label) for label in data_columns} - {
-        "activity"
-    } == {str(label) for label in column(data, "activity")}
+    is_activity_matrix = "activity" in data_columns and {str(label) for label in data_columns} - {"activity"} == {
+        str(label) for label in column(data, "activity")
+    }
     if dataframe_like(data) and not looks_like_square_matrix and not is_activity_matrix:
         categories, matrix = transition_from_raw(data)
     elif looks_like_square_matrix:
@@ -183,10 +178,7 @@ def _visit_purpose_distribution(data: Any) -> tuple[list[str], list[float], list
     )
     if is_precomputed:
         categories, percentages, counts = distribution_from_precomputed(data)
-        has_counts = (
-            (isinstance(data, tuple) and len(data) > 2)
-            or "count" in data_columns
-        )
+        has_counts = (isinstance(data, tuple) and len(data) > 2) or "count" in data_columns
     else:
         categories, percentages, counts = distribution_from_raw(data)
         has_counts = True
@@ -375,9 +367,7 @@ def plot_visit_purpose_comparison(
                 categories.append(category)
 
     percentages_matrix = np.zeros((len(distributions), len(categories)), dtype=float)
-    aligned_counts: list[list[int | None]] = [
-        [None] * len(categories) for _ in distributions
-    ]
+    aligned_counts: list[list[int | None]] = [[None] * len(categories) for _ in distributions]
     for dataset_index, (dataset_categories, percentages, counts, has_counts) in enumerate(distributions):
         for source_index, category in enumerate(dataset_categories):
             category_index = category_indexes[category]
@@ -385,11 +375,7 @@ def plot_visit_purpose_comparison(
             if has_counts:
                 aligned_counts[dataset_index][category_index] = counts[source_index]
 
-    opacities = (
-        [1.0]
-        if len(distributions) == 1
-        else np.linspace(1.0, 0.4, len(distributions)).tolist()
-    )
+    opacities = [1.0] if len(distributions) == 1 else np.linspace(1.0, 0.4, len(distributions)).tolist()
     option = base_option(title, p, "visit_purpose_comparison")
     option.update(
         {
@@ -580,9 +566,9 @@ def plot_activity_transition_difference(
     first_categories, first_values = _normalize_transition_data(first, normalized_labels[0])
     second_categories, second_values = _normalize_transition_data(second, normalized_labels[1])
     categories = _category_union(first_categories, second_categories)
-    difference = _align_square_matrix(
-        second_values, second_categories, categories
-    ) - _align_square_matrix(first_values, first_categories, categories)
+    difference = _align_square_matrix(second_values, second_categories, categories) - _align_square_matrix(
+        first_values, first_categories, categories
+    )
     limit = _difference_limit(difference)
 
     option = heatmap_option(
@@ -756,14 +742,12 @@ def plot_daily_activity_difference(
         second, categories=categories, n_bins=n_bins, name=normalized_labels[1]
     )
     if first_n_bins != second_n_bins:
-        raise ValueError(
-            f"daily activity datasets must use the same n_bins; got {first_n_bins} and {second_n_bins}"
-        )
+        raise ValueError(f"daily activity datasets must use the same n_bins; got {first_n_bins} and {second_n_bins}")
 
     aligned_categories = _category_union(first_categories, second_categories)
-    difference = _align_daily_matrix(
-        second_values, second_categories, aligned_categories
-    ) - _align_daily_matrix(first_values, first_categories, aligned_categories)
+    difference = _align_daily_matrix(second_values, second_categories, aligned_categories) - _align_daily_matrix(
+        first_values, first_categories, aligned_categories
+    )
     limit = _difference_limit(difference)
     x_labels = _time_bin_labels(first_n_bins)
     option = heatmap_option(

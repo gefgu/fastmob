@@ -69,6 +69,8 @@ pub fn max_distance_from_point_from_ends_impl(
     Ok(results)
 }
 
+// TODO(cleanup): `valid_rows` is indexed without checking its length (and `ends`/indices are trusted). Python callers validate, direct Rust callers
+// TODO(cleanup): (e.g. fastmob-rs) do not: return Err or debug_assert on mismatched lengths.
 pub fn max_distance_from_point_indexed_impl(
     home_lats: &[f64],
     home_lngs: &[f64],

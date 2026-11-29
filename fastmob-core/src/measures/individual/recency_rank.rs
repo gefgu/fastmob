@@ -163,6 +163,8 @@ pub fn recency_rank_indexed_values_impl(
     )?))
 }
 
+// TODO(cleanup): `valid_rows` is indexed without checking its length (and `ends`/indices are trusted). Python callers validate, direct Rust callers
+// TODO(cleanup): (e.g. fastmob-rs) do not: return Err or debug_assert on mismatched lengths.
 pub fn recency_rank_presorted_impl(
     latitudes: &[f64],
     longitudes: &[f64],

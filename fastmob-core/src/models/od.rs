@@ -1,9 +1,8 @@
 use rayon::prelude::*;
 use std::sync::Arc;
 
-use crate::utils::haversine::haversine_km;
+use crate::utils::haversine::{EARTH_RADIUS_KM, haversine_km};
 
-const EARTH_RADIUS_KM: f64 = 6371.01;
 pub const EPR_OD_CACHE_SIZE: u64 = 2_000;
 
 fn haversine_km_radians(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
@@ -91,11 +90,7 @@ pub fn gravity_od_row_seq(
             }
             let d = haversine_km(lats[origin], lons[origin], lats[j], lons[j]);
             let s = deterrence(d, deterrence_type, deterrence_arg) * rels_dest[j] * origin_power;
-            if s.is_finite() {
-                s
-            } else {
-                0.0
-            }
+            if s.is_finite() { s } else { 0.0 }
         })
         .collect();
     let total: f64 = row.iter().sum();
@@ -240,11 +235,7 @@ pub fn gravity_od_row_impl(
             let score = deterrence(distance, deterrence_type, deterrence_arg)
                 * relevances[j].powf(destination_exp)
                 * relevances[origin].powf(origin_exp);
-            if score.is_finite() {
-                score
-            } else {
-                0.0
-            }
+            if score.is_finite() { score } else { 0.0 }
         })
         .collect();
     let total: f64 = row.iter().sum();

@@ -1,5 +1,7 @@
 use rayon::prelude::*;
 
+use crate::utils::helpers::{debug_assert_disjoint_ranges, debug_assert_unique_indices};
+
 use crate::utils::haversine::haversine_km;
 
 #[derive(Clone, Copy)]
@@ -146,11 +148,14 @@ pub fn filter_trajectory_impl(
     config: &FilterConfig,
 ) -> Vec<bool> {
     let n = latitudes.len();
+    debug_assert_disjoint_ranges(n, ranges);
     let mut mask = vec![true; n];
 
     let mask_addr = mask.as_mut_ptr() as usize;
     ranges.par_iter().for_each(|&(start, end)| {
         let user_len = end - start;
+        // SAFETY: `ranges` are the per-user row ranges, which do not overlap and lie within `n`
+        // (see `debug_assert_disjoint_ranges`), so each thread gets a distinct sub-slice.
         let user_mask = unsafe {
             std::slice::from_raw_parts_mut((mask_addr as *mut bool).add(start), user_len)
         };
@@ -306,6 +311,7 @@ pub fn filter_trajectory_indexed_impl(
     config: &FilterConfig,
 ) -> Vec<bool> {
     let n = latitudes.len();
+    debug_assert_unique_indices(n, sorted_indices);
     debug_assert_eq!(longitudes.len(), n);
     debug_assert_eq!(timestamps_s.len(), n);
     debug_assert!(valid_rows.is_none_or(|valid| valid.len() == n));
@@ -334,12 +340,14 @@ pub fn filter_trajectory_indexed_impl(
             valid_indices_buf.clear();
             let mask_ptr = mask_addr as *mut bool;
 
-            for &idx_u32 in user_indices {
-                let idx = idx_u32;
+            for &idx in user_indices {
                 if is_valid_indexed_filter_row(latitudes, longitudes, timestamps_s, valid_rows, idx)
                 {
                     valid_indices_buf.push(idx);
                 } else {
+                    // SAFETY: the row index comes from `sorted_indices`, which lists each row once (see
+                    // `debug_assert_unique_indices`) and was bounds-checked when the row was read, so no two threads
+                    // write to the same slot.
                     unsafe {
                         *mask_ptr.add(idx) = false;
                     }
@@ -360,6 +368,9 @@ pub fn filter_trajectory_indexed_impl(
 
             for (local_idx, &keep) in keep_buf.iter().enumerate() {
                 let absolute_original_idx = valid_indices_buf[local_idx];
+                // SAFETY: the row index comes from `sorted_indices`, which lists each row once (see
+                // `debug_assert_unique_indices`) and was bounds-checked when the row was read, so no two threads
+                // write to the same slot.
                 unsafe {
                     *mask_ptr.add(absolute_original_idx) = keep;
                 }

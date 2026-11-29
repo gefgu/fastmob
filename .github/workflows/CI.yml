@@ -59,6 +59,15 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc -p fastmob-core --all-features --no-deps --locked
           cargo package -p fastmob-core --locked
 
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+
+      - name: Unused Rust dependencies
+        run: cargo machete
+        continue-on-error: true  # advisory until it has been seen passing in CI
+
       - name: Ruff
         run: uv run --group dev ruff check
 

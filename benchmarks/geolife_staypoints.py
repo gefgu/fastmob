@@ -60,7 +60,8 @@ def compare_counts(fastmob_stays: Any, trackintel_stays: Any) -> dict[str, Any]:
     return {
         "fastmob_staypoints": len(fastmob_frame),
         "trackintel_staypoints": len(trackintel_frame),
-        "relative_stay_count_difference": abs(len(fastmob_frame) - len(trackintel_frame)) / max(1, len(trackintel_frame)),
+        "relative_stay_count_difference": abs(len(fastmob_frame) - len(trackintel_frame))
+        / max(1, len(trackintel_frame)),
     }
 
 
@@ -74,14 +75,22 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     trajectory = trajectory.dropna(subset=["uid", "datetime", "lat", "lng"]).reset_index(drop=True)
     trackintel_input = trajectory.rename(columns={"uid": "user_id", "datetime": "tracked_at"})
     positionfixes = ti.Positionfixes(
-        gpd.GeoDataFrame(trackintel_input, geometry=gpd.points_from_xy(trackintel_input["lng"], trackintel_input["lat"]), crs="EPSG:4326")
+        gpd.GeoDataFrame(
+            trackintel_input,
+            geometry=gpd.points_from_xy(trackintel_input["lng"], trackintel_input["lat"]),
+            crs="EPSG:4326",
+        )
     )
 
     def fastmob_call() -> Any:
-        return fastmob.stay_locations(trajectory, spatial_radius_km=0.1, minutes_for_a_stop=20, no_data_for_minutes=15, leaving_time=True)
+        return fastmob.stay_locations(
+            trajectory, spatial_radius_km=0.1, minutes_for_a_stop=20, no_data_for_minutes=15, leaving_time=True
+        )
 
     def trackintel_call() -> Any:
-        return positionfixes.generate_staypoints(method="sliding", dist_threshold=100, time_threshold=20, gap_threshold=15, include_last=True, n_jobs=-1)[1]
+        return positionfixes.generate_staypoints(
+            method="sliding", dist_threshold=100, time_threshold=20, gap_threshold=15, include_last=True, n_jobs=-1
+        )[1]
 
     fastmob_timing, fastmob_stays = time_call(fastmob_call, args.iterations)
     trackintel_timing, trackintel_stays = time_call(trackintel_call, args.iterations)

@@ -189,6 +189,8 @@ fn fit_one_user(seq: &[u32], config: &NextLocationConfig) -> Result<MarkovLocati
     })
 }
 
+// TODO(cleanup): `valid_rows` is indexed without checking its length (and `ends`/indices are trusted). Python callers validate, direct Rust callers
+// TODO(cleanup): (e.g. fastmob-rs) do not: return Err or debug_assert on mismatched lengths.
 /// Fit one order-k (+ backoff) Markov model per user from each user's
 /// chronologically-sorted location-code sequence
 /// (`location_codes[sorted_indices[start..end]]`), in parallel via rayon.
