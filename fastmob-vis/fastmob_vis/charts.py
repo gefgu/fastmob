@@ -35,8 +35,11 @@ def _values(data: Any, column: str, *, flatten: bool = False) -> list[float]:
         raise ValueError(f"column {column!r} is not present in the data")
     values: list[Any] = frame.get_column(column).to_list()
     if flatten:
-        values = [item for value in values for item in (value if isinstance(value, (list, tuple, np.ndarray)) else [value])]
+        values = [
+            item for value in values for item in (value if isinstance(value, (list, tuple, np.ndarray)) else [value])
+        ]
     try:
+        # TODO(cleanup): also drop NaN here: the docstring says missing values are ignored, but a NaN (pandas null) raises below.
         result = [float(value) for value in values if value is not None]
     except (TypeError, ValueError) as exc:
         raise ValueError(f"column {column!r} must contain numeric values") from exc
@@ -114,8 +117,12 @@ class Chart:
     def render(self) -> EChartsFigure:
         """Return the lower-level `EChartsFigure` with the same option and settings."""
         return EChartsFigure(
-            copy.deepcopy(self._option), width=self.width, height=self.height,
-            background=self.background, bundle_libs=self.bundle_libs, display=self.display,
+            copy.deepcopy(self._option),
+            width=self.width,
+            height=self.height,
+            background=self.background,
+            bundle_libs=self.bundle_libs,
+            display=self.display,
         )
 
     @property
@@ -193,8 +200,15 @@ class Chart:
         return self.render()._repr_mimebundle_(include, exclude)
 
 
-def _chart(option: dict[str, Any], kind: str, palette: str | dict, width: int | str, height: str,
-           bundle_libs: bool, display: str) -> Chart:
+def _chart(
+    option: dict[str, Any],
+    kind: str,
+    palette: str | dict,
+    width: int | str,
+    height: str,
+    bundle_libs: bool,
+    display: str,
+) -> Chart:
     colors = resolve_palette(palette)
     return Chart(kind, option, norm_width(width), height, colors["bg"], bundle_libs, display)
 
@@ -281,24 +295,42 @@ def ecdf(
         series_inputs.append((str(labels[1]), _values(second, value_col, flatten=True), p["synthetic"], [6, 4]))
     option = base_option(title, p, "ecdf")
     option["_meta"].update({"xLabel": x_label or value_col, "xUnit": x_unit})
-    option.update({
-        "legend": {"data": [item[0] for item in series_inputs], "right": 0, "top": 12},
-        "grid": {"left": 76, "right": 28, "top": 64, "bottom": 64},
-        "tooltip": {"trigger": "axis"},
-        "xAxis": {"type": "value", "name": (x_label or value_col).upper(), "nameLocation": "middle", "nameGap": 38},
-        "yAxis": {"type": "value", "name": "F(X)", "min": 0, "max": 1, "nameLocation": "middle", "nameGap": 52},
-        "series": [
-            {"name": name, "type": "line", "data": thin_points(_ecdf(values, cdf_cutoff)), "showSymbol": False,
-             "smooth": 0.35, "lineStyle": {"color": color, "width": 2.4, **({"type": dash} if dash else {})}}
-            for name, values, color, dash in series_inputs
-        ],
-    })
+    option.update(
+        {
+            "legend": {"data": [item[0] for item in series_inputs], "right": 0, "top": 12},
+            "grid": {"left": 76, "right": 28, "top": 64, "bottom": 64},
+            "tooltip": {"trigger": "axis"},
+            "xAxis": {"type": "value", "name": (x_label or value_col).upper(), "nameLocation": "middle", "nameGap": 38},
+            "yAxis": {"type": "value", "name": "F(X)", "min": 0, "max": 1, "nameLocation": "middle", "nameGap": 52},
+            "series": [
+                {
+                    "name": name,
+                    "type": "line",
+                    "data": thin_points(_ecdf(values, cdf_cutoff)),
+                    "showSymbol": False,
+                    "smooth": 0.35,
+                    "lineStyle": {"color": color, "width": 2.4, **({"type": dash} if dash else {})},
+                }
+                for name, values, color, dash in series_inputs
+            ],
+        }
+    )
     return _chart(option, "ecdf", palette, width, height, bundle_libs, display)
 
 
-def bar(data: Any, *, category_col: str, value_col: str, series_col: str | None = None,
-        title: str = "", palette: str | dict = "warm", width: int | str = 600, height: str = "420px",
-        bundle_libs: bool = True, display: str = "html") -> Chart:
+def bar(
+    data: Any,
+    *,
+    category_col: str,
+    value_col: str,
+    series_col: str | None = None,
+    title: str = "",
+    palette: str | dict = "warm",
+    width: int | str = 600,
+    height: str = "420px",
+    bundle_libs: bool = True,
+    display: str = "html",
+) -> Chart:
     """Draw a categorical bar chart.
 
     One bar per category; when ``series_col`` is given the bars are grouped, one series per value of that column. A category/series pair with no row is drawn as 0, and when it has several rows only the first is used, so aggregate first.
@@ -349,15 +381,50 @@ def bar(data: Any, *, category_col: str, value_col: str, series_col: str | None 
     categories = list(dict.fromkeys(str(row[category_col]) for row in rows))
     groups = list(dict.fromkeys(str(row[series_col]) for row in rows)) if series_col else [value_col]
     option = base_option(title, p, "category_bar")  # not "bar": that type formats values as percentages
-    option.update({"legend": {"data": groups}, "tooltip": {"trigger": "axis"},
-                   "xAxis": {"type": "category", "data": categories}, "yAxis": {"type": "value"},
-                   "series": [{"name": group, "type": "bar", "data": [next((float(row[value_col]) for row in rows if str(row[category_col]) == category and (not series_col or str(row[series_col]) == group)), 0.0) for category in categories], "itemStyle": {"color": p[COLOR_ROLES[index % len(COLOR_ROLES)]]}} for index, group in enumerate(groups)]})
+    option.update(
+        {
+            "legend": {"data": groups},
+            "tooltip": {"trigger": "axis"},
+            "xAxis": {"type": "category", "data": categories},
+            "yAxis": {"type": "value"},
+            "series": [
+                {
+                    "name": group,
+                    "type": "bar",
+                    "data": [
+                        next(
+                            (
+                                float(row[value_col])
+                                for row in rows
+                                if str(row[category_col]) == category
+                                and (not series_col or str(row[series_col]) == group)
+                            ),
+                            0.0,
+                        )
+                        for category in categories
+                    ],
+                    "itemStyle": {"color": p[COLOR_ROLES[index % len(COLOR_ROLES)]]},
+                }
+                for index, group in enumerate(groups)
+            ],
+        }
+    )
     return _chart(option, "bar", palette, width, height, bundle_libs, display)
 
 
-def scatter(data: Any, *, x_col: str, y_col: str, series_col: str | None = None, title: str = "",
-            palette: str | dict = "warm", width: int | str = 600, height: str = "420px",
-            bundle_libs: bool = True, display: str = "html") -> Chart:
+def scatter(
+    data: Any,
+    *,
+    x_col: str,
+    y_col: str,
+    series_col: str | None = None,
+    title: str = "",
+    palette: str | dict = "warm",
+    width: int | str = 600,
+    height: str = "420px",
+    bundle_libs: bool = True,
+    display: str = "html",
+) -> Chart:
     """Draw a scatter chart of two numeric columns.
 
     Use ``series_col`` to overlay several groups, for example observed points and a fitted curve.
@@ -407,14 +474,43 @@ def scatter(data: Any, *, x_col: str, y_col: str, series_col: str | None = None,
     p = resolve_palette(palette)
     groups = list(dict.fromkeys(str(row[series_col]) for row in rows)) if series_col else ["values"]
     option = base_option(title, p, "scatter")
-    option.update({"legend": {"data": groups}, "tooltip": {"trigger": "item"},
-                   "xAxis": {"type": "value", "name": x_col}, "yAxis": {"type": "value", "name": y_col},
-                   "series": [{"name": group, "type": "scatter", "data": [[float(row[x_col]), float(row[y_col])] for row in rows if not series_col or str(row[series_col]) == group], "itemStyle": {"color": p[COLOR_ROLES[index % len(COLOR_ROLES)]]}} for index, group in enumerate(groups)]})
+    option.update(
+        {
+            "legend": {"data": groups},
+            "tooltip": {"trigger": "item"},
+            "xAxis": {"type": "value", "name": x_col},
+            "yAxis": {"type": "value", "name": y_col},
+            "series": [
+                {
+                    "name": group,
+                    "type": "scatter",
+                    "data": [
+                        [float(row[x_col]), float(row[y_col])]
+                        for row in rows
+                        if not series_col or str(row[series_col]) == group
+                    ],
+                    "itemStyle": {"color": p[COLOR_ROLES[index % len(COLOR_ROLES)]]},
+                }
+                for index, group in enumerate(groups)
+            ],
+        }
+    )
     return _chart(option, "scatter", palette, width, height, bundle_libs, display)
 
 
-def heatmap(data: Any, *, x_col: str, y_col: str, value_col: str, title: str = "", palette: str | dict = "warm",
-            width: int | str = 600, height: str = "520px", bundle_libs: bool = True, display: str = "html") -> Chart:
+def heatmap(
+    data: Any,
+    *,
+    x_col: str,
+    y_col: str,
+    value_col: str,
+    title: str = "",
+    palette: str | dict = "warm",
+    width: int | str = 600,
+    height: str = "520px",
+    bundle_libs: bool = True,
+    display: str = "html",
+) -> Chart:
     """Draw a heatmap from a long-form table of x, y and value columns.
 
     One cell per row; the colour scale runs from 0 to the largest value. A pair with no row is left empty.
@@ -464,13 +560,38 @@ def heatmap(data: Any, *, x_col: str, y_col: str, value_col: str, title: str = "
     p = resolve_palette(palette)
     xs, ys = list(dict.fromkeys(str(row[x_col]) for row in rows)), list(dict.fromkeys(str(row[y_col]) for row in rows))
     option = base_option(title, p, "heatmap")
-    option.update({"tooltip": {"position": "top"}, "xAxis": {"type": "category", "data": xs}, "yAxis": {"type": "category", "data": ys}, "visualMap": {"min": 0, "max": max(float(row[value_col]) for row in rows), "calculable": True}, "series": [{"type": "heatmap", "data": [[xs.index(str(row[x_col])), ys.index(str(row[y_col])), float(row[value_col])] for row in rows]}]})
+    option.update(
+        {
+            "tooltip": {"position": "top"},
+            "xAxis": {"type": "category", "data": xs},
+            "yAxis": {"type": "category", "data": ys},
+            "visualMap": {"min": 0, "max": max(float(row[value_col]) for row in rows), "calculable": True},
+            "series": [
+                {
+                    "type": "heatmap",
+                    "data": [
+                        [xs.index(str(row[x_col])), ys.index(str(row[y_col])), float(row[value_col])] for row in rows
+                    ],
+                }
+            ],
+        }
+    )
     return _chart(option, "heatmap", palette, width, height, bundle_libs, display)
 
 
-def boxplot(data: Any, *, category_col: str, value_col: str, series_col: str | None = None, title: str = "",
-            palette: str | dict = "warm", width: int | str = 600, height: str = "420px", bundle_libs: bool = True,
-            display: str = "html") -> Chart:
+def boxplot(
+    data: Any,
+    *,
+    category_col: str,
+    value_col: str,
+    series_col: str | None = None,
+    title: str = "",
+    palette: str | dict = "warm",
+    width: int | str = 600,
+    height: str = "420px",
+    bundle_libs: bool = True,
+    display: str = "html",
+) -> Chart:
     """Draw a box plot of a numeric column for each category.
 
     Each box spans the quartiles with the median inside and whiskers at the minimum and maximum. With ``series_col`` the boxes are grouped; a group with no rows is skipped.
@@ -520,15 +641,56 @@ def boxplot(data: Any, *, category_col: str, value_col: str, series_col: str | N
     p = resolve_palette(palette)
     categories = list(dict.fromkeys(str(row[category_col]) for row in rows))
     groups = list(dict.fromkeys(str(row[series_col]) for row in rows)) if series_col else [value_col]
+
     def stats(values: list[float]) -> list[float]:
-        return [float(np.min(values)), float(np.percentile(values, 25)), float(np.median(values)), float(np.percentile(values, 75)), float(np.max(values))]
+        return [
+            float(np.min(values)),
+            float(np.percentile(values, 25)),
+            float(np.median(values)),
+            float(np.percentile(values, 75)),
+            float(np.max(values)),
+        ]
+
     option = base_option(title, p, "boxplot")
-    option.update({"legend": {"data": groups}, "xAxis": {"type": "category", "data": categories}, "yAxis": {"type": "value"}, "series": [{"name": group, "type": "boxplot", "data": [stats([float(row[value_col]) for row in rows if str(row[category_col]) == category and (not series_col or str(row[series_col]) == group)]) for category in categories], "itemStyle": {"borderColor": p[COLOR_ROLES[index % len(COLOR_ROLES)]]}} for index, group in enumerate(groups)]})
+    option.update(
+        {
+            "legend": {"data": groups},
+            "xAxis": {"type": "category", "data": categories},
+            "yAxis": {"type": "value"},
+            "series": [
+                {
+                    "name": group,
+                    "type": "boxplot",
+                    "data": [
+                        stats(
+                            [
+                                float(row[value_col])
+                                for row in rows
+                                if str(row[category_col]) == category
+                                and (not series_col or str(row[series_col]) == group)
+                            ]
+                        )
+                        for category in categories
+                    ],
+                    "itemStyle": {"borderColor": p[COLOR_ROLES[index % len(COLOR_ROLES)]]},
+                }
+                for index, group in enumerate(groups)
+            ],
+        }
+    )
     return _chart(option, "boxplot", palette, width, height, bundle_libs, display)
 
 
-def map(geojson: dict[str, Any], *, title: str = "Map", palette: str | dict = "warm", width: int | str = "100%",
-        height: str = "600px", bundle_libs: bool = True, display: str = "html") -> Chart:
+def map(
+    geojson: dict[str, Any],
+    *,
+    title: str = "Map",
+    palette: str | dict = "warm",
+    width: int | str = "100%",
+    height: str = "600px",
+    bundle_libs: bool = True,
+    display: str = "html",
+) -> Chart:
     """Draw polygons from a GeoJSON FeatureCollection as a map chart.
 
     No GIS library is needed. Maps are interactive only: ``to_svg`` and ``display="svg"`` raise ``ValueError`` for this chart.

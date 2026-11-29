@@ -9,10 +9,9 @@ import pyarrow.compute as pc
 
 from fastmob.core import Locations, TrajDataFrame
 
+from ._validation import require_positive_finite
 from .gravity import Gravity
 
-LATITUDE = "lat"
-LONGITUDE = "lng"
 RELEVANCE = "relevance"
 
 
@@ -133,6 +132,8 @@ class EPR:
         tau=17,
         min_wait_time_minutes=20,
     ):
+        require_positive_finite("tau", tau)
+        require_positive_finite("min_wait_time_minutes", min_wait_time_minutes)
         self._name = name
         self._rho = rho
         self._gamma = gamma

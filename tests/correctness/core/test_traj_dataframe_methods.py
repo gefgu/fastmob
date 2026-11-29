@@ -33,6 +33,8 @@ def test_sort_by_uid_and_datetime_order():
     native = sorted_tdf.to_native()
     uid_vals = native["uid"].tolist()
     assert uid_vals == sorted(uid_vals), "UIDs must be non-decreasing after sort"
+    for _, group in native.groupby("uid", sort=False):
+        assert group["datetime"].is_monotonic_increasing, "datetimes must be ascending within each uid"
     assert sorted_tdf.sorted is True
 
 
@@ -56,7 +58,8 @@ def test_sort_no_uid_col():
     tdf = TrajDataFrame(df)
     sorted_tdf = tdf.sort_by_uid_and_datetime()
     native = sorted_tdf.to_native()
-    assert native["datetime"].iloc[0] < native["datetime"].iloc[-1]
+    assert native["datetime"].is_monotonic_increasing
+    assert native["lat"].tolist() == [0.0, 1.0, 2.0]
 
 
 # ------------------------------------------------------------------

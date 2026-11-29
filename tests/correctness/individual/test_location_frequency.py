@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/visits/location_frequency.py."""
+"""Correctness tests for fastmob/measures/individual/location_frequency.py."""
 
 from __future__ import annotations
 
@@ -385,10 +385,11 @@ def test_location_frequency_matches_cached_reference(comparison_skmob_reference)
     fastmob_result = fastmob_lf(ref.input_df)
 
     # skmob 1.3.1 returns a broken structure for datasets with string UIDs
-    # (missing uid and location_frequency columns); verify fastmob runs correctly and return.
+    # (missing uid and location_frequency columns); verify fastmob runs correctly, then report
+    # that there was nothing to compare instead of passing silently.
     if "uid" not in skmob_result.columns or "location_frequency" not in skmob_result.columns:
         assert len(fastmob_result) > 0
-        return
+        pytest.skip("cached skmob reference has no uid/location_frequency columns to compare against")
 
     skmob_dict: dict = {}
     for _, row in skmob_result.iterrows():

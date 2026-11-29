@@ -45,8 +45,6 @@ DEFAULT_SHARED_DIR = REPO_ROOT / "tests" / "shared"
 MODEL_SEED = 0
 MODEL_START = "2020-01-01 08:00:00"
 MODEL_END = "2020-01-02 08:00:00"
-MODEL_SOCIAL_GRAPH = [[0, 1], [0, 2], [1, 2]]
-MODEL_STARTING_LOCATIONS = [0, 1]
 
 
 @dataclass(frozen=True)
@@ -380,7 +378,6 @@ def compute_flow_pair_metrics(df1: pd.DataFrame, df2: pd.DataFrame) -> dict[str,
     out: dict[str, float] = {}
 
     try:
-
         out["od_matrix_cpc"] = float(cmp.common_part_of_commuters(df1, df2))
     except Exception:  # noqa: BLE001, S110
         pass

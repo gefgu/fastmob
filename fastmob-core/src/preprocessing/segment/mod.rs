@@ -36,6 +36,8 @@ use std::str::FromStr;
 
 use rayon::prelude::*;
 
+use crate::utils::helpers::{debug_assert_disjoint_ranges, debug_assert_unique_indices};
+
 /// The five shipped named segmentation algorithms (`Temporal` routes through
 /// `ValueChange`; see the module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,11 +203,14 @@ pub fn segment_trajectory_impl(
     config: &SegmentConfig,
 ) -> Vec<u32> {
     let n = latitudes.len();
+    debug_assert_disjoint_ranges(n, ranges);
     let mut out = vec![0u32; n];
 
     let out_addr = out.as_mut_ptr() as usize;
     ranges.par_iter().for_each(|&(start, end)| {
         let user_len = end - start;
+        // SAFETY: `ranges` are the per-user row ranges, which do not overlap and lie within `n`
+        // (see `debug_assert_disjoint_ranges`), so each thread gets a distinct sub-slice.
         let user_out =
             unsafe { std::slice::from_raw_parts_mut((out_addr as *mut u32).add(start), user_len) };
         let user_bucket_ids = bucket_ids.map(|ids| &ids[start..end]);
@@ -241,6 +246,7 @@ pub fn segment_trajectory_indexed_impl(
     config: &SegmentConfig,
 ) -> Vec<u32> {
     let n = latitudes.len();
+    debug_assert_unique_indices(n, sorted_indices);
     debug_assert_eq!(longitudes.len(), n);
     debug_assert_eq!(timestamps_s.len(), n);
     debug_assert!(valid_rows.is_none_or(|valid| valid.len() == n));
@@ -274,8 +280,7 @@ pub fn segment_trajectory_indexed_impl(
             bucket_buf.clear();
             let out_ptr = out_addr as *mut u32;
 
-            for &idx_u32 in user_indices {
-                let idx = idx_u32;
+            for &idx in user_indices {
                 let is_valid =
                     is_valid_segment_row(latitudes, longitudes, timestamps_s, valid_rows, idx);
                 valid_flags_buf.push(is_valid);
@@ -294,12 +299,14 @@ pub fn segment_trajectory_indexed_impl(
 
             let mut valid_pos = 0usize;
             let mut last_id = 0u32;
-            for (&idx_u32, &is_valid) in user_indices.iter().zip(valid_flags_buf.iter()) {
-                let idx = idx_u32;
+            for (&idx, &is_valid) in user_indices.iter().zip(valid_flags_buf.iter()) {
                 if is_valid {
                     last_id = valid_ids[valid_pos];
                     valid_pos += 1;
                 }
+                // SAFETY: the row index comes from `sorted_indices`, which lists each row once (see
+                // `debug_assert_unique_indices`) and was bounds-checked when the row was read, so no two threads
+                // write to the same slot.
                 unsafe {
                     *out_ptr.add(idx) = last_id;
                 }

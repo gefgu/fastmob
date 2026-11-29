@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Instant;
 
 fn profile(stage: &str, start: Instant, edges: usize) {
-    if std::env::var_os("FASTMOB_RECAST_PROFILE").is_some() {
+    if std::env::var_os("FASTMOB_PROFILE_RECAST").is_some() {
         eprintln!(
             "recast {stage} seconds={:.6} edges={edges}",
             start.elapsed().as_secs_f64()

@@ -17,6 +17,7 @@ def thin_points(points: list, limit: int = 2000) -> list:
     if len(points) <= limit:
         return points
     last = len(points) - 1
+    # TODO(cleanup): limit=1 divides by zero (limit - 1). Not reachable today (all callers use the default 2000); use max(limit, 2).
     keep = sorted({round(i * last / (limit - 1)) for i in range(limit)})
     return [points[i] for i in keep]
 

@@ -30,7 +30,7 @@ if str(_REPO_ROOT) not in sys.path:
 from benchmarks.benchmark_env import detect_cpu_info, get_default_output_dir
 from benchmarks.utils import write_json
 
-GRID_SIZE = 100  # 100x100 nodes = 10,000 nodes, ~19,800 directed edges
+GRID_SIZE = 100  # 100x100 nodes = 10,000 nodes, ~39,600 directed edges
 QUERY_COUNTS = [1_000, 10_000, 100_000]
 MAX_WAYPOINTS = 50
 

@@ -13,7 +13,6 @@ from fastmob.core import FlowDataFrame, Locations
 
 FLOW = "flow"
 RELEVANCE = "relevance"
-TILE_ID = "tile_id"
 TOT_OUTFLOW = "tot_outflow"
 
 
@@ -54,6 +53,8 @@ class _PoissonResults:
 
 
 _COV_TYPES = ("nonrobust", "HC0", "HC1")
+# Mean Earth radius in km; keep in sync with `EARTH_RADIUS_KM` in fastmob-core/src/utils/haversine.rs.
+_EARTH_RADIUS_KM = 6371.0088
 
 
 def _resolve_cov_type(robust, cov_type):
@@ -456,6 +457,7 @@ class Gravity:
         ).to_native()
         return FlowDataFrame(frame, locations=locations, tile_id=locations.location_id_col)
 
+    # TODO(cleanup): fit() calls the Rust haversine once per observed pair from a Python loop; batch all pairs in one call.
     def fit(
         self,
         flow_df,
@@ -684,7 +686,7 @@ class Gravity:
         lat1, lng1 = np.radians(self.lats_lngs[origin]).T
         lat2, lng2 = np.radians(self.lats_lngs[destination]).T
         a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lng2 - lng1) / 2) ** 2
-        distance = 2.0 * 6371.0088 * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
+        distance = 2.0 * _EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
         keep = distance > 0
         origin, destination, distance = origin[keep], destination[keep], distance[keep]
         distance_term = -distance if self._deterrence_func_type == "exponential" else np.log(distance)

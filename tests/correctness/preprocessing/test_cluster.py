@@ -88,6 +88,35 @@ def test_cluster_noise_label_minus_one():
     assert all(int(label) == -1 for label in labels)
 
 
+def test_h3_cluster_kernel_labels_null_and_nan_coordinates_as_noise():
+    """The kernel marks rows with null or NaN coordinates as noise (-1) instead of failing the batch."""
+    import pyarrow as pa
+    from fastmob._core import h3_cluster_labels_arrow
+
+    lngs = pa.array([2.3522, 2.3522, 2.3523, -74.006])
+    ends = pa.array([4], type=pa.uint64())
+    for lats in (
+        pa.array([48.8566, None, 48.8567, 40.712]),
+        pa.array([48.8566, float("nan"), 48.8567, 40.712]),
+    ):
+        labels = pa.array(h3_cluster_labels_arrow(lats, lngs, ends, 11, 1)).to_pylist()
+        assert labels == [0, -1, 0, 1]
+
+
+def test_cluster_wrapper_drops_rows_with_null_coordinates_and_still_clusters():
+    """Rows without a coordinate are not part of the output; the remaining rows cluster normally."""
+    df = pd.DataFrame(
+        {
+            "uid": ["u1"] * 4,
+            "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03", "2020-01-04"]),
+            "lat": [48.8566, None, 48.8567, 40.712],
+            "lng": [2.3522, 2.3522, 2.3523, -74.006],
+        }
+    )
+    result = cluster(df, cluster_radius_km=0.1, min_samples=1)
+    assert [int(label) for label in result["cluster"]] == [0, 0, 1]
+
+
 def test_cluster_returns_same_backend(cluster_tdf):
     """Pandas input → pandas output."""
     result = cluster(cluster_tdf)

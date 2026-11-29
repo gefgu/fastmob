@@ -36,9 +36,7 @@ def _ordered_profiles(profiles: Sequence[str]) -> list[str]:
     return ordered
 
 
-def _resolve_profile_colors(
-    profiles: Sequence[str], p: dict, profile_colors: dict | None
-) -> dict[str, str]:
+def _resolve_profile_colors(profiles: Sequence[str], p: dict, profile_colors: dict | None) -> dict[str, str]:
     if profile_colors is not None:
         missing = [profile for profile in profiles if profile not in profile_colors]
         if missing:
@@ -159,10 +157,7 @@ def plot_mobility_profiles(
     p = resolve_palette(palette)
     ordered = _ordered_profiles(all_labels)
     colors = _resolve_profile_colors(ordered, p, profile_colors)
-    symbols = {
-        name: _DATASET_SYMBOLS[index % len(_DATASET_SYMBOLS)]
-        for index, name in enumerate(dataset_names)
-    }
+    symbols = {name: _DATASET_SYMBOLS[index % len(_DATASET_SYMBOLS)] for index, name in enumerate(dataset_names)}
 
     option = base_option(title, p, "mobility_profiles")
     legend_names: list[str] = []
@@ -244,7 +239,7 @@ def _box_stats(values: np.ndarray) -> list[float] | None:
     ]
 
 
-def _grid_layout(count: int) -> tuple[int, int, list[dict[str, str]], list[dict[str, Any]]]:
+def _grid_layout(count: int) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     ncols = 2 if count > 1 else 1
     nrows = math.ceil(count / ncols)
     left_margin, right_margin, h_gap = 7.0, 3.0, 9.0
@@ -266,7 +261,7 @@ def _grid_layout(count: int) -> tuple[int, int, list[dict[str, str]], list[dict[
             }
         )
         title_anchors.append({"left": f"{left + cell_w / 2:.2f}%", "top": f"{max(top - 5.0, 0.0):.2f}%"})
-    return nrows, ncols, grids, title_anchors
+    return grids, title_anchors
 
 
 def plot_profile_metrics(
@@ -345,7 +340,7 @@ def plot_profile_metrics(
                 by_profile[profile] = metric_values[mask]
             values[metric][str(name)] = by_profile
 
-    _nrows, _ncols, grids, title_anchors = _grid_layout(len(metrics))
+    grids, title_anchors = _grid_layout(len(metrics))
 
     titles: list[dict[str, Any]] = [
         {

@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/visits/real_entropy.py."""
+"""Correctness tests for fastmob/measures/individual/real_entropy.py."""
 
 from __future__ import annotations
 

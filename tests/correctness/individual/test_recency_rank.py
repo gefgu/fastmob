@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/visits/recency_rank.py."""
+"""Correctness tests for fastmob/measures/individual/recency_rank.py."""
 
 from __future__ import annotations
 

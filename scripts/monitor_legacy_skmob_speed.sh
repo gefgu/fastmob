@@ -13,6 +13,8 @@ DRIVER_LOG="$LOG_DIR/legacy_skmob_speed_driver.log"
 PID_FILE="$RESULTS_DIR/legacy_skmob_speed.pid"
 DONE_FILE="$RESULTS_DIR/legacy_skmob_speed.done"
 INTERVAL_SECONDS="${INTERVAL_SECONDS:-900}"
+MAX_IDLE_CHECKS="${MAX_IDLE_CHECKS:-3}"
+idle_checks=0
 
 mkdir -p "$LOG_DIR"
 
@@ -62,6 +64,17 @@ while true; do
     if [ -f "$DONE_FILE" ]; then
         log "done marker found: $DONE_FILE"
         break
+    fi
+
+    # Give up when the runner died without writing the done marker instead of looping forever.
+    if [ -z "$active_children" ] && { [ ! -f "$PID_FILE" ] || ! ps -p "$(cat "$PID_FILE")" >/dev/null 2>&1; }; then
+        idle_checks=$((idle_checks + 1))
+        if [ "$idle_checks" -ge "$MAX_IDLE_CHECKS" ]; then
+            log "runner is gone and no done marker after $idle_checks checks; exiting"
+            exit 1
+        fi
+    else
+        idle_checks=0
     fi
 
     sleep "$INTERVAL_SECONDS"

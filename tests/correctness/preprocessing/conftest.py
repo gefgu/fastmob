@@ -486,15 +486,13 @@ def cluster_tdf_polars():
 
 def _segment_rows():
     rows = []
-    for i, (lat, lng, seconds) in enumerate(
-        [
-            (48.0, 2.0, 0),
-            (48.01, 2.0, 60),
-            (48.02, 2.0, 120),
-            (48.03, 2.0, 7320),  # +2h gap from the previous point
-            (48.04, 2.0, 7380),
-        ]
-    ):
+    for lat, lng, seconds in [
+        (48.0, 2.0, 0),
+        (48.01, 2.0, 60),
+        (48.02, 2.0, 120),
+        (48.03, 2.0, 7320),  # +2h gap from the previous point
+        (48.04, 2.0, 7380),
+    ]:
         rows.append(
             {
                 "uid": "gap_case",

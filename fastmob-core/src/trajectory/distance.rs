@@ -35,6 +35,7 @@ fn point_distance_km(lat_a: f64, lng_a: f64, lat_b: f64, lng_b: f64) -> f64 {
     haversine_km(lat_a, lng_a, lat_b, lng_b)
 }
 
+// TODO(cleanup): DTW/Frechet allocate full O(n*m) matrices; rolling rows would cut memory (the O(n*m) time is inherent).
 /// Dynamic Time Warping distance (km), classic O(n*m) DP.
 pub fn dtw_distance_impl(
     lats_a: &[f64],
