@@ -1,4 +1,4 @@
-"""Correctness tests for fastmob/measures/spatial/home_location.py."""
+"""Correctness tests for fastmob/measures/individual/home_location.py."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ EXPECTED_HOME: dict[str, tuple[float, float]] = {
 }
 
 
-def _to_dict(df, lat_col: str = "lat", lng_col: str = "lng") -> dict[str, tuple[float, float]]:
+def _to_dict(df) -> dict[str, tuple[float, float]]:
     """Convert a home_location result DataFrame to {uid: (lat, lng)}."""
     nw_df = nw.from_native(df, eager_only=True)
     columns = nw_df.columns

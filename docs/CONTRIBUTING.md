@@ -88,6 +88,7 @@ For documentation changes, run:
 ```bash
 uv run --group docs python scripts/build_notebook_docs.py
 uv run --group docs zensical build --strict
+uv run --group docs --with pytest pytest tests/docs -q
 ```
 
 If a relevant check cannot run, say so in the pull request with the command,

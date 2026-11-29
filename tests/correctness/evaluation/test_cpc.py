@@ -82,15 +82,6 @@ def test_trip_cpc_mixed_unsigned_width_uses_numeric_fast_path():
     assert fastmob.common_part_of_commuters(left, right) == pytest.approx(0.4)
 
 
-def test_trip_cpc_string_ids_still_use_factorization_fallback():
-    # Non-numeric ids (e.g. "home"/"work") cannot skip factorization -- this
-    # is the same scenario as test_trip_cpc_uses_global_location_ids, kept
-    # here to make the fallback path explicit alongside the fast-path tests.
-    left = _trips([("home", "work"), ("home", "work"), ("work", "home")])
-    right = _trips([("home", "work"), ("park", "work")])
-    assert fastmob.common_part_of_commuters(left, right) == pytest.approx(0.4)
-
-
 def _distance_trips(distances):
     trips = _trips([(0, 1)] * len(distances)).to_pandas()
     trips["distance_km"] = distances

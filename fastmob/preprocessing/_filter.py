@@ -22,6 +22,7 @@ from fastmob.utils._common import (
     _with_datetime_column,
 )
 
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 

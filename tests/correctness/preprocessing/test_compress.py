@@ -9,7 +9,7 @@ from fastmob.preprocessing import compress
 
 
 def test_compress_dense_cluster_becomes_one_point(compress_tdf):
-    """Dense cluster of 5 points within 0.2 km → 1 output point."""
+    """Two dense clusters of 5 points each within 0.2 km → 2 output points."""
     dense = compress_tdf[compress_tdf["uid"] == "user_dense"].copy()
     result = compress(dense, spatial_radius_km=0.2)
     assert len(result) == 2  # 2 clusters of 5 → 2 output rows

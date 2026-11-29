@@ -51,6 +51,15 @@ jobs:
       - name: Build Rust extension
         run: uv run --group dev --extra vis --with maturin maturin develop
 
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+
+      - name: Unused Rust dependencies
+        run: cargo machete
+        continue-on-error: true  # advisory until it has been seen passing in CI
+
       - name: Ruff
         run: uv run --group dev --extra vis ruff check
 

@@ -22,11 +22,13 @@ from fastmob.utils._common import (
 # Bare extractor supplies numeric timestamps to the interpolation kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go
 # to Arrow unconditionally.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 _INTERPOLATE_AT_METHODS = ("linear", "nearest")
 
 
+# TODO(cleanup): NaT becomes INT64_MIN when cast to int64 and a NaN query time is reported as valid: reject NaN/NaT here.
 def _query_timestamps_s(at: Any) -> np.ndarray:
     """Normalize a scalar or sequence of timestamp-likes into a float64 seconds-since-epoch array.
 

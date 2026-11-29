@@ -28,6 +28,8 @@ def _seconds(value) -> float | None:
         return None
 
 
+# TODO(cleanup): pure-Python O(fixes x edges) projection that ignores the Rust nearest-neighbour helper; move candidate search to Rust.
+# TODO(cleanup): Other Arrow-only/batching debt: radiation probabilities binding, h3_py latlng_to_h3_numpy, cdr_* and cluster_kmeans/gmm take Python lists.
 def _project(lat: float, lng: float, edge: tuple[int, int, float, float, float, float, float]):
     """Project a coordinate on one local, endpoint-defined road segment."""
     start, end, a_lat, a_lng, b_lat, b_lng, length_m = edge
@@ -109,7 +111,7 @@ def _match_user(rows, edges, network, radius_m, max_candidates, sigma_m, gap_sec
             layer_scores, pointers = [], []
             for right_idx, (right, emission) in enumerate(current):
                 best_score, best_left = -inf, -1
-                for left_idx, (_left, _emission) in enumerate(previous):
+                for left_idx, (_left, _) in enumerate(previous):
                     route_idx = left_idx * len(current) + right_idx
                     if not connected[route_idx]:
                         continue

@@ -9,7 +9,7 @@ copyright = "Fastkit-Mobility 0.3.4 &middot; BSD-3-Clause licensed &middot; <a h
 extra_css = ["stylesheets/extra.css"]
 extra_javascript = [
   "javascripts/mathjax.js",
-  "https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js",
+  "https://unpkg.com/mathjax@3.2.2/es5/tex-mml-chtml.js",
 ]
 
 nav = [
@@ -77,6 +77,7 @@ nav = [
     { "Trajectory" = "reference/trajectory.md" },
     { "Tessellation" = "reference/tessellation.md" },
     { "Network" = "reference/network.md" },
+    { "Utilities" = "reference/utils.md" },
     { "Integration" = "reference/integration.md" },
     { "Measures" = [
       { "Measures overview" = "reference/measures/index.md" },

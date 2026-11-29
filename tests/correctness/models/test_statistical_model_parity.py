@@ -103,17 +103,6 @@ def _normalize_trajectory(df: Any) -> pd.DataFrame:
     return out.dropna(subset=["datetime", "lat", "lng"]).reset_index(drop=True)
 
 
-def _normalize_flow(df: Any) -> pd.DataFrame:
-    if hasattr(df, "df"):
-        df = df.df
-    out = pd.DataFrame(df).copy()
-    out = out[["origin", "destination", "flow"]].copy()
-    out["origin"] = out["origin"].astype(str)
-    out["destination"] = out["destination"].astype(str)
-    out["flow"] = pd.to_numeric(out["flow"], errors="coerce").fillna(0.0)
-    return out
-
-
 def _flat_array(values: Any) -> np.ndarray:
     arr = np.asarray(values, dtype=np.float64).ravel()
     return arr[np.isfinite(arr)]
@@ -175,16 +164,6 @@ def _assert_within_baseline(
             f"{model_name} {metric_key}: fastmob vs skmob distance {value:.4f} "
             f"exceeds baseline p99={p99:.4f} (same-model variability)"
         )
-
-
-def _assert_cpc_within_baseline(cpc: float, baseline: dict[str, Any], model_name: str) -> None:
-    p5 = baseline.get("baseline", {}).get(model_name, {}).get("od_matrix_cpc", {}).get("p5")
-    if p5 is None:
-        return
-    assert cpc >= p5, (
-        f"{model_name} od_matrix_cpc: fastmob vs skmob similarity {cpc:.4f} "
-        f"below baseline p5={p5:.4f} (same-model variability)"
-    )
 
 
 def _fit_diary(diary_training: pd.DataFrame) -> MarkovDiaryGenerator:
