@@ -11,7 +11,7 @@ name = "fastmob"
 crate-type = ["cdylib"]
 
 [dependencies]
-fastmob-core = { version = "=0.2.1", default-features = false }
+fastmob-core = { version = "=0.2.2", default-features = false }
 pyo3 = "0.28.2"
 numpy = "0.28.0"
 pyo3-arrow = "0.17.0"
@@ -25,7 +25,8 @@ h3o = { version = "0.10", features = ["geo"] }
 geo = "0.33"
 
 [features]
-default = ["simd"]
+default = ["simd", "recast-roaring-persistence"]
 simd = ["numkong", "stvd-emd"]
 numkong = ["fastmob-core/numkong"]
 stvd-emd = ["fastmob-core/stvd-emd"]
+recast-roaring-persistence = ["fastmob-core/recast-roaring-persistence"]
