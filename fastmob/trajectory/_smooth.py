@@ -13,12 +13,12 @@ from typing import Any, Callable
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import (
     SmoothConfig,
     smooth_trajectory_indexed,
     smooth_trajectory_presorted,
 )
+from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _build_user_ranges_auto,
@@ -49,6 +49,7 @@ def _to_new_series_values(values: Any) -> Any:
 # Bare extractor supplies numeric timestamps to the smoothing kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go
 # to Arrow unconditionally.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
@@ -86,7 +87,7 @@ def smooth(
 
     Every row's ``(lat, lng)`` is replaced with a denoised estimate at its
     original timestamp; row count and row order are unchanged (unlike
-    :func:`fastmob.trajectory.interpolate`, which inserts new points).
+    `fastmob.trajectory.interpolate`, which inserts new points).
 
     Parameters
     ----------
@@ -95,7 +96,13 @@ def smooth(
     method:
         Name of the smoothing algorithm to run. Only ``"kalman_cv"`` is
         shipped currently.
-    datetime_col, lat_col, lng_col, uid_col:
+    datetime_col
+        Explicit column name overrides; auto-detected when None.
+    lat_col
+        Explicit column name overrides; auto-detected when None.
+    lng_col
+        Explicit column name overrides; auto-detected when None.
+    uid_col
         Explicit column name overrides; auto-detected when None.
     **method_kwargs:
         Method-specific parameters, forwarded to the matching

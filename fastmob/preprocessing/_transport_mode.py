@@ -4,9 +4,7 @@ Ported from trackintel's `predict_transport_mode`/`calculate_modal_split`
 (`analysis/labelling.py`, `analysis/modal_split.py`). Operates on the small,
 already-aggregated per-tripleg summary table (one row per tripleg, never per
 raw GPS fix), so -- like `fastmob.preprocessing.cluster`/`stay_locations`/
-`segment` before it -- this is plain Narwhals, no new Rust kernel needed;
-CLAUDE.md's mandatory Rust-kernel workflow applies to `fastmob/measures/*`,
-not every public function.
+`segment` before it -- these operations use Narwhals directly.
 """
 
 from __future__ import annotations
@@ -55,7 +53,7 @@ def predict_transport_mode(
 
     Parameters
     ----------
-    triplegs : Triplegs or DataFrame-like
+    triplegs : Triplegs or dataframe
         A `fastmob.core.Triplegs` instance, or any Narwhals-compatible
         dataframe with a ``speed_col`` column.
     method : str, optional
@@ -64,14 +62,14 @@ def predict_transport_mode(
         Mapping of upper-bound speed threshold (km/h) to mode label,
         evaluated in ascending order (the last key should be ``math.inf``
         to catch every remaining row). Defaults to
-        :data:`DEFAULT_MODE_CATEGORIES`.
+        `DEFAULT_MODE_CATEGORIES`.
     speed_col : str, optional
         Column holding each row's average speed, km/h. Default
         ``"mean_speed_kmh"`` (Triplegs' own column).
 
     Returns
     -------
-    Triplegs or DataFrame-like
+    Triplegs or dataframe
         Input with an added ``mode`` column, in the same type/backend as
         input.
 
@@ -118,8 +116,8 @@ def calculate_modal_split(
 
     Parameters
     ----------
-    triplegs : Triplegs or DataFrame-like
-        Must already have a ``mode`` column (see :func:`predict_transport_mode`).
+    triplegs : Triplegs or dataframe
+        Must already have a ``mode`` column (see `predict_transport_mode`).
     freq : str, optional
         Time-bucket the split by ``started_at``: one of ``"hour"``,
         ``"day"``, ``"week"``, ``"month"``. ``None`` (default): no time
@@ -136,7 +134,7 @@ def calculate_modal_split(
 
     Returns
     -------
-    DataFrame-like
+    dataframe
         One row per ``(mode`` [, ``uid``] [, time bucket]``)``, with a
         ``value`` column.
     """

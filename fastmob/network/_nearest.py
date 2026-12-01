@@ -17,9 +17,13 @@ def nearest_candidate(
 
     Parameters
     ----------
-    query_lat, query_lng: np.ndarray
+    query_lat : np.ndarray
         Points to look up.
-    ref_lat, ref_lng: np.ndarray
+    query_lng : np.ndarray
+        Points to look up.
+    ref_lat : np.ndarray
+        Reference points to search (e.g. graph nodes, POIs, events).
+    ref_lng : np.ndarray
         Reference points to search (e.g. graph nodes, POIs, events).
 
     Returns
@@ -30,6 +34,7 @@ def nearest_candidate(
         is its exact Haversine distance, ``inf`` in that same case.
     """
     import pyarrow as pa
+
     from fastmob._core import nearest_nodes_arrow
 
     n = len(query_lat)

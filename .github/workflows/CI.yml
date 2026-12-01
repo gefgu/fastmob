@@ -6,7 +6,7 @@ on:
     branches:
       - main
     tags:
-      - "v*.*.*"
+      - "fastmob-v*.*.*"
   workflow_dispatch:
     inputs:
       platform:
@@ -49,19 +49,30 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build Rust extension
-        run: uv run --with maturin maturin develop
+        run: uv run --group dev --extra vis --with maturin maturin develop
+
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+
+      - name: Unused Rust dependencies
+        run: cargo machete
+        continue-on-error: true  # advisory until it has been seen passing in CI
 
       - name: Ruff
-        run: uv run --group dev ruff check
+        run: uv run --group dev --extra vis ruff check
 
       - name: Tests
-        run: uv run --group dev pytest
+        run: |
+          uv run --group dev --extra vis python -c "import fastmob_vis"
+          uv run --group dev --extra vis pytest --ignore=tests/docs  # the docs workflow converts the notebooks first
 
   linux-wheels:
     name: Linux wheels (${{ matrix.target }})
     runs-on: ubuntu-latest
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'linux'))
+    if: startsWith(github.ref, 'refs/tags/fastmob-v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'linux'))
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +86,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
-          args: --release --out dist --find-interpreter --no-default-features --features stvd-emd,recast-roaring-persistence
+          args: --release --out dist --find-interpreter --no-default-features --features stvd-emd,recast-roaring-persistence --strip
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
 
@@ -89,7 +100,7 @@ jobs:
     name: musllinux wheels (${{ matrix.target }})
     runs-on: ubuntu-latest
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'musllinux'))
+    if: startsWith(github.ref, 'refs/tags/fastmob-v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'musllinux'))
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +114,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
-          args: --release --out dist --find-interpreter --no-default-features --features stvd-emd,recast-roaring-persistence
+          args: --release --out dist --find-interpreter --no-default-features --features stvd-emd,recast-roaring-persistence --strip
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: musllinux_1_2
 
@@ -117,7 +128,7 @@ jobs:
     name: macOS wheels (aarch64)
     runs-on: macos-14
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'macos'))
+    if: startsWith(github.ref, 'refs/tags/fastmob-v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'macos'))
     steps:
       - uses: actions/checkout@v4
 
@@ -125,7 +136,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: aarch64
-          args: --release --out dist --find-interpreter
+          args: --release --out dist --find-interpreter --strip
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
       - name: Upload wheels
@@ -138,7 +149,7 @@ jobs:
     name: macOS wheels (x86_64, optional)
     runs-on: macos-13
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'macos'))
+    if: startsWith(github.ref, 'refs/tags/fastmob-v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'macos'))
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -149,7 +160,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: x86_64
-          args: --release --out dist --find-interpreter
+          args: --release --out dist --find-interpreter --strip
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
       - name: Upload wheels
@@ -162,7 +173,7 @@ jobs:
     name: Windows wheels (${{ matrix.target }})
     runs-on: windows-latest
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'windows'))
+    if: startsWith(github.ref, 'refs/tags/fastmob-v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'windows'))
     strategy:
       fail-fast: false
       matrix:
@@ -175,7 +186,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
-          args: --release --out dist --find-interpreter
+          args: --release --out dist --find-interpreter --strip
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
       - name: Upload wheels
@@ -188,7 +199,7 @@ jobs:
     name: Source distribution
     runs-on: ubuntu-latest
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'sdist'))
+    if: startsWith(github.ref, 'refs/tags/fastmob-v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'sdist'))
     steps:
       - uses: actions/checkout@v4
 
@@ -217,16 +228,23 @@ jobs:
       - macos-wheels
       - windows-wheels
       - sdist
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/fastmob-v')
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Verify release tag matches package version
+        run: |
+          version=$(awk -F '"' '/^version = / { print $2; exit }' fastmob-py/Cargo.toml)
+          test "${GITHUB_REF_NAME}" = "fastmob-v${version}"
 
       - name: Show release files
         run: ls -lh dist

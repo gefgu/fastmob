@@ -12,14 +12,12 @@ from fastmob import _core
 DATETIME = "datetime"
 UID = "uid"
 
-_N_STATES = 48  # 24 hours × 2 typicality values
-
 
 class MarkovDiaryGenerator:
-    """Markov Diary Learner and Generator.
+    """Markov diary learner and generator: when a person is at home or away, hour by hour.
 
     A *Mobility Diary Learner* (MDL) learns hourly temporal mobility patterns from
-    real individual trajectories and then synthesises new *mobility diaries* [PS2018]_.
+    real individual trajectories and then synthesises new *mobility diaries* [PS2018].
     A diary :math:`D(t)` is a sequence of *abstract locations* (``0`` = home,
     ``1, 2, …`` = non-home destinations in decreasing visitation-frequency order)
     at hourly resolution.
@@ -30,8 +28,8 @@ class MarkovDiaryGenerator:
     Transition probabilities are estimated by counting state-to-state transitions
     across all individuals.
 
-    A fitted ``MarkovDiaryGenerator`` can be passed to :class:`Ditras` or
-    :class:`STS_epr` to drive their temporal pattern.
+    A fitted ``MarkovDiaryGenerator`` can be passed to `Ditras` or
+    `STS_epr` to drive their temporal pattern.
 
     Parameters
     ----------
@@ -47,7 +45,7 @@ class MarkovDiaryGenerator:
     name : str
         Human-readable label of this instance.
     markov_chain_ : numpy.ndarray or None
-        Flattened CDF matrix built after :meth:`fit`. Shape ``(48 * 48,)``.
+        Flattened CDF matrix built after `fit`. Shape ``(48 * 48,)``.
         ``None`` before fitting.
     time_slot_length : str
         Length of each time slot (fixed at ``"1h"``).
@@ -84,9 +82,7 @@ class MarkovDiaryGenerator:
             raise ValueError("granularity_minutes must be a positive divisor of 1440")
         self._cdf_matrix_flat: pa.Array | None = None
         self._name = name
-        self._granularity_minutes = int(granularity_minutes)
         self._slots_per_day = 1440 // int(granularity_minutes)
-        self._time_slot_length = f"{int(granularity_minutes)}min"
 
     @property
     def name(self):
@@ -114,7 +110,7 @@ class MarkovDiaryGenerator:
         Notes
         -----
         Modifies the internal Markov chain in-place. Call before passing this
-        instance to :class:`Ditras` or :class:`STS_epr`.
+        instance to `Ditras` or `STS_epr`.
         """
         if n_individuals < 0:
             raise ValueError("n_individuals must be greater than or equal to zero")
@@ -175,7 +171,7 @@ class MarkovDiaryGenerator:
 
         Notes
         -----
-        If :meth:`fit` has not been called, a trivial diary is generated where the
+        If `fit` has not been called, a trivial diary is generated where the
         agent stays at home (``abstract_location == 0``) for the entire period.
         """
         # When unfitted, pass cdf_matrix=None so the Rust core builds a home-only
@@ -194,10 +190,3 @@ class MarkovDiaryGenerator:
             type=pa.timestamp("s"),
         )
         return pa.table({DATETIME: timestamps, "abstract_location": pa.array(locs_arr).slice(start, end - start)})
-
-    def _generate_list(self, diary_length, start_date, random_state=None):
-        """Compatibility shim used by STS_epr — returns list of [datetime, abstract_location]."""
-        return [
-            [row[DATETIME], row["abstract_location"]]
-            for row in self.generate(diary_length, start_date, random_state=random_state).to_pylist()
-        ]

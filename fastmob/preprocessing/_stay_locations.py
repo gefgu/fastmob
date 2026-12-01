@@ -13,10 +13,10 @@ from fastmob.utils._common import (
     _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamps,
-    _with_datetime_column,
     _take_uid_values,
     _timestamps_ms_to_datetime_ns,
     _to_native,
+    _with_datetime_column,
 )
 
 
@@ -33,6 +33,7 @@ def _unwrap_stay(_l: Any, _g: Any, _e: Any, _lv: Any, _r: Any) -> tuple:
 # Bare extractor supplies numeric timestamps to the stay-location kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go
 # to Arrow unconditionally.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
@@ -74,7 +75,13 @@ def stay_locations(
         track, i.e. one the user hadn't "stepped out of" yet when tracking
         ended. Matches trackintel's ``generate_staypoints(include_last=...)``,
         except trackintel defaults this to ``False``.
-    datetime_col, lat_col, lng_col, uid_col:
+    datetime_col
+        Explicit column name overrides; auto-detected when None.
+    lat_col
+        Explicit column name overrides; auto-detected when None.
+    lng_col
+        Explicit column name overrides; auto-detected when None.
+    uid_col
         Explicit column name overrides; auto-detected when None.
 
     Returns

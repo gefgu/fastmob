@@ -1,4 +1,4 @@
-"""Presorted paths must not materialize an Arrow timestamp copy."""
+"""Presorted and automatic paths accept an already-sorted trajectory."""
 
 from __future__ import annotations
 
@@ -35,8 +35,7 @@ def sorted_trajectory() -> pd.DataFrame:
         ),
     ],
 )
-def test_automatic_paths_materialize_timestamps_when_needed(
-    monkeypatch: pytest.MonkeyPatch,
+def test_sorted_trajectory_runs_through_each_path(
     sorted_trajectory: pd.DataFrame,
     module_name: str,
     function_name: str,
@@ -44,7 +43,6 @@ def test_automatic_paths_materialize_timestamps_when_needed(
 ) -> None:
     module = importlib.import_module(module_name)
 
-    def unexpected_conversion(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("presorted path materialized Arrow timestamps")
+    result = getattr(module, function_name)(sorted_trajectory, **kwargs)
 
-    getattr(module, function_name)(sorted_trajectory, **kwargs)
+    assert result is not None

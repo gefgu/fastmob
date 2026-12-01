@@ -9,12 +9,14 @@ import pyarrow.compute as pc
 from fastmob import _core
 from fastmob.core import Locations, TrajDataFrame
 
+from ._validation import require_positive_finite
+
 
 class GeoSim:
     """GeoSim social trajectory generator.
 
     GeoSim generates synthetic individual mobility trajectories by combining the EPR
-    exploration/return mechanism with a social influence layer [THSG2015]_. Each
+    exploration/return mechanism with a social influence layer [THSG2015]. Each
     agent is embedded in a social network, and with probability :math:`\\alpha` it
     consults a social contact when choosing its next location.
 
@@ -55,19 +57,19 @@ class GeoSim:
         Human-readable label. The default is ``"GeoSim"``.
     rho : float, optional
         Exploration parameter :math:`\\rho \\in (0, 1]`. The default is ``0.6``
-        [SKWB2010]_.
+        [SKWB2010].
     gamma : float, optional
         Return-penalty exponent :math:`\\gamma \\geq 0`. The default is ``0.21``
-        [SKWB2010]_.
+        [SKWB2010].
     alpha : float, optional
         Social influence probability :math:`\\alpha \\in [0, 1]`. The default is
-        ``0.2`` [THSG2015]_.
+        ``0.2`` [THSG2015].
     beta : float, optional
         Waiting-time tail exponent :math:`\\beta`. The default is ``0.8``
-        [SKWB2010]_.
+        [SKWB2010].
     tau : int, optional
         Waiting-time scale :math:`\\tau` in hours. The default is ``17``
-        [SKWB2010]_.
+        [SKWB2010].
     min_wait_time_hours : float, optional
         Minimum waiting time between moves, in hours. The default is ``1``.
 
@@ -123,6 +125,8 @@ class GeoSim:
         tau=17,
         min_wait_time_hours=1,
     ):
+        require_positive_finite("tau", tau)
+        require_positive_finite("min_wait_time_hours", min_wait_time_hours)
         self.name = name
         self.rho = rho
         self.gamma = gamma
@@ -241,8 +245,8 @@ class GeoSim:
             float(self.gamma),
             float(self.alpha),
             float(self.beta),
-            float(self.tau),
-            float(self.min_wait_time_hours),
+            require_positive_finite("tau", self.tau),
+            require_positive_finite("min_wait_time_hours", self.min_wait_time_hours),
             start_ts,
             end_ts,
             indipendency_window_s,

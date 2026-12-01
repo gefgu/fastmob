@@ -7,8 +7,6 @@ from typing import Any
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-import numpy as np
-
 from . import _constants as constants
 
 
@@ -51,7 +49,7 @@ def bbox_from_name(query: str, which_osm_result: int = 0, crs=None):
     geometry = _require_shapely_geometry()
     query_string = urlencode({"q": query, "polygon_geojson": 1, "format": "json"})
     nominatim_url = f"https://nominatim.openstreetmap.org/search.php?{query_string}"
-    with urlopen(nominatim_url, timeout=30) as response:  # noqa: S310 - fixed public Nominatim endpoint
+    with urlopen(nominatim_url, timeout=30) as response:
         data = json.load(response)
 
     features = []
@@ -88,32 +86,3 @@ def bbox_from_name(query: str, which_osm_result: int = 0, crs=None):
     if which_osm_result >= 0 and len(gdf) > 0:
         gdf = gdf.loc[[which_osm_result]]
     return gdf
-
-
-def nearest(origin, tessellation, col: str):
-    """Return values from ``col`` in the nearest tessellation point for each origin point."""
-    from fastmob.models._common import haversine_km
-
-    def _nearest(row, points):
-        origin_lat_lng = (row["geometry"].y, row["geometry"].x)
-        near = float("+inf")
-        point = None
-        for index, point_row in points.iterrows():
-            point_geometry = point_row["geometry"]
-            distance = haversine_km(origin_lat_lng, (point_geometry.y, point_geometry.x))
-            if distance < near:
-                near = distance
-                point = index
-        return point
-
-    return tessellation.iloc[origin.apply(_nearest, args=(tessellation,), axis=1)][col]
-
-
-def get_geom_centroid(geom, return_lat_lng: bool = False) -> list[float]:
-    """Compute the centroid coordinates of a shapely geometry."""
-    x, y = geom.centroid.xy
-    lng = float(np.asarray(x)[0])
-    lat = float(np.asarray(y)[0])
-    if return_lat_lng:
-        return [lat, lng]
-    return [lng, lat]

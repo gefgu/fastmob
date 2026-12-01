@@ -8,6 +8,8 @@ from typing import Any
 import narwhals as nw
 import numpy as np
 
+from fastmob.utils._common import LNG_CANDIDATES, _pick_existing_column
+
 from .base import BaseDataFrame
 
 
@@ -42,7 +44,7 @@ class Locations(BaseDataFrame):
 
     Parameters
     ----------
-    df : DataFrame-like
+    df : dataframe
         Source data; any Narwhals-compatible eager backend.
     uid_col : str, optional
         User-ID column name for user-scoped locations. Must be ``None`` for
@@ -52,8 +54,15 @@ class Locations(BaseDataFrame):
     scheme : {"cluster", "h3", "external"}, optional
         Location-ID scheme. User locations default to ``"cluster"`` and
         global locations default to ``"external"``.
-    location_id_col, center_lat_col, center_lng_col : str, optional
-        Column name overrides.
+    location_id_col : str, optional
+        Location ID column name. Default is ``"location_id"``.
+    center_lat_col : str, optional
+        Latitude column name. Default is ``"center_lat"``.
+    center_lng_col : str, optional
+        Longitude column name. Default is ``"center_lng"``; if absent,
+        ``center_lon``, ``center_longitude``, ``lng``, ``lon``,
+        ``longitude``, and ``long`` are tried in that order. Set this to select another
+        column explicitly.
     validate : bool, optional
         When True (default), check that required columns are present.
     """
@@ -70,6 +79,11 @@ class Locations(BaseDataFrame):
         validate: bool = True,
     ):
         super().__init__(df)
+        nw_df = nw.from_native(df, eager_only=True)
+        if center_lng_col == "center_lng" and center_lng_col not in nw_df.columns:
+            center_lng_col = _pick_existing_column(
+                nw_df.columns, ["center_lon", "center_longitude", *LNG_CANDIDATES]
+            ) or center_lng_col
         self.uid_col = uid_col
         self.location_id_col = location_id_col
         self.center_lat_col = center_lat_col
@@ -85,7 +99,6 @@ class Locations(BaseDataFrame):
             raise ValueError("Locations scheme must be 'cluster', 'h3', or 'external'")
 
         if validate:
-            nw_df = nw.from_native(df, eager_only=True)
             required = [location_id_col, center_lat_col, center_lng_col]
             missing = [col for col in required if col not in nw_df.columns]
             if missing:
@@ -120,9 +133,15 @@ class Locations(BaseDataFrame):
 
         Parameters
         ----------
-        tessellation : DataFrame-like
+        tessellation : dataframe
             Tile table with IDs and centres or geometries.
-        tile_id_col, lat_col, lng_col, geometry_col : str, optional
+        tile_id_col : str, optional
+            Source column names.
+        lat_col : str, optional
+            Source column names.
+        lng_col : str, optional
+            Source column names.
+        geometry_col : str, optional
             Source column names.
 
         Returns
@@ -194,11 +213,11 @@ class Locations(BaseDataFrame):
     def identify(self, staypoints: Any, method: str = "freq", **kwargs: Any) -> Locations:
         """Label each location as ``"home"``, ``"work"``, or ``"other"``.
 
-        See :func:`fastmob.preprocessing.identify_locations`.
+        See `fastmob.preprocessing.identify_locations`.
 
         Parameters
         ----------
-        staypoints : DataFrame-like or Staypoints
+        staypoints : dataframe or Staypoints
             Location-assigned visits.
         method : str, optional
             Purpose-identification method. Default is ``"freq"``.

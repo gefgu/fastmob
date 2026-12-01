@@ -1,0 +1,3 @@
+fastmob[vis]>=0.3.4
+pandas
+matplotlib

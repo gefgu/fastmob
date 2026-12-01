@@ -3,11 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 import narwhals as nw
-
-from fastmob.core.base import unwrap_native
 import numpy as np
 
 from fastmob._core import interpolate_at_indexed, interpolate_at_presorted
+from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
@@ -23,20 +22,22 @@ from fastmob.utils._common import (
 # Bare extractor supplies numeric timestamps to the interpolation kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go
 # to Arrow unconditionally.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 _INTERPOLATE_AT_METHODS = ("linear", "nearest")
 
 
+# TODO(cleanup): NaT becomes INT64_MIN when cast to int64 and a NaN query time is reported as valid: reject NaN/NaT here.
 def _query_timestamps_s(at: Any) -> np.ndarray:
     """Normalize a scalar or sequence of timestamp-likes into a float64 seconds-since-epoch array.
 
     Accepts anything NumPy's ``datetime64`` constructor understands (Python
     ``datetime``, ``numpy.datetime64``, ISO-8601 strings, pandas
     ``Timestamp`` objects, ...) without importing pandas/polars directly
-    (forbidden under `fastmob/`, see CLAUDE.md).
+    (forbidden under `fastmob/`, see AGENTS.md).
     """
-    values = at if isinstance(at, (list, tuple, np.ndarray)) else [at]
+    values = [at] if isinstance(at, (str, bytes)) or not hasattr(at, "__iter__") else at
     arr = np.asarray(values, dtype="datetime64[ns]")
     return arr.astype("int64").astype("float64") / 1e9
 
@@ -53,7 +54,7 @@ def interpolate_at(
 ) -> Any:
     """Query each user's interpolated position at one or more timestamps.
 
-    Unlike :func:`fastmob.trajectory.interpolate`, this never changes a
+    Unlike `fastmob.trajectory.interpolate`, this never changes a
     user's own point count -- it answers "where was this user at time t?"
     independently per user and per query timestamp. A query time outside a
     user's own ``[min(datetime), max(datetime)]`` range is marked invalid
@@ -70,7 +71,13 @@ def interpolate_at(
     method:
         ``"linear"`` (default) interpolates position between the two
         surrounding points; ``"nearest"`` returns the closer of the two.
-    datetime_col, lat_col, lng_col, uid_col:
+    datetime_col
+        Explicit column name overrides; auto-detected when None.
+    lat_col
+        Explicit column name overrides; auto-detected when None.
+    lng_col
+        Explicit column name overrides; auto-detected when None.
+    uid_col
         Explicit column name overrides; auto-detected when None.
     Returns
     -------

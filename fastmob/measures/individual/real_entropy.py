@@ -5,20 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 import narwhals as nw
-
-from fastmob.core.base import unwrap_native
 import pyarrow.compute as pc
 
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
+    LOCATION_CANDIDATES,
+    TIMESTAMP_CANDIDATES,
+    USER_ID_CANDIDATES,
     _build_indexed_user_ranges,
     _extract_timestamp_arrow,
     _factorize_arrow_values,
     _pick_existing_column,
     _with_datetime_column,
-    LOCATION_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
 )
 
 
@@ -41,7 +40,7 @@ def real_entropy(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime and location-ID columns.
         A user-ID column is optional; when absent the whole frame is treated
@@ -55,7 +54,7 @@ def real_entropy(
 
     Returns
     -------
-    pandas.DataFrame or polars.DataFrame
+    pandas or Polars DataFrame
         One row per user with columns ``[uid_col, "real_entropy"]``.
         The returned backend matches the input backend.
 

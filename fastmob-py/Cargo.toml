@@ -1,6 +1,6 @@
 [package]
 name = "fastmob-py"
-version = "0.3.1"
+version = "0.3.4"
 edition = "2024"
 description = "PyO3 extension for fastmob mobility analysis."
 license = "BSD-3-Clause"
@@ -11,7 +11,7 @@ name = "fastmob"
 crate-type = ["cdylib"]
 
 [dependencies]
-fastmob-core = { path = "../fastmob-core", default-features = false }
+fastmob-core = { version = "=0.2.2", default-features = false }
 pyo3 = "0.28.2"
 numpy = "0.28.0"
 pyo3-arrow = "0.17.0"

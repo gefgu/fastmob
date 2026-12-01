@@ -4,16 +4,13 @@ Runs the real ``transbigdata.traj_mapmatch`` once against a small synthetic
 road network built as an osmnx-style ``networkx.MultiDiGraph`` -- the exact
 input shape ``traj_mapmatch`` requires ("a networkx multidigraph, created by
 osmnx"). ``osmnx``/``networkx`` are only used here, inside this comparison
-harness; fastmob's own code never imports them (see CLAUDE.md).
+harness; fastmob's own code never imports them (see AGENTS.md).
 
 Run inside .venv-transbigdata (a dedicated venv: installing transbigdata's
 extras into an already-populated .venv can silently downgrade unrelated
 packages like numpy via a full dependency re-resolution):
-    bash scripts/setup_benchmark_env.sh transbigdata
-    .venv-transbigdata/bin/python tests/populate_transbigdata_cache.py
-
-Or via the shell wrapper:
-    bash scripts/populate_transbigdata_cache.sh
+    (cd ../fastmob_benchmarks && bash scripts/setup_benchmark_env.sh transbigdata)
+    ../fastmob_benchmarks/.venv-transbigdata/bin/python tests/populate_transbigdata_cache.py
 """
 
 from __future__ import annotations

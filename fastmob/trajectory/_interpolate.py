@@ -4,12 +4,12 @@ from typing import Any, Callable
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import (
     InterpolationConfig,
     interpolate_trajectory_indexed,
     interpolate_trajectory_presorted,
 )
+from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
@@ -25,6 +25,7 @@ from fastmob.utils._common import (
 # Bare extractor supplies numeric timestamps to the interpolation kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go
 # to Arrow unconditionally.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
@@ -71,6 +72,7 @@ INTERPOLATE_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
 def interpolate(
     traj: Any,
     method: str = "linear",
+    # TODO(cleanup): validate sampling_rate_s > 0 (not checked here or in Rust).
     sampling_rate_s: float = 3600.0,
     *,
     datetime_col: str | None = None,
@@ -98,7 +100,13 @@ def interpolate(
     sampling_rate_s:
         Maximum time gap, in seconds, allowed between consecutive points
         before an interpolated point is inserted. Default ``3600.0``.
-    datetime_col, lat_col, lng_col, uid_col:
+    datetime_col
+        Explicit column name overrides; auto-detected when None.
+    lat_col
+        Explicit column name overrides; auto-detected when None.
+    lng_col
+        Explicit column name overrides; auto-detected when None.
+    uid_col
         Explicit column name overrides; auto-detected when None.
     **method_kwargs:
         Method-specific parameters, forwarded to the matching
