@@ -4,14 +4,13 @@ import math
 from typing import Any, Callable
 
 import narwhals as nw
-
-from fastmob.core.base import unwrap_native
 import numpy as np
 
 from fastmob._core import (
     SegmentConfig,
     segment_trajectory_indexed,
 )
+from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
@@ -46,6 +45,7 @@ def _assign_segment_column(df: nw.DataFrame, segment_ids: Any) -> Any:
 # Bare extractor is kept for the numeric timestamps_data input required by the
 # segmentation kernel. Ordering receives the original Arrow timestamp array
 # separately.
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
@@ -226,7 +226,13 @@ def segment(
         Name of the segmentation algorithm to run. One of
         ``"angle_change"``, ``"observation_gap"``, ``"speed"``, ``"stop"``,
         ``"value_change"`` (default), or ``"temporal"``.
-    datetime_col, lat_col, lng_col, uid_col:
+    datetime_col
+        Explicit column name overrides; auto-detected when None.
+    lat_col
+        Explicit column name overrides; auto-detected when None.
+    lng_col
+        Explicit column name overrides; auto-detected when None.
+    uid_col
         Explicit column name overrides; auto-detected when None.
     is_sorted:
         Whether the trajectory is already sorted by user and time. Setting

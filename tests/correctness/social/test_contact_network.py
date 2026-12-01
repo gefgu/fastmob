@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
-import numpy as np
 from fastmob.core import Locations, Staypoints
 from fastmob.social import (
     RecastClass,
@@ -106,7 +106,7 @@ def test_validation_exposes_paper_ccdf_and_clustering_diagnostics():
     )
     assert validation.classification.time_steps == 1
     assert validation.persistence_observed.equals(validation.classification.edge_persistence)
-    assert len(validation.persistence_null) >= 0
+    assert len(validation.persistence_null) == len(validation.persistence_observed)
     assert len(validation.full_clustering.observed) == validation.graph.time_steps
     assert len(validation.full_clustering.random_mean) == validation.graph.time_steps
     assert len(validation.full_clustering.random_std) == validation.graph.time_steps

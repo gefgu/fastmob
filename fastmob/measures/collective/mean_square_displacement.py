@@ -5,8 +5,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import mean_square_displacement_indexed
+from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _build_indexed_user_ranges,
@@ -15,6 +15,7 @@ from fastmob.utils._common import (
     _extract_timestamps,
 )
 
+# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
@@ -32,8 +33,8 @@ def mean_square_displacement(
     """Return the mean square displacement (km²) across all users.
 
     The mean squared displacement (MSD) measures the average deviation of
-    position from a reference point over time [FS2002]_ [BHG2006]_
-    [SKWB2010]_:
+    position from a reference point over time [FS2002] [BHG2006]
+    [SKWB2010]:
 
     .. math::
 
@@ -46,7 +47,7 @@ def mean_square_displacement(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
     days : int, optional

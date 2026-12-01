@@ -4,9 +4,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import total_distance_indexed, total_distance_presorted
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
@@ -14,8 +13,6 @@ from fastmob.utils._common import (
     _extract_timestamp_arrow,
     _to_native,
 )
-
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def distance_straight_line(
@@ -30,7 +27,7 @@ def distance_straight_line(
 
     The distance straight line :math:`d_{SL}` travelled by an individual
     :math:`u` is the sum of Haversine distances between consecutive GPS fixes
-    in the time-ordered trajectory [WTDED2015]_:
+    in the time-ordered trajectory [WTDED2015]:
 
     .. math::
 
@@ -42,7 +39,7 @@ def distance_straight_line(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
         A user-ID column is optional; when absent the whole frame is treated
@@ -57,7 +54,7 @@ def distance_straight_line(
         Explicit user-ID column name.  Auto-detected when None.
     Returns
     -------
-    pandas.DataFrame or polars.DataFrame
+    pandas or Polars DataFrame
         One row per user with columns ``[uid_col, "distance_straight_line"]``.
         Distance values are in kilometres.
         The returned backend matches the input backend.

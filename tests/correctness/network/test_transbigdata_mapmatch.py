@@ -40,9 +40,7 @@ def test_fastmob_node_snap_distance_is_at_least_transbigdata_edge_snap(transbigd
         input_df["lat"].to_numpy(dtype=float), input_df["lng"].to_numpy(dtype=float), snapped_lat, snapped_lng
     )
 
-    # A small epsilon absorbs the same haversine-kernel-precision slack
-    # CLAUDE.md documents for skmob distance comparisons (different
-    # haversine implementations, not a correctness gap).
+    # Allow one metre for rounding differences between the Haversine implementations.
     assert (fastmob_dist_m >= matched_df["dist_m"].to_numpy() - 1.0).all()
 
 

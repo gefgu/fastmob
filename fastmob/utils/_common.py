@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-import time
 from collections.abc import Iterable
 from importlib import import_module
 from typing import Any
@@ -10,6 +8,8 @@ import narwhals as nw
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
+
+from ._profiling import StageTimer
 
 _ROW_ORDER_COL = "__fastmob_row_order__"
 
@@ -257,7 +257,7 @@ def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
 def _all_unsigned_integer_arrow(*values: Any) -> bool:
     """True when every Arrow-compatible value already has an unsigned integer type.
 
-    Lets a caller skip :func:`_joint_factorize_arrow_values`: equality among
+    Lets a caller skip `_joint_factorize_arrow_values`: equality among
     already-numeric ids (e.g. H3 cell ids) is well-defined without building a
     shared dense codebook, so factorization there is pure overhead. Signed
     integer columns still go through factorization -- narrower, but avoids
@@ -326,7 +326,7 @@ def _extract_timestamp_arrow(df: nw.DataFrame, datetime_col: str) -> pa.Array | 
 def _timestamps_ms_to_datetime_ns(values: Any) -> np.ndarray:
     """Convert flat milliseconds-since-epoch values (NumPy or Arrow) to a naive ``datetime64[ns]`` NumPy array.
 
-    Inverse of :func:`_extract_timestamps`, shared by every measure that reconstructs a
+    Inverse of `_extract_timestamps`, shared by every measure that reconstructs a
     datetime column from Rust kernel output (e.g. ``fastmob/preprocessing/_stay_locations.py``,
     ``fastmob/trajectory/_interpolate.py``).
     """
@@ -379,7 +379,7 @@ def _build_indexed_user_ranges(
 
     from fastmob._core import indexed_user_indices, single_user_indices, time_ordered_user_indices
 
-    profile = os.environ.get("FASTMOB_PROFILE_JUMP_LENGTHS") == "1"
+    timer = StageTimer("FASTMOB_PROFILE_JUMP_LENGTHS", "[jump_lengths] user ranges")
 
     if uid_col is None:
         if timestamps is None:
@@ -390,36 +390,20 @@ def _build_indexed_user_ranges(
 
     if uid_values is None:
         uid_values = pa.array(df.get_column(uid_col).to_arrow())
-    factorize_started = time.perf_counter()
     codes, representatives = _factorize_arrow_values(uid_values, sort=False)
-    if profile:
-        print(
-            f"[jump_lengths] user-ID factorization: "
-            f"{time.perf_counter() - factorize_started:.6f}s "
-            f"({len(representatives):,} groups)",
-            flush=True,
-        )
-    ordering_started = time.perf_counter()
+    timer.checkpoint("user_id_factorization")
     if timestamps is None:
         raw_indices, raw_ends = indexed_user_indices(codes, len(representatives))
     else:
         raw_indices, raw_ends = time_ordered_user_indices(codes, timestamps, len(representatives))
-    if profile:
-        print(
-            f"[jump_lengths] user/time ordering and range construction: {time.perf_counter() - ordering_started:.6f}s",
-            flush=True,
-        )
-    labels_started = time.perf_counter()
+    timer.checkpoint("ordering_and_ranges")
     labels = pc.take(uid_values, representatives)
     del codes
-    if profile:
-        print(
-            f"[jump_lengths] representative label extraction: {time.perf_counter() - labels_started:.6f}s",
-            flush=True,
-        )
+    timer.checkpoint("label_extraction")
     indices = pa.array(_as_arrow(raw_indices))
     ends = pa.array(_as_arrow(raw_ends))
     del raw_indices, raw_ends, representatives
+    timer.emit()
     return labels, indices, ends
 
 
@@ -695,7 +679,16 @@ def _prepare_trajectory(
     ----------
     nw_df:
         Narwhals trajectory dataframe.
-    datetime_col, lat_col, lng_col, uid_col:
+    datetime_col
+        Resolved column names. Use ``_detect_trajectory_columns`` before
+        calling this function.
+    lat_col
+        Resolved column names. Use ``_detect_trajectory_columns`` before
+        calling this function.
+    lng_col
+        Resolved column names. Use ``_detect_trajectory_columns`` before
+        calling this function.
+    uid_col
         Resolved column names. Use ``_detect_trajectory_columns`` before
         calling this function.
     sort:

@@ -6,8 +6,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import home_location_indexed, home_location_presorted
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
@@ -27,12 +27,33 @@ def work_location(
     lng_col: str | None = None,
     uid_col: str | None = None,
 ) -> Any:
-    """Return each user's most-visited weekday daytime location.
+    """Return each user's most visited place on weekdays during working hours.
 
-    Uses Monday--Friday observations whose local hour lies in
-    ``[start_work, end_work)``. Users without an observation in that window
-    are omitted: unlike home inference, treating arbitrary visits as work is
-    not a useful fallback.
+    The work location is the most frequent coordinate among the user's records between ``start_work`` and
+    ``end_work`` (local hours as recorded, no time-zone conversion) on Monday to Friday. Users without any
+    record in that window are omitted.
+
+    Parameters
+    ----------
+    traj : dataframe
+        Trajectory table with datetime, latitude and longitude.
+    start_work : int, optional
+        Hours of the working window. Default 8 and 18.
+    end_work : int, optional
+        Hours of the working window. Default 8 and 18.
+    datetime_col : str, optional
+        Column names; auto-detected when ``None``.
+    lat_col : str, optional
+        Column names; auto-detected when ``None``.
+    lng_col : str, optional
+        Column names; auto-detected when ``None``.
+    uid_col : str, optional
+        Column names; auto-detected when ``None``.
+
+    Returns
+    -------
+    DataFrame
+        One row per user with the user id, ``lat`` and ``lng`` of the work location, in the input's dataframe type.
     """
     if not (0 <= start_work <= 23 and 0 <= end_work <= 24 and start_work < end_work):
         raise ValueError("work-hour bounds must satisfy 0 <= start_work < end_work <= 24")

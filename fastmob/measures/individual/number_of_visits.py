@@ -4,8 +4,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import number_of_visits_indexed, number_of_visits_presorted
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _build_user_ranges_auto,
     _detect_trajectory_columns,
@@ -29,7 +29,7 @@ def number_of_visits(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
         A user-ID column is optional; when absent the whole frame is treated
@@ -44,7 +44,7 @@ def number_of_visits(
         Explicit user-ID column name.  Auto-detected when None.
     Returns
     -------
-    pandas.DataFrame or polars.DataFrame
+    pandas or Polars DataFrame
         One row per user with columns ``[uid_col, "number_of_visits"]``.
         The returned backend matches the input backend.
 

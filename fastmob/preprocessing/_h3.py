@@ -5,10 +5,10 @@ from typing import Any
 import narwhals as nw
 import pyarrow as pa
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import h3_to_latlng_arrow as _h3_to_latlng_arrow
 from fastmob._core import latlng_to_h3_arrow as _latlng_to_h3_arrow
 from fastmob._core import latlng_to_h3_numpy as _latlng_to_h3_numpy
+from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import LAT_CANDIDATES, LNG_CANDIDATES, _as_arrow, _pick_existing_column
 
@@ -40,7 +40,9 @@ def latlng_to_h3(
         Trajectory dataframe; any Narwhals-compatible eager backend.
     resolution:
         H3 resolution, 0-15.
-    lat_col, lng_col:
+    lat_col
+        Explicit column name overrides; auto-detected when None.
+    lng_col
         Explicit column name overrides; auto-detected when None.
     output_col:
         Name of the new column holding the H3 cell index.
@@ -110,7 +112,10 @@ def h3_to_latlng(
     h3_col:
         Name of the input column containing native unsigned integer H3 cell
         indexes.
-    lat_col, lng_col:
+    lat_col
+        Names of the output columns containing the cell-center latitude and
+        longitude.
+    lng_col
         Names of the output columns containing the cell-center latitude and
         longitude.
 

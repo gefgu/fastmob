@@ -52,8 +52,7 @@ def test_join_with_events_matches_pymove(pymove_events_reference):
 
     # PyMove leaves unmatched event_id/event_type as an empty string (its
     # column started as ``''``-filled and was only overwritten where an
-    # event actually matched); fastmob reports a real null instead (see
-    # CLAUDE.md's null-handling convention) -- both mean "no event in window".
+    # event actually matched); fastmob represents "no event in window" with null.
     ref_event_id = [None if v == "" else v for v in reference["event_id"]]
     result_event_id = [None if pd.isna(v) else v for v in result["event_id"]]
     assert result_event_id == ref_event_id

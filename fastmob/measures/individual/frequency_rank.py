@@ -4,8 +4,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import frequency_rank_indexed, frequency_rank_presorted
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
@@ -41,7 +41,7 @@ def frequency_rank(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
         A user-ID column is optional; when absent the whole frame is treated
@@ -56,7 +56,7 @@ def frequency_rank(
         Explicit user-ID column name.  Auto-detected when None.
     Returns
     -------
-    pandas.DataFrame or polars.DataFrame
+    pandas or Polars DataFrame
         One row per ``(user, location)`` pair with columns
         ``[uid_col, lat_col, lng_col, "frequency_rank"]``.
         Rank 1 is the most frequently visited location.

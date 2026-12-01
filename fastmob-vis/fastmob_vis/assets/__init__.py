@@ -1,1 +1,0 @@
-"""Packaged visualization assets."""

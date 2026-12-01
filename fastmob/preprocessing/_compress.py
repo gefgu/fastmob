@@ -3,20 +3,16 @@ from __future__ import annotations
 from typing import Any
 
 import narwhals as nw
-
-from fastmob.core.base import unwrap_native
 import numpy as np
 
 from fastmob._core import compress_trajectory_representatives_indexed, single_user_indices
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
     _detect_trajectory_columns,
     _with_datetime_column,
 )
-
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def _unpack_result(result: tuple[Any, Any, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -47,7 +43,13 @@ def compress(
         Trajectory dataframe; any Narwhals-compatible eager backend.
     spatial_radius_km:
         Minimum distance (km) between consecutive output points.
-    datetime_col, lat_col, lng_col, uid_col:
+    datetime_col
+        Explicit column name overrides; auto-detected when None.
+    lat_col
+        Explicit column name overrides; auto-detected when None.
+    lng_col
+        Explicit column name overrides; auto-detected when None.
+    uid_col
         Explicit column name overrides; auto-detected when None.
     Returns
     -------

@@ -4,9 +4,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import recency_rank_presorted, recency_rank_values_indexed
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
@@ -16,8 +15,6 @@ from fastmob.utils._common import (
     _to_native,
     _with_datetime_column,
 )
-
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def _unpack_rank(raw: tuple[Any, Any, Any, Any]) -> tuple[Any, Any, Any, Any]:
@@ -46,7 +43,7 @@ def recency_rank(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
         A user-ID column is optional; when absent the whole frame is treated
@@ -61,7 +58,7 @@ def recency_rank(
         Explicit user-ID column name.  Auto-detected when None.
     Returns
     -------
-    pandas.DataFrame or polars.DataFrame
+    pandas or Polars DataFrame
         One row per ``(user, location)`` pair with columns
         ``[uid_col, lat_col, lng_col, "recency_rank"]``.
         Rank 1 is the most recently visited location.

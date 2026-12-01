@@ -4,13 +4,13 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import (
     waiting_times_indexed,
     waiting_times_indexed_flat,
     waiting_times_presorted,
     waiting_times_presorted_flat,
 )
+from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
@@ -41,7 +41,7 @@ def waiting_times(
 
     A waiting time (or inter-time) :math:`\\Delta t` is the elapsed time
     between two consecutive trajectory points of individual :math:`u`
-    [SKWB2010]_ [PF2018]_:
+    [SKWB2010] [PF2018]:
 
     .. math::
 
@@ -54,7 +54,7 @@ def waiting_times(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
         A user-ID column is optional; when absent the whole frame is treated
@@ -73,7 +73,7 @@ def waiting_times(
         Explicit user-ID column name.  Auto-detected when None.
     Returns
     -------
-    pandas.DataFrame or polars.DataFrame or array-like
+    pandas or Polars DataFrame, or array-like
         When ``merge=False``: one row per user with columns
         ``[uid_col, "waiting_times"]``; each cell is an array-like sequence of
         floats (seconds).

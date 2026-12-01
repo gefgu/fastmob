@@ -4,12 +4,11 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
 from fastmob._core import (
     individual_mobility_network_indexed,
     individual_mobility_network_presorted,
 )
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
@@ -19,8 +18,6 @@ from fastmob.utils._common import (
     _to_native,
     _with_datetime_column,
 )
-
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def _unpack_network(raw: tuple[Any, ...]) -> tuple[Any, ...]:
@@ -48,7 +45,7 @@ def individual_mobility_network(
     An Individual Mobility Network (IMN) of an individual :math:`u` is a
     directed weighted graph :math:`G_u = (V, E)` where :math:`V` is the set
     of distinct visited locations and :math:`E` is the set of directed trips
-    between locations [RGNPPG2014]_ [BL2012]_ [SQBB2010]_.  The edge weight
+    between locations [RGNPPG2014] [BL2012] [SQBB2010].  The edge weight
     function
 
     .. math::
@@ -59,7 +56,7 @@ def individual_mobility_network(
 
     Parameters
     ----------
-    traj : DataFrame-like
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
         A user-ID column is optional; when absent the whole frame is treated
@@ -78,7 +75,7 @@ def individual_mobility_network(
         Explicit user-ID column name.  Auto-detected when None.
     Returns
     -------
-    pandas.DataFrame or polars.DataFrame
+    pandas or Polars DataFrame
         One row per directed edge with columns
         ``[uid_col, "lat_origin", "lng_origin", "lat_dest", "lng_dest",
         "n_trips"]``.

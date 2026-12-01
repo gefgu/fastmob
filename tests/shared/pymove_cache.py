@@ -2,15 +2,14 @@
 
 Populated by running the real ``pymove.utils.integration.join_with_pois``/
 ``join_with_pois_by_category``/``join_with_events`` once inside a dedicated
-``.venv-pymove`` (see ``tests/populate_pymove_cache.py`` /
-``scripts/populate_pymove_cache.sh``), against the exact fixtures baked
+``.venv-pymove`` (see ``tests/populate_pymove_cache.py``), against the exact fixtures baked
 into PyMove's own docstring examples.
 
 The resulting parquet files are committed here; fastmob's normal test
 suite never invokes pymove itself at test time, only the committed cache
 -- unlike TransBigData, PyMove needs Python <=3.10 and a pandas<1.4 pin
-incompatible with fastmob's normal .venv (see CLAUDE.md and this repo's
-``benchmarks/environments/pymove.txt``).
+incompatible with Fastmob's normal .venv. See the PyMove environment in
+`fastmob_benchmarks <https://github.com/gefgu/fastmob_benchmarks>`_.
 
 Cache schema (``tests/shared/pymove_reference/<dataset>/``):
     doc_example_poi/

@@ -18,6 +18,16 @@ inside the sandbox. For user-requested staging, commits, or other Git metadata
 writes, request elevated permission directly before running the Git command;
 do not first attempt the command in the sandbox.
 
+## The AI/ folder on GitHub
+
+Only the prompts under `AI/` (critic, implementer, loop and agent prompts such as
+`AI/docs_audit/*.md` and `AI/docs_audit/learn_reference/*.md`) are pushed to GitHub. Run
+records are local working material and are not needed on GitHub: per-round
+`critic.md`, `changes.md`, `baseline.md`, `inventory.md`, `coverage.csv`, execution logs,
+executed-notebook copies, screenshots and score indexes under `AI/**/runs/`. Keep them on
+disk, do not stage them, and do not include them in commits, pull requests or merges to
+`main`.
+
 ## Documentation notebooks
 
 Documentation notebooks under `docs/src/` are source files. Convert them to
@@ -29,9 +39,60 @@ uv run --group docs python scripts/build_notebook_docs.py
 
 The generated `.md` files and `*_files/` output directories are ignored build
 artifacts. Run the conversion before documentation tests or a local Zensical
-build. Each generated page includes a Binder badge linking to the original
+build. Each generated page includes Colab and Binder badges linking to the original
 notebook on `main`.
 
 To serve the docs locally and regenerate notebook pages automatically on port
 5178, run `bash scripts/serve_docs.sh`. Override the address with
 `DOCS_DEV_ADDR=127.0.0.1:8000` when needed.
+
+Run and record notebooks on a recent Python, 3.12 or newer (`scripts/run_notebook_isolated.sh`
+defaults to 3.12; set `PYTHON=3.13` for the newest supported). Do not record runs on 3.10 or older.
+Notebooks already recorded on 3.10 are re-run on the next pass.
+
+Charts from `fastmob-vis` are saved in a notebook as an `<iframe>` page that embeds ECharts (1.2 MB each).
+After running a notebook with charts, shrink it with `uv run python scripts/compact_vis_outputs.py NOTEBOOK`;
+`scripts/build_notebook_docs.py` then draws each chart as a static SVG with Node.js
+(`scripts/render_echarts_widget.js`), so building the docs needs Node.js and `fastmob-vis`.
+Reference catalogues are grouped by task in `docs/reference_groups.json`;
+`scripts/update_reference_tables.py` fails when the groups and a page's `:::` entries differ.
+
+## Repository boundaries
+
+This repository owns the Python API, its PyO3 extension in `fastmob-py/`, and
+the ecosystem documentation. Kernels live in
+[fastmob-core](https://github.com/gefgu/fastmob-core). The Polars API lives in
+[fastmob-rs](https://github.com/gefgu/fastmob-rs). The optional chart implementation
+lives in [fastmob-vis](https://github.com/gefgu/fastmob-vis).
+[fastmob_benchmarks](https://github.com/gefgu/fastmob_benchmarks) owns performance
+workloads, profiling, figures generated from benchmark results, and comparison
+environments. Python correctness tests and their reference fixtures live here.
+
+Keep `.cargo/config.toml` for builds that enable NumKong and retain the notices
+under `licenses/fastmob-core/` in Python distributions. Keep
+`binder/requirements.txt` aligned with the dependencies needed to open the
+published notebooks, including `fastmob[vis]`.
+
+## Development and release
+
+Use `uv` for Python environments. See [the contributor guide](docs/CONTRIBUTING.md)
+for setup and verification. Run `bash scripts/rebuild_extension.sh` to rebuild the
+native extension in an existing `.venv`, or pass `.venv-skmob` for the isolated
+scikit-mobility correctness environment.
+
+The Python distribution version comes from `fastmob-py/Cargo.toml`. When preparing
+a release, update the release notes and run `uv run python scripts/sync_docs_version.py`.
+Tags named `fastmob-vX.Y.Z` trigger the wheel and source distribution workflow.
+Use `scripts/build_release_wheels.sh` to reproduce supported Linux jobs locally.
+
+## DataFrame and binding conventions
+
+- Use Narwhals for DataFrame operations in `fastmob/`. Preserve the caller's backend
+  when assembling results. Keep pandas and Polars imports in tests and examples.
+- For new trajectory kernels, follow the existing indexed dispatch in
+  `fastmob/measures/individual/jump_lengths.py`. Use backend-native column
+  extraction and preserve row validity through the indexed Rust path.
+- Prefer Arrow for dense numeric buffers. Reuse existing PyO3 adapters and
+  register new extension functions in `fastmob-py/src/lib.rs`.
+- Add Python correctness coverage in the matching subtree under
+  `tests/correctness/`. Add or update performance workloads in the benchmark repo.
