@@ -104,8 +104,8 @@ tests/shared/skmob_reference/*
 
 graphify-out/
 
-# Local AI audit run records; prompt files remain versioned.
-/AI/**/runs/
+# Local AI prompts and audit run records; not versioned.
+/AI/
 
 # Generated documentation pages and output assets from docs notebooks.
 docs/src/learn/compare-to-mobility-laws.md
