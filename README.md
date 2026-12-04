@@ -16,6 +16,14 @@ compute-intensive work while you work with pandas or Polars.
 
 [Get started](https://gefgu.github.io/fastmob/learn/) · [Explore the examples](https://gefgu.github.io/fastmob/learn/) · [API reference](https://gefgu.github.io/fastmob/reference/) · [Benchmarks](https://gefgu.github.io/fastmob/features/benchmarks/)
 
+<p align="center">
+  <a href="docs/src/assets/video/fastkit-mobility-30s.mp4">
+    <img src="docs/src/assets/video/fastkit-mobility-30s-poster.jpg" alt="Watch the 30-second Fastkit-Mobility demo video" width="650">
+  </a>
+  <br>
+  <sub>▶ Watch the 30-second demo. Map data © OpenStreetMap contributors, Overture Maps Foundation.</sub>
+</p>
+
 
 <p align="center">
   <img src="docs/src/assets/images/home/home-geolife-staypoints-triplegs.png" alt="GPS fixes, detected stops and trips for one day of a GeoLife participant in Beijing" width="650">
