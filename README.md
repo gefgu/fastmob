@@ -93,6 +93,15 @@ contained 3,999,891 rows and the Fastkit-Mobility input 4,000,000. Results depen
 on the operation, data and environment. See the [raw benchmark record](https://github.com/gefgu/fastmob_benchmarks/blob/main/benchmarks/measures/results/py312_intel_core_i7_10700_16c_brightkite4M/measures_benchmarks.json)
 and [more comparisons](https://gefgu.github.io/fastmob/features/benchmarks/).
 
+<p align="center">
+  <img src="docs/src/assets/video/fastkit-mobility-race.gif" alt="Animated replay of the jump_lengths benchmark: Fastkit-Mobility with pandas finishes in 0.187 s while MoveTK, TransBigData, trackintel, HuMobi, scikit-mobility, Tracktable, PTRAIL and MovingPandas are still running, and six Fastkit-Mobility measures complete" width="800">
+</p>
+
+Replay of the `jump_lengths` benchmark on 4 million Brightkite check-ins at 0.25x
+speed (Intel Core i7-10700). The six Fastkit-Mobility measures on the right are
+assembled from separately recorded timings. Rivals are timed with start-up cost
+subtracted.
+
 For citing a specific software release, see the [citation guide](https://gefgu.github.io/fastmob/about/#cite-fastkit-mobility).
 
 ## More resources
