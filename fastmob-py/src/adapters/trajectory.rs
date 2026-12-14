@@ -380,9 +380,12 @@ where
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let timestamps_ms = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
     validate_timed_coordinate_lengths(latitudes.len(), longitudes.len(), timestamps_ms.len())?;
-    let indices = indices.as_slice()?;
+    // Borrowed from the Arrow buffer, as in `run_indexed_timed_coordinate_arrow_ms`: copying the index array
+    // into a `Vec<usize>` cost ~30 ms per 25M rows.
+    let indices = as_u64_array(indices, "indices")?;
+    let indices = arrow_usize_values(&indices);
     let ends = ends.as_slice()?;
-    validate_indexed_ends(latitudes.len(), &indices, &ends).map_err(PyValueError::new_err)?;
+    validate_indexed_ends(latitudes.len(), indices, &ends).map_err(PyValueError::new_err)?;
 
     let valid_rows = arrow_valid_rows_f64_i64(&[&latitudes, &longitudes], &timestamps_ms);
     let lats = arrow_values(&latitudes);
@@ -395,7 +398,7 @@ where
                 longitudes: lngs,
                 times,
             },
-            indices: &indices,
+            indices,
             ends: &ends,
             valid_rows: valid_rows.as_deref(),
         })
