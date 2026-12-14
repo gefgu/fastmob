@@ -8,6 +8,7 @@ use arrow_array::{
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray;
+use rayon::prelude::*;
 
 pub fn extract_arrow_array(values: &Bound<'_, PyAny>, name: &str) -> PyResult<PyArray> {
     if !values.hasattr("__arrow_c_array__")? {
@@ -134,16 +135,21 @@ pub const NULL_TIMESTAMP_SENTINEL_MS: i64 = i64::MIN;
 /// `f64::NAN` so downstream `is_finite()` null-row exclusion (already present in every
 /// timed core kernel) keeps working unchanged.
 pub fn ms_to_seconds(values: &[i64]) -> Vec<f64> {
-    values
-        .iter()
-        .map(|&t| {
-            if t == NULL_TIMESTAMP_SENTINEL_MS {
-                f64::NAN
-            } else {
-                t as f64 / 1000.0
-            }
-        })
-        .collect()
+    // A serial pass over a 25M-row column costs ~60 ms, so large inputs are split across the rayon pool.
+    // Each element is converted independently, so the result is the same as the serial loop's.
+    const PARALLEL_MIN_LEN: usize = 1 << 16;
+    let convert = |&t: &i64| {
+        if t == NULL_TIMESTAMP_SENTINEL_MS {
+            f64::NAN
+        } else {
+            t as f64 / 1000.0
+        }
+    };
+    if values.len() < PARALLEL_MIN_LEN {
+        values.iter().map(convert).collect()
+    } else {
+        values.par_iter().map(convert).collect()
+    }
 }
 
 pub fn as_u64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<UInt64Type>> {
