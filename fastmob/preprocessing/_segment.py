@@ -185,7 +185,21 @@ def _segment_dataframe(
     )
     lats_data = _float_arrow(df.get_column(lat_col))
     lngs_data = _float_arrow(df.get_column(lng_col))
-    times_ms = _as_arrow(_extract_timestamps(df, datetime_col))  # Unix ms; a null datetime is the i64::MIN sentinel
+    timestamps = _extract_timestamp_arrow(df, datetime_col)
+    timestamp_array = timestamps
+    if isinstance(timestamps, pa.ChunkedArray) and timestamps.num_chunks == 1:
+        timestamp_array = timestamps.chunk(0)
+    if (
+        isinstance(timestamp_array, pa.TimestampArray)
+        and timestamp_array.type.unit == "ms"
+        and timestamp_array.null_count == 0
+    ):
+        # Arrow timestamps store epoch ticks in an Int64 buffer.
+        times_ms = timestamp_array.view(pa.int64())
+        timestamps_valid = True
+    else:
+        times_ms = _as_arrow(_extract_timestamps(df, datetime_col))
+        timestamps_valid = timestamps_ms_all_valid(times_ms)
 
     bucket_ids = None
     if bucket_col is not None:
@@ -199,9 +213,8 @@ def _segment_dataframe(
     # kernel also needs real timestamps (checked here), finite coordinates and grouped users (checked by
     # `_build_user_ranges_auto`). Float uids stay on the indexed route because its factorizer treats -0.0 and 0.0
     # as one user while a run scan sees two.
-    timestamps = _extract_timestamp_arrow(df, datetime_col)
     ranges = None
-    if timestamps_ms_all_valid(times_ms) and not (uid_col is not None and df.schema[uid_col].is_float()):
+    if timestamps_valid and not (uid_col is not None and df.schema[uid_col].is_float()):
         try:
             ranges = _build_user_ranges_auto(df, uid_col, timestamps, coordinates=(lats_data, lngs_data))
         except pa.ArrowNotImplementedError:

@@ -41,6 +41,33 @@ def test_observation_gap_a_two_hour_gap_splits_into_two_segments(segment_tdf):
     assert result["segment_id"].tolist() == [0, 0, 0, 1, 1]
 
 
+@pytest.mark.parametrize("order", [[0, 1, 2], [2, 0, 1]])
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_observation_gap_reads_arrow_milliseconds_without_narwhals_conversion(monkeypatch, order, backend):
+    from fastmob.preprocessing import _segment
+
+    def unexpected_conversion(*args, **kwargs):
+        pytest.fail("contiguous Arrow millisecond timestamps should share their value buffer")
+
+    monkeypatch.setattr(_segment, "_extract_timestamps", unexpected_conversion)
+    times = pa.array([0, 1_000, 3_600_000], type=pa.timestamp("ms", tz="UTC")).take(order)
+    df = pd.DataFrame(
+        {
+            "uid": ["u1"] * 3,
+            "datetime": pd.Series(times, dtype=pd.ArrowDtype(times.type)),
+            "lat": [10.0] * 3,
+            "lng": [10.0] * 3,
+        }
+    )
+    if backend == "polars":
+        import polars as pl
+
+        df = pl.from_pandas(df)
+
+    result = segment(df, method="observation_gap", gap_s=600.0)
+    assert result["segment_id"].to_list() == [[0, 0, 1][i] for i in order]
+
+
 def test_observation_gap_row_count_is_preserved(segment_tdf):
     """segment() never drops rows, unlike MovingPandas' ObservationGapSplitter."""
     user = _user(segment_tdf, "gap_case")
