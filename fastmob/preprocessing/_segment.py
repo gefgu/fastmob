@@ -25,6 +25,7 @@ from fastmob.utils._common import (
     _extract_timestamp_arrow,
     _extract_timestamps,
     _factorize_arrow_values,
+    _float_arrow,
     _uint32_series,
 )
 
@@ -182,8 +183,8 @@ def _segment_dataframe(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
+    lats_data = _float_arrow(df.get_column(lat_col))
+    lngs_data = _float_arrow(df.get_column(lng_col))
     times_ms = _as_arrow(_extract_timestamps(df, datetime_col))  # Unix ms; a null datetime is the i64::MIN sentinel
 
     bucket_ids = None

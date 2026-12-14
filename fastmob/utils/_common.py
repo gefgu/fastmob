@@ -121,6 +121,23 @@ def _as_arrow(values: Any) -> pa.Array | pa.ChunkedArray:
     return pa.array(values)
 
 
+def _float_arrow(series: nw.Series) -> pa.Array | pa.ChunkedArray:
+    """Return a float column as Arrow, sharing the buffer of NumPy-backed pandas instead of copying it.
+
+    `Series.to_arrow()` goes through ``pa.Array.from_pandas``, which scans every value and turns NaN into null
+    (about 40 ms per 24M rows). Here NaN stays a plain value, so callers must run a finiteness check, such as
+    ``coordinates_all_finite`` inside `_build_user_ranges_auto`, before handing the result to a kernel that
+    assumes finite input. Every other backend keeps the regular conversion.
+
+    TODO: merge this into `_as_arrow` once every caller can handle NaN arriving as a value instead of a null.
+    """
+    if series.implementation is nw.Implementation.PANDAS:
+        native = series.to_native()
+        if native.dtype == np.float64:
+            return pa.array(native.to_numpy())
+    return series.to_arrow()
+
+
 def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, Any]:
     """Materialize several dataframe columns through one Arrow table conversion."""
     names = list(dict.fromkeys(name for name in columns if name is not None))
