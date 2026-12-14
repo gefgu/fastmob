@@ -17,10 +17,11 @@ use fastmob_core::utils::all_finite;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray;
+use rayon::prelude::*;
 
 use crate::utils::{
-    arrow_u32_values, arrow_u64_values, as_nullable_f64_array, as_u32_array, as_u64_array,
-    extract_arrow_array, u64_results_into_arrow,
+    NULL_TIMESTAMP_SENTINEL_MS, arrow_u32_values, arrow_u64_values, as_nullable_f64_array,
+    as_nullable_i64_array, as_u32_array, as_u64_array, extract_arrow_array, u64_results_into_arrow,
 };
 
 enum TimestampValues {
@@ -195,6 +196,21 @@ pub fn coordinates_all_finite(
         return Ok(false);
     }
     Ok(py.detach(|| all_finite(latitudes.values()) && all_finite(longitudes.values())))
+}
+
+/// Do the millisecond timestamps hold only real values?
+///
+/// Null timestamps reach the kernels as the `NULL_TIMESTAMP_SENTINEL_MS` sentinel (or, for a column
+/// that still carries Arrow nulls, as nulls); the indexed kernels skip those rows, the contiguous
+/// ones cannot. The companion of `coordinates_all_finite` for the timestamp column.
+#[pyfunction]
+pub fn timestamps_ms_all_valid(py: Python<'_>, timestamps_ms: PyArray) -> PyResult<bool> {
+    let timestamps = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
+    if timestamps.null_count() != 0 {
+        return Ok(false);
+    }
+    let values = timestamps.values();
+    Ok(py.detach(|| values.par_iter().all(|&t| t != NULL_TIMESTAMP_SENTINEL_MS)))
 }
 
 #[pyfunction]
