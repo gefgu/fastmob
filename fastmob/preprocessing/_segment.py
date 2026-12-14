@@ -9,12 +9,15 @@ import numpy as np
 from fastmob._core import (
     SegmentConfig,
     segment_trajectory_indexed,
+    segment_trajectory_presorted,
+    timestamps_ms_all_valid,
 )
 from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
     _build_indexed_user_ranges,
+    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamps,
     _factorize_uids_uint32,
@@ -193,6 +196,34 @@ def _build_bucket_ids(df: nw.DataFrame, datetime_col: str, params: dict) -> np.n
     return None
 
 
+def _sorted_user_ranges(df, uid_col, uid_values, lats_data, lngs_data, times_data):
+    """User ranges for ``is_sorted=True`` input, as ``(indices, ends)``.
+
+    ``indices`` is ``None`` when every user's rows are one contiguous run and every row is usable (finite
+    coordinates, real timestamp), so the contiguous kernel can read the columns as they are. Otherwise the
+    indexed ranges are returned: that kernel skips unusable rows and regroups users whose rows are interleaved.
+    """
+    import pyarrow as pa
+
+    # The timestamp scan is the cheapest check and does not depend on grouping, so it goes first: frames that
+    # fail it never pay for the uid work twice.
+    if timestamps_ms_all_valid(times_data):
+        uid_type = getattr(_as_arrow(uid_values), "type", None) if uid_values is not None else None
+        # Float uids stay on the indexed route: its factorizer treats -0.0 and 0.0 as one user, while a run
+        # scan sees two.
+        if uid_type is None or not pa.types.is_floating(uid_type):
+            try:
+                _, indices, ends = _build_user_ranges_auto(
+                    df, uid_col, coordinates=(lats_data, lngs_data), uid_values=uid_values
+                )
+                return indices, ends
+            except pa.ArrowNotImplementedError:
+                # run-end encoding has no kernel for this uid type (dictionary, string_view, ...)
+                pass
+    _, indices, ends = _build_indexed_user_ranges(df, uid_col, uid_values=uid_values)
+    return indices, ends
+
+
 def segment(
     traj: Any,
     method: str = "value_change",
@@ -235,9 +266,13 @@ def segment(
     uid_col
         Explicit column name overrides; auto-detected when None.
     is_sorted:
-        Whether the trajectory is already sorted by user and time. Setting
-        this to True can speed up processing but may lead to incorrect
-        results if the data is not properly preprocessed.
+        Whether each user's rows are already in time order. Setting this to
+        True can speed up processing but may lead to incorrect results if the
+        data is not properly preprocessed. Rows of one user that sit next to
+        each other, with finite coordinates and real timestamps, are read in
+        place; any other input (interleaved users, null or non-finite values)
+        is regrouped and filtered first, so results do not depend on which
+        route is taken.
     **method_kwargs:
         Method-specific parameters, forwarded to the matching
         ``SEGMENT_METHODS[method]`` preparer.
@@ -333,8 +368,13 @@ def segment(
     config = SegmentConfig(method=method_name, **params)
 
     if is_sorted:
-        _, sorted_indices, ends = _build_indexed_user_ranges(df, uid_col, uid_values=uid_values)
-        raw_ids = segment_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config, bucket_ids)
+        sorted_indices, ends = _sorted_user_ranges(df, uid_col, uid_values, lats_data, lngs_data, times_data)
+        if sorted_indices is None:
+            raw_ids = segment_trajectory_presorted(lats_data, lngs_data, times_data, ends, config, bucket_ids)
+        else:
+            raw_ids = segment_trajectory_indexed(
+                lats_data, lngs_data, times_data, sorted_indices, ends, config, bucket_ids
+            )
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
             df,

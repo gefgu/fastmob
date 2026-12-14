@@ -18,7 +18,9 @@ and each method's Rust kernel docstring, for the exact adaptation.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 from fastmob.preprocessing import segment
 
@@ -293,6 +295,297 @@ def test_segment_matches_cached_movingpandas_reference_partitions(
     result = result.assign(row_index=input_df["row_index"].to_numpy())
     mean_rand_index = _mean_rand_index_over_kept_rows(result, cached)
     assert mean_rand_index >= min_mean_rand_index, mean_rand_index
+
+
+# ---------------------------------------------------------------------------
+# sorted input: contiguous (presorted) kernel vs. indexed kernel
+# ---------------------------------------------------------------------------
+# ``is_sorted=True`` hands rows that are already grouped by user and free of null/non-finite values to
+# the contiguous kernel, which reads rows as they are. Everything else keeps taking the indexed route,
+# which skips invalid rows and regroups interleaved users. The tests below pin that the two routes
+# agree and that each input shape reaches the route it should.
+
+_SORTED_ROUTE_METHODS = [
+    ("observation_gap", {"gap_s": 900.0}),
+    ("angle_change", {"min_angle": 30.0, "min_speed_kmh": 0.0}),
+    ("angle_change", {"min_angle": 30.0, "min_speed_kmh": 2.0}),
+    ("speed", {"speed_kmh": 3.0, "duration_s": 60.0}),
+    ("stop", {"stop_radius_km": 0.05, "minutes_for_a_stop": 5.0}),
+    ("value_change", {"col_name": "poi"}),
+    ("temporal", {"mode": "hour"}),
+]
+
+_SORTED_ROUTE_SCENARIOS = [
+    "clean",
+    "nan_coordinate",
+    "infinite_coordinate",
+    "null_datetime",
+    "interleaved_users",
+    "repeated_uid_not_adjacent",
+    "null_uid_block",
+    "null_uid_split",
+    "unsorted_time_within_user",
+    "tz_aware_datetime",
+    "no_uid_column",
+]
+
+_UID_KINDS = ["str", "int", "categorical", "float"]
+
+
+def _walk_frame(scenario: str, uid_kind: str = "str") -> pd.DataFrame:
+    """Several users' random walks, sorted by (user, time), then damaged according to ``scenario``."""
+    rng = np.random.default_rng(11)
+    frames = []
+    for u, n in enumerate([1, 2, 40, 300, 7, 650, 1]):
+        step = rng.exponential(30.0, n)
+        step[rng.random(n) < 0.05] += 4000.0  # occasional long gaps
+        t = np.cumsum(step)
+        frames.append(
+            pd.DataFrame(
+                {
+                    "uid": u,
+                    "datetime": pd.Timestamp("2020-01-01") + pd.to_timedelta(t, unit="s"),
+                    "lat": 40.0 + np.cumsum(rng.normal(0, 0.0004, n)) + u,
+                    "lng": -3.0 + np.cumsum(rng.normal(0, 0.0004, n)),
+                    "poi": rng.integers(0, 4, n).astype(str),
+                }
+            )
+        )
+    df = pd.concat(frames, ignore_index=True)
+    n = len(df)
+    if uid_kind == "str":
+        df["uid"] = "u" + df["uid"].astype(str)
+    elif uid_kind == "categorical":
+        df["uid"] = pd.Categorical("u" + df["uid"].astype(str))
+    elif uid_kind == "float":
+        df["uid"] = df["uid"].astype(float)
+
+    if scenario == "nan_coordinate":
+        df.loc[rng.choice(n, 20, replace=False), "lat"] = float("nan")
+    elif scenario == "infinite_coordinate":
+        df.loc[rng.choice(n, 5, replace=False), "lng"] = float("inf")
+    elif scenario == "null_datetime":
+        df.loc[rng.choice(n, 20, replace=False), "datetime"] = pd.NaT
+    elif scenario == "interleaved_users":
+        # rows of different users alternate, each user's own rows stay in time order
+        df = df.assign(_k=np.arange(n) % 7).sort_values("_k", kind="stable").drop(columns="_k").reset_index(drop=True)
+    elif scenario == "repeated_uid_not_adjacent":
+        # A A B ... A: the first user comes back after the others, with later timestamps
+        again = df[df["uid"] == df["uid"].iloc[0]].copy()
+        again["datetime"] = again["datetime"] + pd.Timedelta(days=3)
+        df = pd.concat([df, again], ignore_index=True)
+    elif scenario in ("null_uid_block", "null_uid_split"):
+        if uid_kind == "int":
+            df["uid"] = df["uid"].astype("Int64")
+        blocks = [4] if scenario == "null_uid_block" else [1, 5]
+        mask = df["uid"].isin([df["uid"].unique()[b] for b in blocks])
+        df["uid"] = df["uid"].astype(object).where(~mask, None) if uid_kind != "int" else df["uid"].mask(mask)
+    elif scenario == "unsorted_time_within_user":
+        df = df.groupby("uid", sort=False, group_keys=False).sample(frac=1.0, random_state=5)
+        df = df.reset_index(drop=True)
+    elif scenario == "tz_aware_datetime":
+        df["datetime"] = df["datetime"].dt.tz_localize("Europe/Madrid", ambiguous="NaT", nonexistent="NaT")
+    elif scenario == "no_uid_column":
+        df = df[df["uid"] == df["uid"].iloc[-3]].drop(columns="uid").reset_index(drop=True)
+    return df
+
+
+def _columns(scenario: str) -> dict:
+    columns = {"datetime_col": "datetime", "lat_col": "lat", "lng_col": "lng"}
+    if scenario != "no_uid_column":
+        columns["uid_col"] = "uid"
+    return columns
+
+
+def _force_indexed_route(monkeypatch):
+    """Reproduce the behaviour from before the contiguous route existed: always build indexed ranges."""
+    import fastmob.preprocessing._segment as seg
+
+    def always_indexed(df, uid_col, uid_values, *_):
+        _, indices, ends = seg._build_indexed_user_ranges(df, uid_col, uid_values=uid_values)
+        return indices, ends
+
+    monkeypatch.setattr(seg, "_sorted_user_ranges", always_indexed)
+
+
+def _to_backend(df: pd.DataFrame, backend: str):
+    if backend == "pandas":
+        return df
+    pl = pytest.importorskip("polars", reason="Polars not installed")
+    out = pl.from_pandas(df)
+    if "uid" in out.columns and df["uid"].dtype == "category":
+        out = out.with_columns(pl.col("uid").cast(pl.Categorical))
+    return out
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+@pytest.mark.parametrize("scenario", _SORTED_ROUTE_SCENARIOS)
+@pytest.mark.parametrize(("method", "kwargs"), _SORTED_ROUTE_METHODS)
+def test_sorted_input_segment_ids_match_the_indexed_route(monkeypatch, method, kwargs, scenario, backend):
+    df = _to_backend(_walk_frame(scenario), backend)
+    columns = _columns(scenario)
+
+    got = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+    with monkeypatch.context() as m:
+        _force_indexed_route(m)
+        want = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+
+    assert len(got) == len(df)
+    np.testing.assert_array_equal(got, want)
+    if method != "value_change" or scenario == "clean":
+        # guard against a vacuous comparison: the method has to split something
+        assert got.max() > 0
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+@pytest.mark.parametrize("uid_kind", _UID_KINDS)
+@pytest.mark.parametrize("scenario", ["clean", "interleaved_users", "null_uid_block", "null_uid_split"])
+@pytest.mark.parametrize(("method", "kwargs"), [_SORTED_ROUTE_METHODS[0], _SORTED_ROUTE_METHODS[1]])
+def test_sorted_input_matches_the_indexed_route_for_every_uid_type(
+    monkeypatch, method, kwargs, scenario, uid_kind, backend
+):
+    df = _to_backend(_walk_frame(scenario, uid_kind), backend)
+    columns = _columns(scenario)
+
+    got = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+    with monkeypatch.context() as m:
+        _force_indexed_route(m)
+        want = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+    np.testing.assert_array_equal(got, want)
+    assert got.max() > 0
+
+
+def test_signed_zero_float_uids_are_one_user_on_both_routes(monkeypatch):
+    """The indexed factorizer treats -0.0 and 0.0 as one user; a plain run scan would see two."""
+    df = pd.DataFrame(
+        {
+            "uid": [0.0, 0.0, -0.0, -0.0],
+            "datetime": pd.to_datetime([0, 10_000, 20_000, 30_000], unit="s"),
+            "lat": [0.0] * 4,
+            "lng": [0.0] * 4,
+        }
+    )
+    kwargs = {"method": "observation_gap", "gap_s": 900.0, **_columns("clean")}
+    got = segment(df, is_sorted=True, **kwargs)["segment_id"].tolist()
+    with monkeypatch.context() as m:
+        _force_indexed_route(m)
+        want = segment(df, is_sorted=True, **kwargs)["segment_id"].tolist()
+    assert got == want == segment(df, is_sorted=False, **kwargs)["segment_id"].tolist()
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_sorted_input_with_an_empty_frame_matches_the_indexed_route(monkeypatch, backend):
+    df = _to_backend(_walk_frame("clean").iloc[0:0], backend)
+
+    def outcome():
+        try:
+            return len(segment(df, method="observation_gap", gap_s=900.0, is_sorted=True, **_columns("clean")))
+        except Exception as exc:  # noqa: BLE001 - the point is that both routes fail the same way
+            return type(exc).__name__
+
+    got = outcome()
+    with monkeypatch.context() as m:
+        _force_indexed_route(m)
+        assert got == outcome()
+
+
+def test_sorted_input_with_a_multi_chunk_polars_frame_matches_the_indexed_route(monkeypatch):
+    pl = pytest.importorskip("polars", reason="Polars not installed")
+    df = _walk_frame("clean", "int")
+    bounds = np.linspace(0, len(df), 6).astype(int)
+    chunked = pl.concat([pl.from_pandas(df.iloc[lo:hi]) for lo, hi in zip(bounds[:-1], bounds[1:])], rechunk=False)
+    assert chunked["lat"].n_chunks() > 1
+    columns = _columns("clean")
+    got = segment(chunked, method="angle_change", is_sorted=True, **columns)["segment_id"].to_numpy()
+    with monkeypatch.context() as m:
+        _force_indexed_route(m)
+        want = segment(chunked, method="angle_change", is_sorted=True, **columns)["segment_id"].to_numpy()
+    np.testing.assert_array_equal(got, want)
+
+
+def _count_kernel_calls(monkeypatch):
+    import fastmob.preprocessing._segment as seg
+
+    calls = {"presorted": 0, "indexed": 0}
+    presorted, indexed = seg.segment_trajectory_presorted, seg.segment_trajectory_indexed
+
+    def count_presorted(*args, **kwargs):
+        calls["presorted"] += 1
+        return presorted(*args, **kwargs)
+
+    def count_indexed(*args, **kwargs):
+        calls["indexed"] += 1
+        return indexed(*args, **kwargs)
+
+    monkeypatch.setattr(seg, "segment_trajectory_presorted", count_presorted)
+    monkeypatch.setattr(seg, "segment_trajectory_indexed", count_indexed)
+    return calls
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+@pytest.mark.parametrize(
+    ("scenario", "uid_kind", "expected"),
+    [
+        ("clean", "str", "presorted"),
+        ("clean", "int", "presorted"),
+        ("no_uid_column", "str", "presorted"),
+        ("unsorted_time_within_user", "str", "presorted"),
+        ("null_uid_block", "str", "presorted"),
+        ("clean", "categorical", "indexed"),
+        ("clean", "float", "indexed"),
+        ("nan_coordinate", "str", "indexed"),
+        ("infinite_coordinate", "str", "indexed"),
+        ("null_datetime", "str", "indexed"),
+        ("interleaved_users", "str", "indexed"),
+        ("repeated_uid_not_adjacent", "str", "indexed"),
+        ("null_uid_split", "str", "indexed"),
+    ],
+)
+def test_sorted_input_reaches_the_expected_kernel(monkeypatch, scenario, uid_kind, expected, backend):
+    calls = _count_kernel_calls(monkeypatch)
+    df = _to_backend(_walk_frame(scenario, uid_kind), backend)
+    segment(df, method="observation_gap", is_sorted=True, gap_s=900.0, **_columns(scenario))
+    other = "indexed" if expected == "presorted" else "presorted"
+    assert calls[expected] == 1
+    assert calls[other] == 0
+
+
+def test_unsorted_input_always_takes_the_indexed_kernel(monkeypatch):
+    calls = _count_kernel_calls(monkeypatch)
+    segment(_walk_frame("clean"), method="observation_gap", gap_s=900.0, **_columns("clean"))
+    assert calls == {"presorted": 0, "indexed": 1}
+
+
+def test_presorted_kernel_rejects_inconsistent_arguments():
+    from fastmob._core import SegmentConfig, segment_trajectory_presorted
+
+    lats = pa.array([1.0, 2.0, 3.0])
+    lngs = pa.array([1.0, 2.0, 3.0])
+    ms = pa.array([0, 1000, 2000], type=pa.int64())
+    config = SegmentConfig(method="observation_gap", gap_s=10.0)
+
+    ok = segment_trajectory_presorted(lats, lngs, ms, pa.array([2, 3], type=pa.uint64()), config)
+    assert pa.array(ok).to_pylist() == [0, 0, 0]
+    with pytest.raises(ValueError, match="final group end"):
+        segment_trajectory_presorted(lats, lngs, ms, pa.array([2], type=pa.uint64()), config)
+    with pytest.raises(ValueError, match="within array bounds"):
+        segment_trajectory_presorted(lats, lngs, ms, pa.array([2, 5], type=pa.uint64()), config)
+    with pytest.raises(ValueError):
+        segment_trajectory_presorted(pa.array([1.0, None, 3.0]), lngs, ms, pa.array([3], type=pa.uint64()), config)
+    value_change = SegmentConfig(method="value_change")
+    with pytest.raises(ValueError, match="bucket_ids"):
+        segment_trajectory_presorted(
+            lats, lngs, ms, pa.array([3], type=pa.uint64()), value_change, np.array([1, 2], dtype=np.int64)
+        )
+
+
+def test_timestamps_ms_all_valid_flags_the_null_sentinel():
+    from fastmob._core import timestamps_ms_all_valid
+
+    assert timestamps_ms_all_valid(pa.array([0, 5, 10], type=pa.int64()))
+    assert timestamps_ms_all_valid(pa.array([], type=pa.int64()))
+    assert not timestamps_ms_all_valid(pa.array([0, -(2**63), 10], type=pa.int64()))
+    assert not timestamps_ms_all_valid(pa.array([0, None, 10], type=pa.int64()))
 
 
 @pytest.mark.skip(reason="movetk segmentation deferred, see plan doc")
