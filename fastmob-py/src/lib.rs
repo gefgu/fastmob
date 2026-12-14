@@ -115,6 +115,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(time_ordering::coordinates_all_finite, m)?)?;
+    m.add_function(wrap_pyfunction!(time_ordering::timestamps_ms_all_valid, m)?)?;
     m.add_function(wrap_pyfunction!(
         time_ordering::validate_timestamps_within_ends,
         m
