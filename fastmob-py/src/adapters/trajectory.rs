@@ -6,8 +6,9 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use fastmob_core::utils::{validate_ends, validate_indexed_ends};
 
 use crate::utils::{
-    arrow_i64_values, arrow_valid_rows, arrow_valid_rows_f64_i64, arrow_values, as_f64_array,
-    as_i64_array, as_nullable_f64_array, as_nullable_i64_array, ms_to_seconds,
+    arrow_i64_values, arrow_usize_values, arrow_valid_rows, arrow_valid_rows_f64_i64, arrow_values,
+    as_f64_array, as_i64_array, as_nullable_f64_array, as_nullable_i64_array, as_u64_array,
+    ms_to_seconds,
 };
 
 pub struct CoordinateView<'a> {
@@ -298,9 +299,11 @@ where
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let timestamps_ms = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
     validate_timed_coordinate_lengths(latitudes.len(), longitudes.len(), timestamps_ms.len())?;
-    let indices = indices.as_slice()?;
+    // Borrowed from the Arrow buffer: copying the index array into a `Vec<usize>` cost ~30 ms per 25M rows.
+    let indices = as_u64_array(indices, "indices")?;
+    let indices = arrow_usize_values(&indices);
     let ends = ends.as_slice()?;
-    validate_indexed_ends(latitudes.len(), &indices, &ends).map_err(PyValueError::new_err)?;
+    validate_indexed_ends(latitudes.len(), indices, &ends).map_err(PyValueError::new_err)?;
 
     let valid_rows = arrow_valid_rows_f64_i64(&[&latitudes, &longitudes], &timestamps_ms);
     let lats = arrow_values(&latitudes);
@@ -313,7 +316,7 @@ where
                 longitudes: lngs,
                 times: &times_s,
             },
-            indices: &indices,
+            indices,
             ends: &ends,
             valid_rows: valid_rows.as_deref(),
         })
