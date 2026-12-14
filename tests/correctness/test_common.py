@@ -705,3 +705,50 @@ class TestBuildPresortedUserEnds:
 
         assert uid_values.to_pylist() == [1, 3, 9]
         assert ends.to_pylist() == [2, 4, 5]
+
+
+class TestFloatArrow:
+    """`_float_arrow` shares NumPy float buffers; NaN must stay a value, never become a null."""
+
+    def test_numpy_backed_pandas_shares_the_buffer_and_keeps_nan_as_a_value(self):
+        import narwhals as nw
+        import numpy as np
+        from fastmob.utils._common import _float_arrow
+
+        values = np.array([1.0, np.nan, 3.0, np.inf])
+        native = pd.DataFrame({"x": values})
+        series = nw.from_native(native, eager_only=True).get_column("x")
+
+        out = _float_arrow(series)
+
+        assert out.null_count == 0
+        assert out.buffers()[1].address == native["x"].to_numpy().ctypes.data
+        assert np.array_equal(out.to_numpy(), values, equal_nan=True)
+
+    def test_regular_conversion_turns_nan_into_null_so_the_helper_differs_on_purpose(self):
+        import narwhals as nw
+        import numpy as np
+        from fastmob.utils._common import _float_arrow
+
+        series = nw.from_native(pd.DataFrame({"x": [1.0, np.nan]}), eager_only=True).get_column("x")
+
+        assert series.to_arrow().null_count == 1
+        assert _float_arrow(series).null_count == 0
+
+    @pytest.mark.parametrize("backend", ["polars", "arrow_pandas", "float32"])
+    def test_other_inputs_keep_the_regular_conversion(self, backend):
+        import narwhals as nw
+        import numpy as np
+        import pyarrow as pa
+        from fastmob.utils._common import _float_arrow
+
+        if backend == "polars":
+            pl = pytest.importorskip("polars", reason="Polars not installed")
+            native = pl.DataFrame({"x": [1.0, None, 3.0]})
+        elif backend == "arrow_pandas":
+            native = pd.DataFrame({"x": pd.array([1.0, None, 3.0], dtype=pd.ArrowDtype(pa.float64()))})
+        else:
+            native = pd.DataFrame({"x": np.array([1.0, np.nan, 3.0], dtype=np.float32)})
+        series = nw.from_native(native, eager_only=True).get_column("x")
+
+        assert _float_arrow(series).to_pylist() == series.to_arrow().to_pylist()
