@@ -32,6 +32,9 @@ LAT_CANDIDATES: list[str] = ["lat", "latitude"]
 LNG_CANDIDATES: list[str] = ["lng", "lon", "longitude", "long"]
 UID_CANDIDATES: list[str] = ["uid", "user", "user_id"]
 
+# Bucket length for `dt.truncate`, keyed by the calendar unit callers name ("hour", "day", ...).
+TEMPORAL_TRUNCATE_UNITS: dict[str, str] = {"hour": "1h", "day": "1d", "week": "1w", "month": "1mo", "year": "1y"}
+
 ACTIVITY_CANDIDATES: list[str] = ["purpose", "activity", "act", "location_type"]
 TIMESTAMP_CANDIDATES: list[str] = ["start_timestamp", "timestamp", "datetime"]
 DAY_CANDIDATES: list[str] = ["day_of_week", "day", "weekday"]
