@@ -22,14 +22,16 @@ pub struct IndexedCoordinateView<'a> {
     pub valid_rows: Option<&'a [bool]>,
 }
 
-pub struct TimedCoordinateView<'a> {
+/// `T` is the time representation: `f64` seconds (the default, what most kernels take) or `i64` milliseconds
+/// when a kernel reads the Arrow column as it is.
+pub struct TimedCoordinateView<'a, T = f64> {
     pub latitudes: &'a [f64],
     pub longitudes: &'a [f64],
-    pub times: &'a [f64],
+    pub times: &'a [T],
 }
 
-pub struct IndexedTimedCoordinateView<'a> {
-    pub coordinates: TimedCoordinateView<'a>,
+pub struct IndexedTimedCoordinateView<'a, T = f64> {
+    pub coordinates: TimedCoordinateView<'a, T>,
     pub indices: &'a [usize],
     pub ends: &'a [usize],
     pub valid_rows: Option<&'a [bool]>,
@@ -312,6 +314,83 @@ where
                 latitudes: lats,
                 longitudes: lngs,
                 times: &times_s,
+            },
+            indices: &indices,
+            ends: &ends,
+            valid_rows: valid_rows.as_deref(),
+        })
+    }))
+}
+
+/// Like [`run_presorted_timed_coordinate_arrow_ms`], but `operation` receives the timestamps as the `i64`
+/// milliseconds held in the Arrow column, with no conversion to seconds and no copy. For kernels generic
+/// over `fastmob_core::preprocessing::segment::Timestamp`.
+pub fn run_presorted_timed_coordinate_arrow_raw_ms<'py, T, F>(
+    py: Python<'py>,
+    latitudes: ArrowPyArray,
+    longitudes: ArrowPyArray,
+    timestamps_ms: ArrowPyArray,
+    ends: pyo3_arrow::PyArray,
+    operation: F,
+) -> PyResult<T>
+where
+    F: FnOnce(TimedCoordinateView<'_, i64>, &[usize]) -> T + Send,
+    T: Send,
+{
+    let latitudes = as_f64_array(latitudes, "latitudes")?;
+    let longitudes = as_f64_array(longitudes, "longitudes")?;
+    let timestamps_ms = as_i64_array(timestamps_ms, "timestamps_ms")?;
+    validate_timed_coordinate_lengths(latitudes.len(), longitudes.len(), timestamps_ms.len())?;
+    let lats = arrow_values(&latitudes);
+    let lngs = arrow_values(&longitudes);
+    let times = arrow_i64_values(&timestamps_ms);
+    let ends = ends.as_slice()?;
+    validate_ends(lats.len(), &ends).map_err(PyValueError::new_err)?;
+    Ok(py.detach(|| {
+        operation(
+            TimedCoordinateView {
+                latitudes: lats,
+                longitudes: lngs,
+                times,
+            },
+            &ends,
+        )
+    }))
+}
+
+/// Raw-millisecond counterpart of [`run_indexed_timed_coordinate_arrow_ms`]; see
+/// [`run_presorted_timed_coordinate_arrow_raw_ms`]. Null rows are still reported through `valid_rows`.
+pub fn run_indexed_timed_coordinate_arrow_raw_ms<'py, T, F>(
+    py: Python<'py>,
+    latitudes: ArrowPyArray,
+    longitudes: ArrowPyArray,
+    timestamps_ms: ArrowPyArray,
+    indices: pyo3_arrow::PyArray,
+    ends: pyo3_arrow::PyArray,
+    operation: F,
+) -> PyResult<T>
+where
+    F: FnOnce(IndexedTimedCoordinateView<'_, i64>) -> T + Send,
+    T: Send,
+{
+    let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
+    let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
+    let timestamps_ms = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
+    validate_timed_coordinate_lengths(latitudes.len(), longitudes.len(), timestamps_ms.len())?;
+    let indices = indices.as_slice()?;
+    let ends = ends.as_slice()?;
+    validate_indexed_ends(latitudes.len(), &indices, &ends).map_err(PyValueError::new_err)?;
+
+    let valid_rows = arrow_valid_rows_f64_i64(&[&latitudes, &longitudes], &timestamps_ms);
+    let lats = arrow_values(&latitudes);
+    let lngs = arrow_values(&longitudes);
+    let times = arrow_i64_values(&timestamps_ms);
+    Ok(py.detach(|| {
+        operation(IndexedTimedCoordinateView {
+            coordinates: TimedCoordinateView {
+                latitudes: lats,
+                longitudes: lngs,
+                times,
             },
             indices: &indices,
             ends: &ends,
