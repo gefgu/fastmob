@@ -604,3 +604,34 @@ def test_movetk_segmentation_placeholder():
     Brightkite slice used elsewhere in this file.
     """
     raise NotImplementedError
+
+
+@pytest.mark.parametrize("is_sorted", [True, False])
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend, is_sorted):
+    """A gap of exactly ``gap_s`` does not split; one millisecond more does.
+
+    The kernels read the millisecond column directly, so differences are exact. Subtracting two epoch-scale
+    seconds as floats (the previous behaviour) misjudges ``1.234 s`` here: the first spacing came out as
+    greater than the threshold and started a spurious segment.
+    """
+    base = 1_700_000_000_123  # epoch milliseconds: two such values in f64 seconds cannot all be exact
+    offsets = [0, 1234, 2468, 3703, 4937]  # spacings 1234, 1234, 1235, 1234 ms
+    frame = pd.DataFrame(
+        {
+            "uid": ["u"] * len(offsets),
+            "datetime": pd.to_datetime([base + offset for offset in offsets], unit="ms"),
+            "lat": [0.0] * len(offsets),
+            "lng": [0.0] * len(offsets),
+        }
+    )
+
+    result = segment(
+        _to_backend(frame, backend),
+        method="observation_gap",
+        gap_s=1.234,
+        is_sorted=is_sorted,
+        **_columns("clean"),
+    )
+
+    assert np.asarray(result["segment_id"]).tolist() == [0, 0, 0, 1, 1]
