@@ -64,7 +64,7 @@ jobs:
         run: uv run --group dev --extra vis ruff check
 
       - name: Require DuckDB Spatial for routing tests
-        run: uv run --group dev python -c 'import duckdb; duckdb.sql("INSTALL spatial; LOAD spatial;")'
+        run: uv run --group dev --extra vis python -c 'import duckdb; duckdb.sql("INSTALL spatial; LOAD spatial;")'
 
       - name: Tests
         env:
@@ -93,14 +93,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build Rust extension
-        run: uv run --with maturin maturin develop
+        run: uv run --extra vis --with maturin maturin develop
 
       # Keep this version equal to the lower bound of ``narwhals`` in pyproject.toml.
       - name: Pin the oldest supported Narwhals
         run: uv pip install "narwhals==2.11.0"
 
       - name: Tests
-        run: uv run --no-sync --group dev pytest --ignore=tests/docs -m "not skmob"
+        run: uv run --no-sync --group dev --extra vis pytest --ignore=tests/docs -m "not skmob"
 
   linux-wheels:
     name: Linux wheels (${{ matrix.target }})
