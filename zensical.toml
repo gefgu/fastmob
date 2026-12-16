@@ -96,7 +96,7 @@ nav = [
   { "About" = [
     { "About Fastkit-Mobility" = "about/index.md" },
     { "Resources" = "resource/index.md" },
-    { "Development setup" = "about/development.md" },
+    { "Development guide" = "about/development.md" },
     { "Release notes" = "release_notes/index.md" },
   ] },
 ]

@@ -74,6 +74,6 @@ Gustavo Henrique Bruno dos Santos ([@gefgu](https://github.com/gefgu)).
 ## Contribute and report issues
 
 - [Source code and issue tracker](https://github.com/gefgu/fastmob/issues)
-- [Development setup](development.md)
+- [Development guide](development.md)
 
 A useful bug report includes the Fastkit-Mobility and Python versions, the dataframe backend and its version, a minimal input, the expected and actual output, and the full traceback.
