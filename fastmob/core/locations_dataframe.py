@@ -81,9 +81,10 @@ class Locations(BaseDataFrame):
         super().__init__(df)
         nw_df = nw.from_native(df, eager_only=True)
         if center_lng_col == "center_lng" and center_lng_col not in nw_df.columns:
-            center_lng_col = _pick_existing_column(
-                nw_df.columns, ["center_lon", "center_longitude", *LNG_CANDIDATES]
-            ) or center_lng_col
+            center_lng_col = (
+                _pick_existing_column(nw_df.columns, ["center_lon", "center_longitude", *LNG_CANDIDATES])
+                or center_lng_col
+            )
         self.uid_col = uid_col
         self.location_id_col = location_id_col
         self.center_lat_col = center_lat_col
