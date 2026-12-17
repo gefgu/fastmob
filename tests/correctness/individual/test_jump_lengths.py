@@ -603,3 +603,33 @@ def test_jump_lengths_matches_cached_reference(comparison_skmob_reference):
         right = candidate[uid]
         assert left.shape == right.shape, f"Shape mismatch for uid={uid}"
         assert np.allclose(left, right, rtol=2e-5, atol=1e-2), f"Value mismatch for uid={uid}"
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_jump_lengths_treat_non_finite_pandas_coordinates_like_missing_rows(bad):
+    """NumPy-backed pandas float columns are read without copying, so NaN arrives as a value, not a null."""
+    import pandas as pd
+    import pyarrow as pa
+    from fastmob.measures.individual import jump_lengths
+
+    n = 60
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(
+        {
+            "uid": np.repeat([1, 2, 3], n // 3),
+            "datetime": pd.date_range("2020-01-01", periods=n, freq="7min"),
+            "lat": 40 + np.cumsum(rng.normal(0, 0.001, n)),
+            "lng": -3 + np.cumsum(rng.normal(0, 0.001, n)),
+        }
+    )
+    frame.loc[[4, 25, 26], "lat"] = bad
+    frame.loc[[41], "lng"] = bad
+    arrow_backed = frame.copy()
+    arrow_backed["lat"] = arrow_backed["lat"].astype(pd.ArrowDtype(pa.float64()))
+    arrow_backed["lng"] = arrow_backed["lng"].astype(pd.ArrowDtype(pa.float64()))
+
+    got = np.asarray(jump_lengths(frame, merge=True))
+    want = np.asarray(jump_lengths(arrow_backed, merge=True))
+
+    assert np.isfinite(got).all()
+    np.testing.assert_array_equal(got, want)

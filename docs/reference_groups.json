@@ -108,7 +108,13 @@
     "filter",
     "compress",
     "simplify",
-    "segment"
+    "segment",
+    "segment_by_angle_change",
+    "segment_by_observation_gap",
+    "segment_by_speed",
+    "segment_by_stop",
+    "segment_by_temporal",
+    "segment_by_value_change"
    ]
   ],
   [

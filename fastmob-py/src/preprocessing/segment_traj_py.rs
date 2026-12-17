@@ -4,7 +4,6 @@ use fastmob_core::preprocessing::segment::{
     SegmentConfig as CoreSegmentConfig, SegmentMethod, segment_trajectory_impl,
     segment_trajectory_indexed_impl,
 };
-use numpy::PyReadonlyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
@@ -12,7 +11,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use crate::adapters::trajectory::{
     run_indexed_timed_coordinate_arrow_raw_ms, run_presorted_timed_coordinate_arrow_raw_ms,
 };
-use crate::utils::u32_results_into_arrow;
+use crate::utils::{arrow_i64_values, as_i64_array, u32_results_into_arrow};
 
 #[pyclass(name = "SegmentConfig", from_py_object)]
 #[derive(Clone, Copy)]
@@ -166,9 +165,12 @@ pub fn segment_trajectory_presorted<'py>(
     timestamps_ms: ArrowPyArray,
     ends: pyo3_arrow::PyArray,
     config: PySegmentConfig,
-    bucket_ids: Option<PyReadonlyArray1<'py, i64>>,
+    bucket_ids: Option<ArrowPyArray>,
 ) -> PyResult<Py<PyAny>> {
-    let bucket_slice = bucket_ids.as_ref().map(|b| b.as_slice()).transpose()?;
+    let bucket_ids = bucket_ids
+        .map(|ids| as_i64_array(ids, "bucket_ids"))
+        .transpose()?;
+    let bucket_slice = bucket_ids.as_ref().map(arrow_i64_values);
     let segment_ids = run_presorted_timed_coordinate_arrow_raw_ms(
         py,
         latitudes,
@@ -217,9 +219,12 @@ pub fn segment_trajectory_indexed<'py>(
     sorted_indices: pyo3_arrow::PyArray,
     ends: pyo3_arrow::PyArray,
     config: PySegmentConfig,
-    bucket_ids: Option<PyReadonlyArray1<'py, i64>>,
+    bucket_ids: Option<ArrowPyArray>,
 ) -> PyResult<Py<PyAny>> {
-    let bucket_slice = bucket_ids.as_ref().map(|b| b.as_slice()).transpose()?;
+    let bucket_ids = bucket_ids
+        .map(|ids| as_i64_array(ids, "bucket_ids"))
+        .transpose()?;
+    let bucket_slice = bucket_ids.as_ref().map(arrow_i64_values);
     let segment_ids = run_indexed_timed_coordinate_arrow_raw_ms(
         py,
         latitudes,
