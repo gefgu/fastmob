@@ -134,8 +134,11 @@ def _float_arrow(series: nw.Series) -> pa.Array | pa.ChunkedArray:
     if series.implementation is nw.Implementation.PANDAS:
         native = series.to_native()
         if native.dtype == np.float64:
+            # Read-only sharing of pandas' buffer: the kernels run without the GIL, so another thread must not
+            # mutate the column while a segmentation is running.
             return pa.array(native.to_numpy())
-    return series.to_arrow()
+    array = series.to_arrow()
+    return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
 
 
 def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, Any]:
@@ -247,6 +250,10 @@ def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[Any, Any]:
     values = _as_arrow(values)
     if isinstance(values, pa.ChunkedArray):
         values = values.combine_chunks()
+    if pa.types.is_null(values.type):
+        # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it
+        # keeps its meaning (zero rows, or one missing group).
+        values = values.cast(pa.int64())
     raw_codes, raw_representatives = factorize_arrow(values, sort)
     del values
     return _as_arrow(raw_codes), _as_arrow(raw_representatives)

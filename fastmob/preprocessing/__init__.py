@@ -3,7 +3,15 @@ from ._cluster import cluster
 from ._compress import compress
 from ._filter import filter
 from ._h3 import h3_to_latlng, latlng_to_h3
-from ._segment import segment
+from ._segment import (
+    segment,
+    segment_by_angle_change,
+    segment_by_observation_gap,
+    segment_by_speed,
+    segment_by_stop,
+    segment_by_temporal,
+    segment_by_value_change,
+)
 from ._simplify import simplify
 from ._stay_locations import stay_locations
 from ._trajectory_od import trajectory_to_od, trajectory_to_trips
@@ -23,6 +31,12 @@ __all__ = [
     "latlng_to_h3",
     "predict_transport_mode",
     "segment",
+    "segment_by_angle_change",
+    "segment_by_observation_gap",
+    "segment_by_speed",
+    "segment_by_stop",
+    "segment_by_temporal",
+    "segment_by_value_change",
     "simplify",
     "stay_locations",
     "trajectory_to_od",

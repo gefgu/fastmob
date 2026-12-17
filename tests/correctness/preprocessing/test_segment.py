@@ -510,9 +510,10 @@ def test_sorted_input_with_an_empty_frame_matches_the_indexed_route(monkeypatch,
             return type(exc).__name__
 
     got = outcome()
+    assert got == 0
     with monkeypatch.context() as m:
         _force_indexed_route(m)
-        assert got == outcome()
+        assert outcome() == got
 
 
 def test_sorted_input_with_a_multi_chunk_polars_frame_matches_the_indexed_route(monkeypatch):
@@ -653,3 +654,47 @@ def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend):
     )
 
     assert np.asarray(result["segment_id"]).tolist() == [0, 0, 0, 1, 1]
+
+
+def test_factorize_accepts_empty_and_all_missing_arrow_columns():
+    from fastmob.utils._common import _factorize_arrow_values
+
+    codes, representatives = _factorize_arrow_values(pa.array([], pa.null()), sort=False)
+    assert len(codes) == 0 and len(representatives) == 0
+    codes, _ = _factorize_arrow_values(pa.array([None, None]), sort=False)
+    assert len(set(codes.to_pylist())) == 1
+
+
+def test_segment_accepts_multi_chunk_arrow_backed_pandas_columns():
+    frame = pd.DataFrame(
+        {
+            "uid": ["u"] * 6,
+            "datetime": pd.to_datetime([0, 10, 20, 5000, 5010, 5020], unit="s"),
+            "lat": [0.0, 0.0, 0.0, 0.1, 0.1, 0.1],
+            "lng": [0.0, 0.0, 0.0, 0.1, 0.1, 0.1],
+        }
+    )
+    kwargs = {"method": "observation_gap", "gap_s": 900.0}
+    want = segment(frame, **kwargs)["segment_id"].tolist()
+    arrow_dtypes = {"lat": "double[pyarrow]", "lng": "double[pyarrow]", "datetime": pd.ArrowDtype(pa.timestamp("ms"))}
+    chunked = pd.concat([frame.iloc[:3].astype(arrow_dtypes), frame.iloc[3:].astype(arrow_dtypes)], ignore_index=True)
+    assert chunked["lat"].array._pa_array.num_chunks == 2
+    assert segment(chunked, **kwargs)["segment_id"].tolist() == want == [0, 0, 0, 1, 1, 1]
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_temporal_week_starts_a_segment_each_monday(backend):
+    # Sun 2024-01-07, Mon 01-08, Wed 01-10, Sun 01-14, Mon 01-15
+    frame = pd.DataFrame(
+        {
+            "uid": ["u"] * 5,
+            "datetime": pd.to_datetime(
+                ["2024-01-07 23:00", "2024-01-08 01:00", "2024-01-10 12:00", "2024-01-14 23:59", "2024-01-15 00:00"]
+            ),
+            "lat": [0.0] * 5,
+            "lng": [0.0] * 5,
+        }
+    )
+    result = segment(_to_backend(frame, backend), method="temporal", mode="week")
+    ids = pd.Series(result["segment_id"] if backend == "pandas" else result["segment_id"].to_list()).tolist()
+    assert ids == [0, 1, 1, 1, 2]

@@ -7,6 +7,7 @@ import math
 from typing import Any
 
 import narwhals as nw
+import numpy as np
 import pyarrow as pa
 
 from fastmob._core import (
@@ -111,7 +112,7 @@ def segment_by_stop(
 
 def segment_by_value_change(
     traj: Any,
-    col_name: str | None = None,
+    col_name: str,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
@@ -119,8 +120,6 @@ def segment_by_value_change(
     uid_col: str | None = None,
 ) -> Any:
     """Add ``segment_id``, starting a segment wherever the value of ``col_name`` changes between consecutive rows."""
-    if col_name is None:
-        raise ValueError("segment(method='value_change') requires a 'col_name' keyword argument")
     return _segment_dataframe(
         traj,
         SegmentConfig(method="value_change"),
@@ -158,6 +157,27 @@ def segment_by_temporal(
     )
 
 
+def _combine_chunks(array: Any) -> Any:
+    return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
+
+
+_MS_PER_DAY = 86_400_000
+
+
+def _temporal_bucket_ids(df: Any, datetime_col: str, temporal_unit: str) -> Any:
+    """Integer ids that change whenever the datetime crosses a ``temporal_unit`` boundary."""
+    if temporal_unit != "1w":
+        truncated = df.with_columns(nw.col(datetime_col).dt.truncate(temporal_unit).alias(datetime_col))
+        return _as_arrow(_extract_timestamps(truncated, datetime_col))
+    # Narwhals cannot truncate to weeks. Truncate to the local calendar day, read it as wall-clock time and count
+    # Monday-started weeks (the epoch, 1970-01-01, was a Thursday, hence the three-day shift).
+    days = nw.col(datetime_col).dt.truncate("1d")
+    if getattr(df.schema[datetime_col], "time_zone", None) is not None:
+        days = days.dt.replace_time_zone(None)
+    day_ms = np.asarray(_as_arrow(_extract_timestamps(df.with_columns(days.alias(datetime_col)), datetime_col)))
+    return pa.array(np.floor_divide(day_ms + 3 * _MS_PER_DAY, 7 * _MS_PER_DAY).astype(np.int64))
+
+
 def _segment_dataframe(
     traj: Any,
     config: SegmentConfig,
@@ -185,10 +205,8 @@ def _segment_dataframe(
     )
     lats_data = _float_arrow(df.get_column(lat_col))
     lngs_data = _float_arrow(df.get_column(lng_col))
-    timestamps = _extract_timestamp_arrow(df, datetime_col)
+    timestamps = _combine_chunks(_extract_timestamp_arrow(df, datetime_col))
     timestamp_array = timestamps
-    if isinstance(timestamps, pa.ChunkedArray) and timestamps.num_chunks == 1:
-        timestamp_array = timestamps.chunk(0)
     if (
         isinstance(timestamp_array, pa.TimestampArray)
         and timestamp_array.type.unit == "ms"
@@ -198,16 +216,15 @@ def _segment_dataframe(
         times_ms = timestamp_array.view(pa.int64())
         timestamps_valid = True
     else:
-        times_ms = _as_arrow(_extract_timestamps(df, datetime_col))
+        times_ms = _combine_chunks(_as_arrow(_extract_timestamps(df, datetime_col)))
         timestamps_valid = timestamps_ms_all_valid(times_ms)
 
     bucket_ids = None
     if bucket_col is not None:
         codes, _ = _factorize_arrow_values(df.get_column(bucket_col), sort=False)
-        bucket_ids = codes.cast(pa.int64())
+        bucket_ids = _combine_chunks(codes.cast(pa.int64()))
     elif temporal_unit is not None:
-        truncated = df.with_columns(nw.col(datetime_col).dt.truncate(temporal_unit).alias(datetime_col))
-        bucket_ids = _as_arrow(_extract_timestamps(truncated, datetime_col))
+        bucket_ids = _combine_chunks(_temporal_bucket_ids(df, datetime_col, temporal_unit))
 
     # Rows already in time order are read in place; otherwise each user's rows are ordered by time. The contiguous
     # kernel also needs real timestamps (checked here), finite coordinates and grouped users (checked by
@@ -353,6 +370,8 @@ def segment(
     if method not in methods:
         raise ValueError(f"unknown segment method: {method!r}; choose from {sorted(methods)}")
 
+    if method == "value_change" and method_kwargs.get("col_name") is None:
+        raise ValueError("segment(method='value_change') requires a 'col_name' keyword argument")
     segment_by = methods[method]
     accepted = inspect.signature(segment_by).parameters
     return segment_by(
