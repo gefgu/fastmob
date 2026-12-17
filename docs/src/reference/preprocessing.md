@@ -11,12 +11,12 @@ Clean, segment, thin and summarise trajectories, detect stops and places, and co
 | [`compress`](#fastmob.preprocessing.compress) | Compress trajectory by collapsing nearby points into single representative points. | [Reduce the number of points](../learn/clean-and-detect-stops.md#reduce-the-number-of-points) |
 | [`simplify`](#fastmob.preprocessing.simplify) | Simplify a trajectory by dropping points using a named algorithm. | [Reduce the number of points](../learn/clean-and-detect-stops.md#reduce-the-number-of-points) |
 | [`segment`](#fastmob.preprocessing.segment) | Partition a trajectory into segments using a named algorithm. | [Split each trace at recording gaps](../learn/clean-and-detect-stops.md#split-each-trace-at-recording-gaps) |
-| [`segment_by_angle_change`](#fastmob.preprocessing.segment_by_angle_change) | Add ``segment_id``, starting a segment where the heading turns by at least ``min_angle`` degrees. | |
-| [`segment_by_observation_gap`](#fastmob.preprocessing.segment_by_observation_gap) | Add ``segment_id``, starting a segment where consecutive observations are more than ``gap_s`` seconds apart. | |
-| [`segment_by_speed`](#fastmob.preprocessing.segment_by_speed) | Add ``segment_id``, bracketing every non-moving run that lasts at least ``duration_s`` seconds. | |
-| [`segment_by_stop`](#fastmob.preprocessing.segment_by_stop) | Add ``segment_id``, giving each detected stop its own segment between the moving segments around it. | |
-| [`segment_by_temporal`](#fastmob.preprocessing.segment_by_temporal) | Add ``segment_id``, starting a segment whenever the datetime crosses an hour, day, week, month or year boundary. | |
-| [`segment_by_value_change`](#fastmob.preprocessing.segment_by_value_change) | Add ``segment_id``, starting a segment wherever the value of ``col_name`` changes between consecutive rows. | |
+| [`segment_by_angle_change`](#fastmob.preprocessing.segment_by_angle_change) | Add `segment_id`, starting a segment where the heading turns by at least `min_angle` degrees. |  |
+| [`segment_by_observation_gap`](#fastmob.preprocessing.segment_by_observation_gap) | Add `segment_id`, starting a segment where consecutive observations are more than `gap_s` seconds apart. |  |
+| [`segment_by_speed`](#fastmob.preprocessing.segment_by_speed) | Add `segment_id`, bracketing every non-moving run that lasts at least `duration_s` seconds. |  |
+| [`segment_by_stop`](#fastmob.preprocessing.segment_by_stop) | Add `segment_id`, giving each detected stop its own segment between the moving segments around it. |  |
+| [`segment_by_temporal`](#fastmob.preprocessing.segment_by_temporal) | Add `segment_id`, starting a segment whenever the datetime crosses an hour, day, week, month or year boundary. |  |
+| [`segment_by_value_change`](#fastmob.preprocessing.segment_by_value_change) | Add `segment_id`, starting a segment wherever the value of `col_name` changes between consecutive rows. |  |
 
 **Stops and places**
 
