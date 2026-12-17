@@ -210,7 +210,7 @@ def road_cache(local_source, tmp_path, monkeypatch):
     fetch = Mock(wraps=builder.fetch_road_network)
     monkeypatch.setattr(builder, "fetch_road_network", fetch)
     request = {
-        **dict(zip(("min_lon", "min_lat", "max_lon", "max_lat"), BOX, strict=True)),
+        **dict(zip(("min_lon", "min_lat", "max_lon", "max_lat"), BOX)),
         "overture_release": "test",
         "nodes_output": nodes,
         "edges_output": edges,
