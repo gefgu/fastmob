@@ -165,7 +165,8 @@ def _walk_direction(access_restrictions, from_at, to_at) -> str | None:
             if start >= end:
                 continue
             access = entry.get("access_type")
-            if access == "denied" and (not modes or foot):
+            car_one_way = not modes and when.get("heading") is not None  # a heading restriction that names no mode
+            if access == "denied" and (foot or (not modes and not car_one_way)):
                 denials.append((start, end))
             elif access in ("allowed", "designated") and foot:
                 allowances.append((start, end))
@@ -197,19 +198,28 @@ def _fetch_pieces(duckdb, overture_release, subtype, classes, bbox, road_fields)
     ``length_m`` is the length along the segment between the two connectors (the geometry cut at their ``at``
     fractions, measured on the spheroid), so a curved piece is not shortened to the straight line.
     """
-    min_lon, min_lat, max_lon, max_lat = bbox
     if not classes:
         raise ValueError("classes must name at least one road class")
     class_list = ", ".join("'" + str(c).replace("'", "''") + "'" for c in classes)
     extra = "speed_limits, access_restrictions," if road_fields else ""
     carried = "o1.speed_limits, o1.access_restrictions," if road_fields else ""
-    duckdb.sql("INSTALL spatial; LOAD spatial;")
+    con = duckdb.connect()  # private connection: our SET statements must not leak into the user's default one
+    try:
+        return _query_pieces(con, duckdb, overture_release, subtype, class_list, bbox, extra, carried)
+    finally:
+        con.close()
+
+
+def _query_pieces(con, duckdb, overture_release, subtype, class_list, bbox, extra, carried):
+    """Run the piece query on ``con`` and return it as an Arrow table."""
+    min_lon, min_lat, max_lon, max_lat = bbox
+    con.sql("INSTALL spatial; LOAD spatial;")
     try:  # DuckDB 2.x asks for the axis order explicitly; older versions have no such setting
-        duckdb.sql("SET geometry_always_xy = true")
+        con.sql("SET geometry_always_xy = true")
         along = "ST_LineSubstring(o1.geometry, o1.at, o2.at)"
     except duckdb.Error:  # ST_Length_Spheroid expects latitude first there
         along = "ST_FlipCoordinates(ST_LineSubstring(o1.geometry, o1.at, o2.at))"
-    return duckdb.sql(f"""
+    return con.sql(f"""
         SET s3_region = 'us-west-2';
 
         WITH segs AS (
@@ -351,7 +361,8 @@ def fetch_road_network(
         no speed limit; for ``"walk"`` it replaces the walking speed of that class.
     directed : bool, optional
         Whether one-way (heading) restrictions are honoured: those that apply to cars for ``"drive"`` and those that
-        apply to pedestrians for ``"walk"``. Default ``True`` for ``"drive"`` and ``False`` for ``"walk"``;
+        name pedestrians (``foot`` or ``pedestrian``) for ``"walk"``; a heading restriction that names no mode is
+        treated as a car one-way and ignored when walking. Default ``True`` for ``"drive"`` and ``False`` for ``"walk"``;
         ``False`` makes every edge usable in both directions.
 
     Returns
@@ -462,11 +473,11 @@ def build_road_graph(
     mode : {"drive", "walk"}, optional
         As in ``fetch_road_network``. Saved graphs are reused when their configuration matches. Older caches
         without configuration metadata are rebuilt.
-    classes : optional
+    classes : list of str, optional
         As in ``fetch_road_network``.
-    speed_kmh_by_class : optional
+    speed_kmh_by_class : dict of str to float, optional
         As in ``fetch_road_network``.
-    directed : optional
+    directed : bool, optional
         As in ``fetch_road_network``.
 
     Returns
@@ -506,7 +517,7 @@ def build_road_graph(
                 schema.equals(expected, check_metadata=False)
                 and tags.get(_ROAD_CACHE_KEY) == key
                 and tags.get(_ROAD_CACHE_GENERATION) == generation
-                for expected, schema, tags in zip((_NODES_SCHEMA, _EDGES_SCHEMA), schemas, metadata, strict=True)
+                for expected, schema, tags in zip((_NODES_SCHEMA, _EDGES_SCHEMA), schemas, metadata)
             ):
                 return tuple(file.read().replace_schema_metadata(None) for file in files)
     except (FileNotFoundError, pa.ArrowInvalid):
@@ -517,14 +528,14 @@ def build_road_graph(
     temporary_paths = []
     temporary_directories = []
     try:
-        for table, path in zip((nodes_df, edges_df), paths, strict=True):
+        for table, path in zip((nodes_df, edges_df), paths):
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary_directory = TemporaryDirectory(dir=path.parent)
             temporary_directories.append(temporary_directory)
             temporary_paths.append(Path(temporary_directory.name) / path.name)
             tags = {_ROAD_CACHE_KEY: key, _ROAD_CACHE_GENERATION: generation}
             pq.write_table(table.replace_schema_metadata(tags), temporary_paths[-1])
-        for temporary, path in zip(temporary_paths, paths, strict=True):
+        for temporary, path in zip(temporary_paths, paths):
             temporary.replace(path)
     finally:
         for temporary_directory in temporary_directories:

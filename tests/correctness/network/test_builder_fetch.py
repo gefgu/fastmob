@@ -150,7 +150,7 @@ def test_walk_directed_honours_foot_headings_only(local_source):
     for row in edges.to_pylist():
         count[row["segment_id"]] = count.get(row["segment_id"], 0) + 1
     assert count["footoneway"] == 1  # a foot restriction in one heading
-    assert count["oneway"] == 1  # a restriction that names no mode applies to everyone, pedestrians included
+    assert count["oneway"] == 2  # a heading restriction that names no mode is a car one-way, not a foot one
 
 
 def test_length_is_measured_in_the_right_axis_order_away_from_the_equator(local_source):

@@ -106,10 +106,11 @@ def _harmonised_endpoints(
         if left is not None and right is not None and left != right:
             raise ValueError(
                 f"the location ids of the two tables have incompatible types for {role}: "
-                f"observed {role} is {arrays[observed].type}, predicted {role} is {arrays[predicted].type}"
+                f"observed {role} is {arrays[observed].type}, predicted {role} is {arrays[predicted].type}. "
+                "Cast both id columns to the same type first (integer ids that contain missing values become floats)."
             )
 
-    active = [a for a, kind in zip(arrays, kinds, strict=True) if kind is not None]
+    active = [a for a, kind in zip(arrays, kinds) if kind is not None]
     distinct = {kind for kind in kinds if kind is not None}
     if not active:
         target = pa.uint64()
@@ -124,8 +125,7 @@ def _harmonised_endpoints(
     if target is not None:
         try:
             return [
-                pa.nulls(len(a), type=target) if kind is None else pc.cast(a, target)
-                for a, kind in zip(arrays, kinds, strict=True)
+                pa.nulls(len(a), type=target) if kind is None else pc.cast(a, target) for a, kind in zip(arrays, kinds)
             ]
         except pa.ArrowInvalid:
             if distinct != {"integer"}:
@@ -151,7 +151,7 @@ def _harmonised_endpoints(
         else:
             columns = [pc.cast(arrays[i], pa.large_string()) if kind == "string" else arrays[i] for i in indices]
             encoded = _joint_factorize_arrow_values(*columns)
-            for i, codes in zip(indices, encoded, strict=True):
+            for i, codes in zip(indices, encoded):
                 result[i] = pc.add(pc.cast(codes, pa.uint64()), pa.scalar(offset, type=pa.uint64()))
             offset += max(pc.max(codes).as_py() for codes in encoded) + 1
     return result
