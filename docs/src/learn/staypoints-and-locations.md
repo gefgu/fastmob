@@ -29,6 +29,11 @@ labeled_locations = locations.identify(assigned_staypoints)
 
 To run this code on real GPS traces, see [Build the trajectory hierarchy](trajectory-hierarchy.md); it applies the same calls to GeoLife and shows each table.
 
+<div class="figure">
+<img src="../assets/paper/fig-data-model.svg" alt="One GeoLife user in six panels on a Beijing map: positionfixes, staypoints, locations, triplegs, trips and tours, each with the method that derives it and its count.">
+</div>
+<p class="figure-caption">The hierarchy for one GeoLife user: each entity is derived from the one before it. Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Figure from the Fastkit-Mobility paper.</p>
+
 ## Choices that change your results
 
 - **Duration and radius:** shorter durations find more, shorter stops; a larger radius merges nearby places.

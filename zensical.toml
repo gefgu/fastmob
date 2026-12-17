@@ -24,6 +24,7 @@ nav = [
     { "1. Getting started" = [
       { "Start with a trajectory" = "learn/analyze-a-simple-trajectory.md" },
       { "Use your own columns and dataframe library" = "learn/use-custom-columns-and-dataframe-backends.md" },
+      { "Architecture and design limits" = "learn/architecture.md" },
     ] },
     { "2. Preparing trajectories" = [
       { "Cleaning and segmentation" = "learn/clean-and-segment.md" },
@@ -31,6 +32,7 @@ nav = [
       { "Fill gaps, smooth, compare and convert trajectories" = "learn/process-trajectories.md" },
       { "Stops and locations" = "learn/staypoints-and-locations.md" },
       { "Build the trajectory hierarchy: stops, trips and tours" = "learn/trajectory-hierarchy.md" },
+      { "Detect staypoints on the full GeoLife corpus" = "learn/notebooks/stay-point-detection-geolife.md" },
     ] },
     { "3. Measuring mobility" = [
       { "Measuring people and populations" = "learn/individual-and-collective-measures.md" },
@@ -45,6 +47,7 @@ nav = [
       { "Roads, rails and map matching" = "learn/network-analysis.md" },
       { "Road networks: matching, routing and route flows" = "learn/road-network-analysis.md" },
       { "Contact networks from stays" = "learn/contact-networks.md" },
+      { "Social ties from co-presence (RECAST)" = "learn/recast-friendships.md" },
     ] },
     { "5. Modelling, evaluating and protecting" = [
       { "Compare your data to mobility laws" = "learn/compare-to-mobility-laws.md" },

@@ -33,8 +33,8 @@ def mean_square_displacement(
     """Return the mean square displacement (km²) across all users.
 
     The mean squared displacement (MSD) measures the average deviation of
-    position from a reference point over time [FS2002] [BHG2006]
-    [SKWB2010]:
+    position from a reference point over time
+    [FS2002], [BHG2006], [SKWB2010]:
 
     .. math::
 

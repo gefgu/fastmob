@@ -135,7 +135,7 @@ def calculate_modal_split(
     Returns
     -------
     dataframe
-        One row per ``(mode`` [, ``uid``] [, time bucket]``)``, with a
+        One row per ``mode``, plus ``uid`` and a time bucket when requested, with a
         ``value`` column.
     """
     if metric not in ("count", "distance", "duration"):

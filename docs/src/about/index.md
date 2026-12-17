@@ -27,6 +27,11 @@ Fastkit-Mobility is released under the
 Third-party code and algorithms, including MoveTK (Apache-2.0), are credited in
 [THIRD_PARTY_NOTICES.md](https://github.com/gefgu/fastmob/blob/main/fastmob-core/THIRD_PARTY_NOTICES.md).
 
+Some figures come from the Fastkit-Mobility paper (Santos, Viana, Pappalardo, Silva) and from the author's
+[blog](https://gustavohsantos.com/blog/) (© Gustavo H. Santos, reused here by the author). Map tiles in them are
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright); GeoLife is from Microsoft Research Asia; the
+YJMOB100k data is from Yabe et al. (2024), provided by Yahoo Japan Corporation.
+
 ## Cite Fastkit-Mobility
 
 If you use Fastkit-Mobility in research, please cite the paper

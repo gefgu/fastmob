@@ -18,6 +18,11 @@ network-aware measures.
 </div>
 <p class="figure-caption">Road geometry from the Beijing OpenStreetMap extract; GPS observations are illustrative. © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
 
+<div class="figure">
+<img src="../assets/paper/fig-road.svg" alt="Two panels: a contraction hierarchy that adds shortcuts so routes are found quickly, and hidden-Markov-model map matching that picks the most likely road for each GPS fix.">
+</div>
+<p class="figure-caption">Fast routing with a contraction hierarchy, and map matching with a hidden Markov model. Figure from the Fastkit-Mobility paper.</p>
+
 Run it on real data in [Road networks: matching, routing and route flows](road-network-analysis.md), which fetches a road network, matches a GPS trace, compares road and straight-line distance and accumulates flows on roads.
 
 Build the graph once and reuse it; do not fetch or prepare it once per trajectory.

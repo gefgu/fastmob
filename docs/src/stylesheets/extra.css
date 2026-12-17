@@ -891,3 +891,11 @@
     min-width: 34rem;
   }
 }
+
+/* Clickable capability map (an <object> embedding an SVG): scale like an image */
+.figure object {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 470.88 / 190.08;
+}

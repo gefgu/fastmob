@@ -314,15 +314,15 @@ The documentation is Markdown built with [Zensical](https://zensical.org/) from
 `docs/src/`, with API pages generated from docstrings.
 
 ```bash
-bash scripts/setup_env.sh --python 3.12 --docs   # new environment: this recreates .venv
-# or, in an existing activated .venv:  uv sync --active --group docs
-source .venv/bin/activate
-python scripts/build_notebook_docs.py            # regenerate pages from notebooks
-zensical build --strict                          # what CI runs; warnings are errors
-pytest tests/docs -q                             # docs checks CI also runs
-
-bash scripts/serve_docs.sh                       # alternative: live preview with reload
+bash scripts/build_docs.sh --strict   # one command: installs the docs group, regenerates notebook pages, builds ./site
+bash scripts/serve_docs.sh            # live preview with reload on http://127.0.0.1:5178
+pytest tests/docs -q                  # docs checks CI also runs
 ```
+
+You need `uv`, a Rust toolchain and Node.js. Rust is needed because the docs import the compiled extension, so the
+first run compiles it and takes several minutes; Node.js draws the `fastmob-vis` charts. `--strict` makes warnings
+errors, as in CI. Zensical caches its work, so pass `--clean` if a change does not show up. Use Python 3.11 or newer
+for the docs environment.
 
 Choose the smallest page type that fits the reader's need:
 

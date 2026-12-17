@@ -45,7 +45,7 @@ def individual_mobility_network(
     An Individual Mobility Network (IMN) of an individual :math:`u` is a
     directed weighted graph :math:`G_u = (V, E)` where :math:`V` is the set
     of distinct visited locations and :math:`E` is the set of directed trips
-    between locations [RGNPPG2014] [BL2012] [SQBB2010].  The edge weight
+    between locations [RGNPPG2014], [BL2012], [SQBB2010].  The edge weight
     function
 
     .. math::
