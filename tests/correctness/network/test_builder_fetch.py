@@ -27,7 +27,7 @@ def segments(tmp_path_factory):
     path = tmp_path_factory.mktemp("overture") / "segments.parquet"
     try:
         duckdb.sql("INSTALL spatial; LOAD spatial;")
-    except Exception as error:  # noqa: BLE001 - no network to fetch the extension
+    except Exception as error:  # no network to fetch the extension
         if os.environ.get("FASTMOB_REQUIRE_DUCKDB_SPATIAL") == "1":
             raise
         pytest.skip(f"DuckDB spatial extension unavailable: {error}")
