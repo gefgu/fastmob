@@ -434,15 +434,10 @@ def _build_user_ranges_auto(
     answer. Callers whose kernels do not read coordinates leave it ``None``;
     in that case only grouping and optional timestamp ordering are checked.
 
-    The detection is deliberately built out of the work the *fast* path needs
-    anyway, not the slow one.  `_build_presorted_user_ends`'s single
-    `run_end_encode` scan already yields both the run boundaries the contiguous
-    kernels want and, as its values, each run's uid -- so contiguity reduces to
-    "no uid leads two runs", over an array with one entry per run.  Dense-coding
-    the uid column instead would answer the same question, but measured ~23ms
-    per 4M rows against ~8ms here, and would be wasted whenever the answer is
-    yes.  The cost of guessing wrong is that one `run_end_encode` scan, after
-    which this falls back to `_build_indexed_user_ranges` unchanged.
+    Contiguity requires that each uid lead at most one run. The primitive
+    scan builds the boundaries needed by the contiguous kernels and stops at
+    the first repeated run. Other uid types use Arrow's `run_end_encode` and
+    check the resulting run labels for repeats.
 
     The ordering checks run before the coordinate one even though the coordinate
     one is simpler: row order is what actually varies between frames, so testing
@@ -765,6 +760,7 @@ def _presorted_user_ends_and_grouped(
     The third element is ``None`` when that verdict was not produced -- it was
     not requested, or the scan declined the column (strings, dictionaries,
     nulls) -- and a caller that needs it must check uniqueness itself.
+    A failed primitive check returns neither labels nor ends.
     """
     from fastmob._core import value_run_boundaries, value_run_boundaries_checked
 
@@ -788,6 +784,8 @@ def _presorted_user_ends_and_grouped(
         scanned = None if boundaries is None else (*boundaries, None)
     if scanned is not None:
         starts, ends, grouped = scanned
+        if grouped is False:
+            return None, None, False
         return pc.take(uid_values, pa.array(starts)), pa.array(ends), grouped
 
     encoded = pc.run_end_encode(uid_values)

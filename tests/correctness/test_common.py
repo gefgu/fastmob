@@ -642,6 +642,9 @@ class TestBuildPresortedUserEnds:
         [
             ([1, 1, 2, 2, 3], True),
             ([1, 1, 2, 2, 1], False),
+            ([1] * 256 + [2, 2], True),
+            ([1] * 257 + [2, 2], True),
+            ([1] * 255 + [2, 1], False),
             (["a", "a", "b", "a"], None),
         ],
     )
@@ -651,11 +654,17 @@ class TestBuildPresortedUserEnds:
 
         df = nw.from_native(pd.DataFrame({"uid": uids}), eager_only=True)
 
-        _, _, checked = _presorted_user_ends_and_grouped(df, "uid", check_grouped=True)
-        _, _, unchecked = _presorted_user_ends_and_grouped(df, "uid")
+        labels, ends, checked = _presorted_user_ends_and_grouped(df, "uid", check_grouped=True)
+        unchecked_labels, unchecked_ends, unchecked = _presorted_user_ends_and_grouped(df, "uid")
 
         assert checked is grouped
         assert unchecked is None
+        if grouped is False:
+            assert labels is None
+            assert ends is None
+        else:
+            assert labels.equals(unchecked_labels)
+            assert ends.equals(unchecked_ends)
 
     def test_builds_empty_ends_for_empty_uid_dataframe(self):
         import narwhals as nw

@@ -9,16 +9,16 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, TimeUnit};
 use fastmob_core::measures::individual::time_ordering::{
-    presorted_ranges_for_u32_codes, run_boundaries, run_boundaries_i64, runs_are_grouped,
-    split_ordered_index_ranges, time_ordered_indices_for_u32_codes,
-    time_ordered_indices_single_user, validate_non_decreasing_timestamps,
-    validate_non_decreasing_within_ends,
+    presorted_ranges_for_u32_codes, run_boundaries, run_boundaries_i64, split_ordered_index_ranges,
+    time_ordered_indices_for_u32_codes, time_ordered_indices_single_user,
+    validate_non_decreasing_timestamps, validate_non_decreasing_within_ends,
 };
 use fastmob_core::utils::all_finite;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray;
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 
 use crate::utils::{
     NULL_TIMESTAMP_SENTINEL_MS, arrow_u32_values, arrow_u64_values, as_nullable_f64_array,
@@ -110,9 +110,39 @@ pub fn validate_timestamps_sorted(py: Python<'_>, timestamps: &Bound<'_, PyAny>)
     Ok(py.detach(|| validate_non_decreasing_timestamps(timestamps.values())))
 }
 
-/// Run starts, run ends and (when `check_grouped`) whether the runs are
-/// grouped, for the primitive types a flat adjacent-compare can scan.
 type RunScan = (Vec<u64>, Vec<u64>, Option<bool>);
+
+fn grouped_boundaries<T: Eq + std::hash::Hash>(
+    values: &[T],
+    scan: impl Fn(&[T]) -> (Vec<u64>, Vec<u64>),
+) -> RunScan {
+    let mut seen = FxHashSet::default();
+    let mut starts = Vec::new();
+    let mut offset: usize = 0;
+    let mut batch_size = 256;
+    while offset < values.len() {
+        let end = offset.saturating_add(batch_size).min(values.len());
+        // Overlap by one row so runs spanning a batch boundary stay intact.
+        let base = offset.saturating_sub(1);
+        let (batch_starts, _) = scan(&values[base..end]);
+        for start in batch_starts.into_iter().skip(usize::from(offset != 0)) {
+            let start = base + start as usize;
+            if !seen.insert(&values[start]) {
+                return (Vec::new(), Vec::new(), Some(false));
+            }
+            starts.push(start as u64);
+        }
+        offset = end;
+        // Probe a short prefix first, then use larger parallel scans for long runs.
+        batch_size = (batch_size * 8).min(1 << 22);
+    }
+
+    let mut ends: Vec<_> = starts.iter().copied().skip(1).collect();
+    if !starts.is_empty() {
+        ends.push(values.len() as u64);
+    }
+    (starts, ends, Some(true))
+}
 
 /// Scan `array` for runs of equal adjacent values. `None` when the type is not
 /// a flat primitive this scan handles.
@@ -122,9 +152,12 @@ fn scan_runs(py: Python<'_>, array: &dyn Array, check_grouped: bool) -> Option<R
             if let Some(typed) = array.as_any().downcast_ref::<PrimitiveArray<$arrow_type>>() {
                 let values = typed.values();
                 return Some(py.detach(|| {
-                    let (starts, ends) = $scan(values);
-                    let grouped = check_grouped.then(|| runs_are_grouped(values, &starts));
-                    (starts, ends, grouped)
+                    if check_grouped {
+                        grouped_boundaries(values, $scan)
+                    } else {
+                        let (starts, ends) = $scan(values);
+                        (starts, ends, None)
+                    }
                 }));
             }
         };
@@ -169,7 +202,7 @@ pub fn value_run_boundaries(
 }
 
 /// Like `value_run_boundaries`, but also reports whether the runs are grouped
-/// (no value starts two runs), so callers skip a separate uniqueness pass.
+/// (no value starts two runs). Returns empty offsets when a repeated run is found.
 /// Returns `None` for anything the flat-buffer scan declines.
 #[pyfunction]
 pub fn value_run_boundaries_checked(
