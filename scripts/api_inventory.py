@@ -1,7 +1,7 @@
 """Inventory the public API and check that each symbol has a catalogue anchor.
 
 Writes ``inventory.md`` and ``coverage.csv`` (the example-coverage ledger) to ``--out``.
-Usage: .venv/bin/python scripts/api_inventory.py --out AI/docs_audit/runs/learn-reference/lr1
+Usage: .venv/bin/python scripts/api_inventory.py --out ../AI/docs_audit/runs/learn-reference/lr1
 """
 
 from __future__ import annotations

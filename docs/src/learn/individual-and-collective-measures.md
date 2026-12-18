@@ -15,6 +15,18 @@ Individual measures describe each person; collective measures describe where and
 | When do visits occur? | [`visits_per_time_unit`](../reference/measures/collective.md#fastmob.measures.collective.visits_per_time_unit) (collective) | visits per interval |
 | Which origins and destinations connect? | [`od_matrix`](../reference/measures/collective.md#fastmob.measures.collective.od_matrix) (collective) | trips |
 
+## What is covered
+
+| Family | Measures |
+| --- | --- |
+| Spatial (individual) | jump lengths, radius of gyration, distance from home, maximum distance |
+| Spatiotemporal (individual) | home and work location, number and frequency of visits, waiting times, random, uncorrelated and real entropy, predictability |
+| Behavioural (individual) | regularity, diversity, stationarity, intermittence, degree of return (stationarity is computed inside `compute_profiles`) |
+| Profiles and activities | routiner, scouter and regular profiles (`compute_profiles`, after Amichi et al.); activity distributions, transition matrices and daily activity distributions |
+| Collective | visits per location and per time slot, mean square displacement, location entropies, origin-destination matrices |
+
+The individual and collective measures follow scikit-mobility; the behavioural metrics follow HuMobi.
+
 ## Choosing the input
 
 Point-based measures such as the radius of gyration use raw trajectories. Visit-based measures (`diversity`, `regularity`, motif measures) need visit tables, such as staypoints. OD measures need trips or an origin-destination layout. Do not average a per-person result by hand when a collective function already defines the population.

@@ -49,6 +49,16 @@ Check each dataset's own page for its license and terms of use before redistribu
 - Cho, Myers, Leskovec. *Friendship and mobility: user movement in location-based social networks.* KDD 2011 (the Brightkite data).
 - Zheng, Zhang, Xie, Ma. *Mining interesting locations and travel sequences from GPS trajectories.* WWW 2009 (the GeoLife data).
 
+### Blog walkthroughs
+
+Longer, code-level explanations by the author, with the figures used in these docs:
+
+- [Why fastkit-mobility is so much faster than scikit-mobility?](https://gustavohsantos.com/blog/why-fastkit-mobility-is-so-much-faster/): how a pandas measure spends its time, and how arrays and row ranges avoid it. See [How Fastkit-Mobility is fast](../features/optimizations.md).
+- [Why is Fastkit-Mobility so much faster than movingpandas?](https://gustavohsantos.com/blog/why-fastkit-mobility-is-so-much-faster-than-movingpandas/): trajectory segmentation compared line by line. See [Cleaning and segmentation](../learn/clean-and-segment.md).
+- [How to find friendships in the city?](https://gustavohsantos.com/blog/how-to-find-friendships-in-the-city/): RECAST on 100,000 people. See [Social ties from co-presence](../learn/recast-friendships.md).
+
+Blog posts were written against fastmob 0.3.4. Where a post and these docs differ, the docs are current.
+
 ## Terms used in these docs
 
 Ordered along the hierarchy from raw fixes to tours.

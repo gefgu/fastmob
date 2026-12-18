@@ -18,15 +18,13 @@ inside the sandbox. For user-requested staging, commits, or other Git metadata
 writes, request elevated permission directly before running the Git command;
 do not first attempt the command in the sandbox.
 
-## The AI/ folder on GitHub
+## The AI folder (outside the repo)
 
-Only the prompts under `AI/` (critic, implementer, loop and agent prompts such as
-`AI/docs_audit/*.md` and `AI/docs_audit/learn_reference/*.md`) are pushed to GitHub. Run
-records are local working material and are not needed on GitHub: per-round
-`critic.md`, `changes.md`, `baseline.md`, `inventory.md`, `coverage.csv`, execution logs,
-executed-notebook copies, screenshots and score indexes under `AI/**/runs/`. Keep them on
-disk, do not stage them, and do not include them in commits, pull requests or merges to
-`main`.
+The critic, implementer, loop and agent prompts (such as `docs_audit/*.md` and
+`docs_audit/learn_reference/*.md`) and their run records live in `../AI/`, a sibling
+folder outside this repository. Nothing from that folder is pushed to GitHub.
+Do not copy it back into the repository, stage it, or include it in commits, pull requests or
+merges to `main`.
 
 ## Documentation notebooks
 
@@ -75,7 +73,7 @@ published notebooks, including `fastmob[vis]`.
 
 ## Development and release
 
-Use `uv` for Python environments. See [the contributor guide](docs/CONTRIBUTING.md)
+Use `uv` for Python environments. See [the development guide](docs/src/about/development.md)
 for setup and verification. Run `bash scripts/rebuild_extension.sh` to rebuild the
 native extension in an existing `.venv`, or pass `.venv-skmob` for the isolated
 scikit-mobility correctness environment.

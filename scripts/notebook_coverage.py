@@ -5,7 +5,7 @@ directly (recorded at run time by ``scripts/notebook_trace``, not guessed from t
 sentence of the markdown cell that explains the output. ``docs/reference_examples.json`` maps
 each covered symbol to the notebook section so Reference tables can link to it.
 
-Usage: .venv/bin/python scripts/notebook_coverage.py --ledger AI/docs_audit/runs/learn-reference/lr1/coverage.csv
+Usage: .venv/bin/python scripts/notebook_coverage.py --ledger ../AI/docs_audit/runs/learn-reference/lr1/coverage.csv
 """
 
 from __future__ import annotations

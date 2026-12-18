@@ -26,6 +26,17 @@ people move. Rust does the heavy lifting; you keep your pandas or Polars datafra
 </div>
 
 
+## What you can do
+
+<div class="figure">
+<object data="assets/paper/fig-capabilities-links.svg" type="image/svg+xml" aria-label="Map of what Fastkit-Mobility can do. Click a tile to open its guide.">
+<img src="assets/paper/fig-capabilities.png" alt="Ten tiles: preprocessing, individual measures, collective measures, privacy attacks, data generation, daily motifs, mobility laws, social and interest networks, road networks, visualization.">
+</object>
+</div>
+<p class="figure-caption">Click a tile to open its guide. Figure from the Fastkit-Mobility paper.</p>
+
+Preprocessing: [Cleaning and segmentation](learn/clean-and-segment.md). Measures: [individual and collective](learn/individual-and-collective-measures.md). [Privacy](learn/privacy-risk.md), [data generation](learn/generate-mobility.md), [motifs](learn/motifs.md), [mobility laws](learn/compare-to-mobility-laws.md), [contact networks](learn/contact-networks.md), [road networks](learn/road-network-analysis.md) and [charts](learn/visualize-results.md).
+
 ## Try it
 
 ```bash

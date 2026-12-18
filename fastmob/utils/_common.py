@@ -32,6 +32,9 @@ LAT_CANDIDATES: list[str] = ["lat", "latitude"]
 LNG_CANDIDATES: list[str] = ["lng", "lon", "longitude", "long"]
 UID_CANDIDATES: list[str] = ["uid", "user", "user_id"]
 
+# Bucket length for `dt.truncate`, keyed by the calendar unit callers name ("hour", "day", ...).
+TEMPORAL_TRUNCATE_UNITS: dict[str, str] = {"hour": "1h", "day": "1d", "week": "1w", "month": "1mo", "year": "1y"}
+
 ACTIVITY_CANDIDATES: list[str] = ["purpose", "activity", "act", "location_type"]
 TIMESTAMP_CANDIDATES: list[str] = ["start_timestamp", "timestamp", "datetime"]
 DAY_CANDIDATES: list[str] = ["day_of_week", "day", "weekday"]
@@ -47,6 +50,7 @@ DEST_CANDIDATES: list[str] = [
     "area_d",
     "DESTINATION_AREA",
 ]
+FLOW_CANDIDATES: list[str] = ["count", "flows", "weight", "trips"]
 
 
 def _pick_existing_column(columns: Iterable[str], candidates: list[str]) -> str | None:
@@ -116,6 +120,26 @@ def _as_arrow(values: Any) -> pa.Array | pa.ChunkedArray:
     if isinstance(values, (pa.Array, pa.ChunkedArray)):
         return values
     return pa.array(values)
+
+
+def _float_arrow(series: nw.Series) -> pa.Array | pa.ChunkedArray:
+    """Return a float column as Arrow, sharing the buffer of NumPy-backed pandas instead of copying it.
+
+    `Series.to_arrow()` goes through ``pa.Array.from_pandas``, which scans every value and turns NaN into null
+    (about 40 ms per 24M rows). Here NaN stays a plain value, so callers must run a finiteness check, such as
+    ``coordinates_all_finite`` inside `_build_user_ranges_auto`, before handing the result to a kernel that
+    assumes finite input. Every other backend keeps the regular conversion.
+
+    TODO: merge this into `_as_arrow` once every caller can handle NaN arriving as a value instead of a null.
+    """
+    if series.implementation is nw.Implementation.PANDAS:
+        native = series.to_native()
+        if native.dtype == np.float64:
+            # Read-only sharing of pandas' buffer: the kernels run without the GIL, so another thread must not
+            # mutate the column while a segmentation is running.
+            return pa.array(native.to_numpy())
+    array = series.to_arrow()
+    return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
 
 
 def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, Any]:
@@ -227,6 +251,10 @@ def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[Any, Any]:
     values = _as_arrow(values)
     if isinstance(values, pa.ChunkedArray):
         values = values.combine_chunks()
+    if pa.types.is_null(values.type):
+        # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it
+        # keeps its meaning (zero rows, or one missing group).
+        values = values.cast(pa.int64())
     raw_codes, raw_representatives = factorize_arrow(values, sort)
     del values
     return _as_arrow(raw_codes), _as_arrow(raw_representatives)

@@ -34,7 +34,7 @@ def home_location(
 
     The home location :math:`h(u)` of an individual :math:`u` is the location
     visited most often during the nighttime window
-    ``[start_night, 24) ∪ [0, end_night)`` [CBTDHVSB2012] [PSO2012]:
+    ``[start_night, 24) ∪ [0, end_night)`` [CBTDHVSB2012], [PSO2012]:
 
     .. math::
 

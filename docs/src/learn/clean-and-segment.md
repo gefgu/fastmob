@@ -13,6 +13,13 @@ This page explains the ideas and the choices you must make. To run them on real 
 | Observation gap | A pause in recording, for example a switched-off device. The person kept moving; the data did not. |
 | Segment | A continuous stretch of recording. Each person's segment numbers restart at 0. |
 
+## What the operations do
+
+<div class="figure">
+<img src="../assets/paper/fig-preprocessing-ops.svg" alt="A synthetic track with outliers, a stop and a recording gap, shown after each operation: filtering outliers, segmenting at gaps, compressing, simplifying, interpolating and smoothing.">
+</div>
+<p class="figure-caption">One synthetic track with outliers, a stop and a gap, and the result of each preprocessing operation. Figure from the Fastkit-Mobility paper.</p>
+
 ## Choices that change your results
 
 ### Removing glitches: `filter`
@@ -35,8 +42,15 @@ This page explains the ideas and the choices you must make. To run them on real 
 | `stop` | the person stays within a radius for long enough | `stop_radius_km=0.2`, `minutes_for_a_stop=20` |
 | `speed` | the person switches between moving and not moving | `speed_kmh=0`, `duration_s=300` |
 | `temporal` | a calendar boundary is crossed | `mode="day"` |
-| `angle_change` | the heading changes by more than an angle | `min_angle=45` |
+| `angle_change` | the heading changes by at least an angle | `min_angle=45` |
 | `value_change` (default) | the watched column changes | `col_name` |
+
+Example: the `angle_change` method on one GPS day. `segment(day, method="angle_change", min_angle=45)` (or `segment_by_angle_change(day, min_angle=45)`) starts a segment where the heading turns by at least 45 degrees (points slower than `min_speed_kmh`, default 0, are skipped), so a drive is cut at its turns. The author's blog post [Why is Fastkit-Mobility so much faster than movingpandas?](https://gustavohsantos.com/blog/why-fastkit-mobility-is-so-much-faster-than-movingpandas/) walks through this method and compares the segments with movingpandas.
+
+<div class="figure">
+<img src="../assets/blog/mpd-angle_rule.webp" alt="A GPS drive where a new segment starts each time the heading changes by at least 45 degrees compared with the heading at the start of the current segment.">
+</div>
+<p class="figure-caption">The angle rule: a point starts a new segment when its heading differs from the segment's starting heading by at least the threshold. Figure from the blog post above, © Gustavo H. Santos.</p>
 
 ### Thinning the data
 

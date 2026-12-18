@@ -7,12 +7,21 @@ hide:
 
 Guides for mobility researchers, grouped by what you want to do. Start at chapter 1 if this is your first time. Each chapter mixes **notebooks** (run end to end in Colab or Binder from a clean environment, with real public data wherever possible, each stating its data source and download size) and **concept pages** (the ideas and the choices that change your results, with no code to run). Looking for a specific function? Use the [API reference](../reference/index.md); each of its entries links to the notebook that runs it.
 
+
+<div class="figure">
+<object data="../assets/paper/fig-capabilities-links.svg" type="image/svg+xml" aria-label="Map of what Fastkit-Mobility can do. Click a tile to open its guide.">
+<img src="../assets/paper/fig-capabilities.png" alt="Ten tiles: preprocessing, individual measures, collective measures, privacy attacks, data generation, daily motifs, mobility laws, social and interest networks, road networks, visualization.">
+</object>
+</div>
+<p class="figure-caption">Click a tile to open its guide. Figure from the Fastkit-Mobility paper.</p>
+
 ## 1. Getting started
 
 *What does mobility data look like, and how do I use it?*
 
 - [**Start with a trajectory**](analyze-a-simple-trajectory.md): notebook, synthetic data. Build a trajectory table and compute your first four measures.
 - [**Use your own columns and dataframe library**](use-custom-columns-and-dataframe-backends.md): notebook, synthetic data. Non-standard column names, and pandas, Polars or PyArrow in and out.
+- [**Architecture and design limits**](architecture.md): concept page. What happens between your dataframe and the result, and what is not supported.
 
 ## 2. Preparing trajectories
 
@@ -22,6 +31,7 @@ Guides for mobility researchers, grouped by what you want to do. Start at chapte
 - [**Clean noisy GPS data and find stops**](clean-and-detect-stops.md): notebook, GeoLife. Filter glitches, split at gaps, thin the data, detect stops, group them into places.
 - [**Fill gaps, smooth, compare and convert trajectories**](process-trajectories.md): notebook, GeoLife. Local time, filling recording gaps, smoothing, trajectory distance, grids and tilers, shape clustering, GeoPandas, file round trip.
 - [**Stops and locations**](staypoints-and-locations.md): concept page. Staypoints, locations and the positions-to-tours hierarchy.
+- [**Detect staypoints on the full GeoLife corpus**](notebooks/stay-point-detection-geolife.md): notebook, GeoLife (about 25 million fixes, long run). The same thresholds in fastmob and trackintel, and where their outputs differ.
 - [**Build the trajectory hierarchy: stops, trips and tours**](trajectory-hierarchy.md): notebook, GeoLife. Staypoints, places, home and work, triplegs, transport mode, trips and tours.
 
 ## 3. Measuring mobility
@@ -43,6 +53,7 @@ Guides for mobility researchers, grouped by what you want to do. Start at chapte
 - [**Roads, rails and map matching**](network-analysis.md): concept page. Graphs, snapping, map matching and route flows.
 - [**Road networks: matching, routing and route flows**](road-network-analysis.md): notebook, GeoLife and Overture Maps. Match a trace, route, compare road and straight-line distance, join points of interest and events.
 - [**Contact networks from stays**](contact-networks.md): notebook, Brightkite. Co-presence contacts, structure against a random baseline, Friends, Bridges, Acquaintances.
+- [**Social ties from co-presence (RECAST)**](recast-friendships.md): concept page. How friends are separated from chance encounters, and the choices that change the result.
 
 ## 5. Modelling, evaluating and protecting
 

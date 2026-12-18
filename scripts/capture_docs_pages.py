@@ -1,4 +1,4 @@
-"""Capture docs screenshots for the critic loop (AI/docs_audit/LOOP.md).
+"""Capture docs screenshots for the critic loop (../AI/docs_audit/LOOP.md).
 
 Usage: uv run --with playwright python scripts/capture_docs_pages.py OUT_DIR PATH [PATH ...]
 PATH is a site-relative URL such as "" (home), "learn/", "reference/".

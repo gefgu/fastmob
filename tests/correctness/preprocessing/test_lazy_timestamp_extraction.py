@@ -27,7 +27,7 @@ def sorted_trajectory() -> pd.DataFrame:
         ("fastmob.measures.individual.waiting_times", "waiting_times", {}),
         ("fastmob.preprocessing._compress", "compress", {}),
         ("fastmob.preprocessing._filter", "_filter_speed", {"is_sorted": True}),
-        ("fastmob.preprocessing._segment", "segment", {"is_sorted": True, "method": "temporal", "mode": "hour"}),
+        ("fastmob.preprocessing._segment", "segment", {"method": "temporal", "mode": "hour"}),
         (
             "fastmob.preprocessing._simplify",
             "simplify",

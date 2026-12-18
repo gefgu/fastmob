@@ -41,6 +41,33 @@ def test_observation_gap_a_two_hour_gap_splits_into_two_segments(segment_tdf):
     assert result["segment_id"].tolist() == [0, 0, 0, 1, 1]
 
 
+@pytest.mark.parametrize("order", [[0, 1, 2], [2, 0, 1]])
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_observation_gap_reads_arrow_milliseconds_without_narwhals_conversion(monkeypatch, order, backend):
+    from fastmob.preprocessing import _segment
+
+    def unexpected_conversion(*args, **kwargs):
+        pytest.fail("contiguous Arrow millisecond timestamps should share their value buffer")
+
+    monkeypatch.setattr(_segment, "_extract_timestamps", unexpected_conversion)
+    times = pa.array([0, 1_000, 3_600_000], type=pa.timestamp("ms", tz="UTC")).take(order)
+    df = pd.DataFrame(
+        {
+            "uid": ["u1"] * 3,
+            "datetime": pd.Series(times, dtype=pd.ArrowDtype(times.type)),
+            "lat": [10.0] * 3,
+            "lng": [10.0] * 3,
+        }
+    )
+    if backend == "polars":
+        import polars as pl
+
+        df = pl.from_pandas(df)
+
+    result = segment(df, method="observation_gap", gap_s=600.0)
+    assert result["segment_id"].to_list() == [[0, 0, 1][i] for i in order]
+
+
 def test_observation_gap_row_count_is_preserved(segment_tdf):
     """segment() never drops rows, unlike MovingPandas' ObservationGapSplitter."""
     user = _user(segment_tdf, "gap_case")
@@ -300,7 +327,7 @@ def test_segment_matches_cached_movingpandas_reference_partitions(
 # ---------------------------------------------------------------------------
 # sorted input: contiguous (presorted) kernel vs. indexed kernel
 # ---------------------------------------------------------------------------
-# ``is_sorted=True`` hands rows that are already grouped by user and free of null/non-finite values to
+# Rows that are already grouped by user, in time order and free of null/non-finite values go to
 # the contiguous kernel, which reads rows as they are. Everything else keeps taking the indexed route,
 # which skips invalid rows and regroups interleaved users. The tests below pin that the two routes
 # agree and that each input shape reaches the route it should.
@@ -401,11 +428,10 @@ def _force_indexed_route(monkeypatch):
     """Reproduce the behaviour from before the contiguous route existed: always build indexed ranges."""
     import fastmob.preprocessing._segment as seg
 
-    def always_indexed(df, uid_col, uid_values, *_):
-        _, indices, ends = seg._build_indexed_user_ranges(df, uid_col, uid_values=uid_values)
-        return indices, ends
+    def always_indexed(df, uid_col, timestamps=None, *, coordinates=None, uid_values=None):
+        return seg._build_indexed_user_ranges(df, uid_col, timestamps, uid_values)
 
-    monkeypatch.setattr(seg, "_sorted_user_ranges", always_indexed)
+    monkeypatch.setattr(seg, "_build_user_ranges_auto", always_indexed)
 
 
 def _to_backend(df: pd.DataFrame, backend: str):
@@ -425,10 +451,10 @@ def test_sorted_input_segment_ids_match_the_indexed_route(monkeypatch, method, k
     df = _to_backend(_walk_frame(scenario), backend)
     columns = _columns(scenario)
 
-    got = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+    got = np.asarray(segment(df, method=method, **columns, **kwargs)["segment_id"])
     with monkeypatch.context() as m:
         _force_indexed_route(m)
-        want = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+        want = np.asarray(segment(df, method=method, **columns, **kwargs)["segment_id"])
 
     assert len(got) == len(df)
     np.testing.assert_array_equal(got, want)
@@ -447,10 +473,10 @@ def test_sorted_input_matches_the_indexed_route_for_every_uid_type(
     df = _to_backend(_walk_frame(scenario, uid_kind), backend)
     columns = _columns(scenario)
 
-    got = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+    got = np.asarray(segment(df, method=method, **columns, **kwargs)["segment_id"])
     with monkeypatch.context() as m:
         _force_indexed_route(m)
-        want = np.asarray(segment(df, method=method, is_sorted=True, **columns, **kwargs)["segment_id"])
+        want = np.asarray(segment(df, method=method, **columns, **kwargs)["segment_id"])
     np.testing.assert_array_equal(got, want)
     assert got.max() > 0
 
@@ -466,11 +492,11 @@ def test_signed_zero_float_uids_are_one_user_on_both_routes(monkeypatch):
         }
     )
     kwargs = {"method": "observation_gap", "gap_s": 900.0, **_columns("clean")}
-    got = segment(df, is_sorted=True, **kwargs)["segment_id"].tolist()
+    got = segment(df, **kwargs)["segment_id"].tolist()
     with monkeypatch.context() as m:
         _force_indexed_route(m)
-        want = segment(df, is_sorted=True, **kwargs)["segment_id"].tolist()
-    assert got == want == segment(df, is_sorted=False, **kwargs)["segment_id"].tolist()
+        want = segment(df, **kwargs)["segment_id"].tolist()
+    assert got == want
 
 
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
@@ -479,14 +505,15 @@ def test_sorted_input_with_an_empty_frame_matches_the_indexed_route(monkeypatch,
 
     def outcome():
         try:
-            return len(segment(df, method="observation_gap", gap_s=900.0, is_sorted=True, **_columns("clean")))
+            return len(segment(df, method="observation_gap", gap_s=900.0, **_columns("clean")))
         except Exception as exc:  # noqa: BLE001 - the point is that both routes fail the same way
             return type(exc).__name__
 
     got = outcome()
+    assert got == 0
     with monkeypatch.context() as m:
         _force_indexed_route(m)
-        assert got == outcome()
+        assert outcome() == got
 
 
 def test_sorted_input_with_a_multi_chunk_polars_frame_matches_the_indexed_route(monkeypatch):
@@ -496,10 +523,10 @@ def test_sorted_input_with_a_multi_chunk_polars_frame_matches_the_indexed_route(
     chunked = pl.concat([pl.from_pandas(df.iloc[lo:hi]) for lo, hi in zip(bounds[:-1], bounds[1:])], rechunk=False)
     assert chunked["lat"].n_chunks() > 1
     columns = _columns("clean")
-    got = segment(chunked, method="angle_change", is_sorted=True, **columns)["segment_id"].to_numpy()
+    got = segment(chunked, method="angle_change", **columns)["segment_id"].to_numpy()
     with monkeypatch.context() as m:
         _force_indexed_route(m)
-        want = segment(chunked, method="angle_change", is_sorted=True, **columns)["segment_id"].to_numpy()
+        want = segment(chunked, method="angle_change", **columns)["segment_id"].to_numpy()
     np.testing.assert_array_equal(got, want)
 
 
@@ -529,7 +556,7 @@ def _count_kernel_calls(monkeypatch):
         ("clean", "str", "presorted"),
         ("clean", "int", "presorted"),
         ("no_uid_column", "str", "presorted"),
-        ("unsorted_time_within_user", "str", "presorted"),
+        ("unsorted_time_within_user", "str", "indexed"),
         ("null_uid_block", "str", "presorted"),
         ("clean", "categorical", "indexed"),
         ("clean", "float", "indexed"),
@@ -544,16 +571,10 @@ def _count_kernel_calls(monkeypatch):
 def test_sorted_input_reaches_the_expected_kernel(monkeypatch, scenario, uid_kind, expected, backend):
     calls = _count_kernel_calls(monkeypatch)
     df = _to_backend(_walk_frame(scenario, uid_kind), backend)
-    segment(df, method="observation_gap", is_sorted=True, gap_s=900.0, **_columns(scenario))
+    segment(df, method="observation_gap", gap_s=900.0, **_columns(scenario))
     other = "indexed" if expected == "presorted" else "presorted"
     assert calls[expected] == 1
     assert calls[other] == 0
-
-
-def test_unsorted_input_always_takes_the_indexed_kernel(monkeypatch):
-    calls = _count_kernel_calls(monkeypatch)
-    segment(_walk_frame("clean"), method="observation_gap", gap_s=900.0, **_columns("clean"))
-    assert calls == {"presorted": 0, "indexed": 1}
 
 
 def test_presorted_kernel_rejects_inconsistent_arguments():
@@ -575,7 +596,7 @@ def test_presorted_kernel_rejects_inconsistent_arguments():
     value_change = SegmentConfig(method="value_change")
     with pytest.raises(ValueError, match="bucket_ids"):
         segment_trajectory_presorted(
-            lats, lngs, ms, pa.array([3], type=pa.uint64()), value_change, np.array([1, 2], dtype=np.int64)
+            lats, lngs, ms, pa.array([3], type=pa.uint64()), value_change, pa.array([1, 2], type=pa.int64())
         )
 
 
@@ -606,9 +627,8 @@ def test_movetk_segmentation_placeholder():
     raise NotImplementedError
 
 
-@pytest.mark.parametrize("is_sorted", [True, False])
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
-def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend, is_sorted):
+def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend):
     """A gap of exactly ``gap_s`` does not split; one millisecond more does.
 
     The kernels read the millisecond column directly, so differences are exact. Subtracting two epoch-scale
@@ -630,8 +650,51 @@ def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend, is_so
         _to_backend(frame, backend),
         method="observation_gap",
         gap_s=1.234,
-        is_sorted=is_sorted,
         **_columns("clean"),
     )
 
     assert np.asarray(result["segment_id"]).tolist() == [0, 0, 0, 1, 1]
+
+
+def test_factorize_accepts_empty_and_all_missing_arrow_columns():
+    from fastmob.utils._common import _factorize_arrow_values
+
+    codes, representatives = _factorize_arrow_values(pa.array([], pa.null()), sort=False)
+    assert len(codes) == 0 and len(representatives) == 0
+    codes, _ = _factorize_arrow_values(pa.array([None, None]), sort=False)
+    assert len(set(codes.to_pylist())) == 1
+
+
+def test_segment_accepts_multi_chunk_arrow_backed_pandas_columns():
+    frame = pd.DataFrame(
+        {
+            "uid": ["u"] * 6,
+            "datetime": pd.to_datetime([0, 10, 20, 5000, 5010, 5020], unit="s"),
+            "lat": [0.0, 0.0, 0.0, 0.1, 0.1, 0.1],
+            "lng": [0.0, 0.0, 0.0, 0.1, 0.1, 0.1],
+        }
+    )
+    kwargs = {"method": "observation_gap", "gap_s": 900.0}
+    want = segment(frame, **kwargs)["segment_id"].tolist()
+    arrow_dtypes = {"lat": "double[pyarrow]", "lng": "double[pyarrow]", "datetime": pd.ArrowDtype(pa.timestamp("ms"))}
+    chunked = pd.concat([frame.iloc[:3].astype(arrow_dtypes), frame.iloc[3:].astype(arrow_dtypes)], ignore_index=True)
+    assert chunked["lat"].array._pa_array.num_chunks == 2
+    assert segment(chunked, **kwargs)["segment_id"].tolist() == want == [0, 0, 0, 1, 1, 1]
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_temporal_week_starts_a_segment_each_monday(backend):
+    # Sun 2024-01-07, Mon 01-08, Wed 01-10, Sun 01-14, Mon 01-15
+    frame = pd.DataFrame(
+        {
+            "uid": ["u"] * 5,
+            "datetime": pd.to_datetime(
+                ["2024-01-07 23:00", "2024-01-08 01:00", "2024-01-10 12:00", "2024-01-14 23:59", "2024-01-15 00:00"]
+            ),
+            "lat": [0.0] * 5,
+            "lng": [0.0] * 5,
+        }
+    )
+    result = segment(_to_backend(frame, backend), method="temporal", mode="week")
+    ids = pd.Series(result["segment_id"] if backend == "pandas" else result["segment_id"].to_list()).tolist()
+    assert ids == [0, 1, 1, 1, 2]

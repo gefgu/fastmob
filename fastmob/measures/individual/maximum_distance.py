@@ -27,7 +27,7 @@ def maximum_distance(
 
     The maximum distance :math:`d_{max}` travelled by an individual :math:`u`
     is the largest Haversine distance between any two consecutive GPS fixes in
-    the time-ordered trajectory [WTDED2015] [LBH2012]:
+    the time-ordered trajectory [WTDED2015], [LBH2012]:
 
     .. math::
 
