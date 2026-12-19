@@ -175,9 +175,13 @@ class NextLocationPredictor:
 
         if started_at_col is not None:
             timestamps = _extract_timestamp_arrow(df, started_at_col)
-            uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamps)
+            uid_values, indices, ends = _build_indexed_user_ranges(
+                len(df),
+                df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+                timestamps,
+            )
         else:
-            uid_values, ends = _build_presorted_user_ends(df, uid_col)
+            uid_values, ends = _build_presorted_user_ends(df, df.get_column(uid_col).to_arrow() if uid_col is not None else None)
             import pyarrow as pa
 
             indices = pa.array(range(len(df)), type=pa.uint64())

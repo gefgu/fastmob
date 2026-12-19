@@ -389,7 +389,7 @@ def test_build_indexed_user_ranges_sorts_stable_row_indices():
 
     df = nw.from_native(pd.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}), eager_only=True)
 
-    uid_values, indices, ranges = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ranges = _build_indexed_user_ranges(len(df), df.get_column("uid").to_arrow())
 
     assert uid_values.to_pylist() == ["b", "a", "c"]
     assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -404,7 +404,7 @@ def test_build_indexed_user_ranges_handles_empty_dataframe():
 
     df = nw.from_native(pd.DataFrame({"uid": []}), eager_only=True)
 
-    uid_values, indices, ends = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ends = _build_indexed_user_ranges(len(df), df.get_column("uid").to_arrow())
     assert uid_values.to_pylist() == []
     assert indices.to_pylist() == []
     assert ends.to_pylist() == []
@@ -453,7 +453,7 @@ def test_build_indexed_user_ranges_uses_arrow_for_polars_strings():
 
     df = nw.from_native(pl.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}), eager_only=True)
 
-    uid_values, indices, ranges = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ranges = _build_indexed_user_ranges(len(df), df.get_column("uid").to_arrow())
 
     assert uid_values.to_pylist() == ["b", "a", "c"]
     assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]

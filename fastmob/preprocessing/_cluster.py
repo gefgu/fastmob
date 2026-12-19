@@ -90,7 +90,7 @@ def cluster(
 
     arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, uid_col))
     uid_values = arrow_columns.get(uid_col) if uid_col is not None else None
-    _, group_ends = _build_presorted_user_ends(df, uid_col, uid_values)
+    _, group_ends = _build_presorted_user_ends(df, uid_values)
     all_labels = _as_arrow(
         _h3_cluster_labels(
             arrow_columns[lat_col],

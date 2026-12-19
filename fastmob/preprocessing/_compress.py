@@ -116,11 +116,10 @@ def compress(
     timestamp_arrow = df.get_column(datetime_col).to_arrow()
     uid_values = df.get_column(uid_col).to_arrow() if uid_col is not None else None
     _, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        uid_values,
         timestamp_arrow,
         coordinates=(lats_data, lngs_data),
-        uid_values=uid_values,
     )
     del timestamp_arrow, uid_values
     if indices is None:

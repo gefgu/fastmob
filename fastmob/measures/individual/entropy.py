@@ -105,14 +105,14 @@ def trajectory_entropy(
     )
 
     if user_id_col:
-        uid_values, ends = _build_presorted_user_ends(df, user_id_col)
+        uid_values, ends = _build_presorted_user_ends(df, df.get_column(user_id_col).to_arrow())
         entropies = _real_entropy_users_rust(location_ids, ends, normalized)
         return nw.from_dict(
             {user_id_col: uid_values.to_pylist(), "entropy": entropies},
             backend=df.implementation,
         ).to_native()
 
-    _, ends = _build_presorted_user_ends(df, None)
+    _, ends = _build_presorted_user_ends(df)
     entropies = _real_entropy_users_rust(location_ids, ends, normalized)
     return nw.from_dict(
         {"entropy": entropies},
@@ -195,7 +195,7 @@ def trajectory_predictability(
     )
 
     if user_id_col:
-        uid_values, ends = _build_presorted_user_ends(df, user_id_col)
+        uid_values, ends = _build_presorted_user_ends(df, df.get_column(user_id_col).to_arrow())
         real_entropies, predictabilities, n_unique_locations, n_steps = _trajectory_predictability_batch_rust(
             location_ids,
             ends,
@@ -211,7 +211,7 @@ def trajectory_predictability(
             backend=df.implementation,
         ).to_native()
 
-    _, ends = _build_presorted_user_ends(df, None)
+    _, ends = _build_presorted_user_ends(df)
     real_entropies, predictabilities, n_unique_locations, n_steps = _trajectory_predictability_batch_rust(
         location_ids, ends
     )

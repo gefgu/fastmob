@@ -23,6 +23,8 @@ ahash = "0.8"
 rayon = "1.12"
 h3o = { version = "0.10", features = ["geo"] }
 geo = "0.33"
+fearless_simd = "1.3"
+fearless_simd_macros = "0.1"
 
 [features]
 default = ["simd", "recast-roaring-persistence"]

@@ -81,7 +81,11 @@ def work_location(
     # Reuse the Rust time-window mode finder with a non-wrapping daytime
     # interval. All rows are already weekday/daytime, so this also gives the
     # expected deterministic tie-breaking and Arrow fast path.
-    uids, indices, ends = _build_user_ranges_auto(work, uid_col, coordinates=(lats, lngs))
+    uids, indices, ends = _build_user_ranges_auto(
+        len(work),
+        work.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        coordinates=(lats, lngs),
+    )
     if indices is None:
         out_lat, out_lng = home_location_presorted(lats, lngs, hours, ends, float(start_work), float(end_work))
     else:

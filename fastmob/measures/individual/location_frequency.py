@@ -144,7 +144,11 @@ def location_frequency(
     lats_data = df.get_column(lat_col).to_arrow()
     lngs_data = df.get_column(lng_col).to_arrow()
 
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        coordinates=(lats_data, lngs_data),
+    )
     if indices is None:
         raw = location_frequency_presorted(lats_data, lngs_data, ends, normalize)
     else:

@@ -126,7 +126,11 @@ def mean_square_displacement(
     timestamps = _extract_timestamps(df, datetime_col)
     timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
     timestamps_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
-    _uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamp_arrow)
+    _uid_values, indices, ends = _build_indexed_user_ranges(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamp_arrow,
+    )
 
     lats_data = df.get_column(lat_col).to_arrow()
     lngs_data = df.get_column(lng_col).to_arrow()

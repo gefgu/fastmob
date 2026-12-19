@@ -75,13 +75,12 @@ def _filter_speed(
 
     # 3. Build ranges and select the appropriate core function from the dictionary
     if is_sorted:
-        _, sorted_indices, ends = _build_presorted_indices_and_ends(df, uid_col, uid_values)
+        _, sorted_indices, ends = _build_presorted_indices_and_ends(df, uid_values)
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
-            df,
-            uid_col,
-            timestamps=timestamp_arrow,
-            uid_values=uid_values,
+            len(df),
+            uid_values,
+            timestamp_values=timestamp_arrow,
         )
     del timestamp_arrow, uid_values
     raw_mask = filter_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
@@ -304,13 +303,12 @@ def filter(
     config = OutlierConfig(method=method_name, **params)
 
     if is_sorted:
-        _, sorted_indices, ends = _build_presorted_indices_and_ends(df, uid_col, uid_values)
+        _, sorted_indices, ends = _build_presorted_indices_and_ends(df, uid_values)
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
-            df,
-            uid_col,
-            timestamps=timestamp_arrow,
-            uid_values=uid_values,
+            len(df),
+            uid_values,
+            timestamp_values=timestamp_arrow,
         )
     del timestamp_arrow, uid_values
     raw_mask = outlier_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)

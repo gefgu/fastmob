@@ -119,7 +119,7 @@ def uncorrelated_entropy(
         nw.col(lng_col).cast(nw.Float64),
     )
 
-    uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col)
+    uid_values, indices, ends = _build_indexed_user_ranges(len(df), df.get_column(uid_col).to_arrow() if uid_col is not None else None)
 
     lats_data = df.get_column(lat_col).to_arrow()
     lngs_data = df.get_column(lng_col).to_arrow()

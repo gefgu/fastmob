@@ -129,7 +129,11 @@ def waiting_times(
     timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
     timestamps_data = ops["extract_data"](timestamps)
     is_numpy_backend = _DISPATCHER.get_backend_key(df) == "numpy"
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamp_arrow)
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamp_arrow,
+    )
     if indices is None:
         if merge:
             flat = _as_arrow(waiting_times_presorted_flat(timestamps_data, ends))

@@ -149,11 +149,10 @@ def stay_locations(
 
     effective_min_speed = min_speed_kmh if min_speed_kmh is not None else math.inf
     uid_values, sorted_indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        uid_values_input,
         timestamp_arrow,
         coordinates=(lats_data, lngs_data),
-        uid_values=uid_values_input,
     )
     del timestamp_arrow, uid_values_input
     if sorted_indices is None:

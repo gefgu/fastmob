@@ -160,7 +160,11 @@ def daily_motifs(
     )
 
     timestamps = _extract_timestamp_arrow(df, datetime_col)
-    uid_labels, indices, ends = _build_user_ranges_auto(df, uid_col, timestamps)
+    uid_labels, indices, ends = _build_user_ranges_auto(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamps,
+    )
 
     location_values = _encode_locations(df, location_col)
 
@@ -290,7 +294,11 @@ def daily_motifs_from_staypoints(
     backend = sp_nw.implementation
 
     timestamps = _extract_timestamp_arrow(sp_nw, started_at_col)
-    uid_labels, indices, ends = _build_user_ranges_auto(sp_nw, uid_col, timestamps)
+    uid_labels, indices, ends = _build_user_ranges_auto(
+        len(sp_nw),
+        sp_nw.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamps,
+    )
 
     location_dtype = sp_nw.schema["location_id"]
     location_id_col = locations.location_id_col

@@ -167,7 +167,12 @@ def smooth(
 
     config = SmoothConfig(method=method_name, **params)
 
-    _, indices, ends = _build_user_ranges_auto(df, uid_col, timestamp_arrow, coordinates=(lats_data, lngs_data))
+    _, indices, ends = _build_user_ranges_auto(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamp_arrow,
+        coordinates=(lats_data, lngs_data),
+    )
     if indices is None:
         out_lats, out_lngs = smooth_trajectory_presorted(lats_data, lngs_data, times_data, ends, config)
     else:

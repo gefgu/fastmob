@@ -120,11 +120,15 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         time_ordering::validate_timestamps_within_ends,
         m
     )?)?;
-    m.add_function(wrap_pyfunction!(time_ordering::value_run_boundaries, m)?)?;
     m.add_function(wrap_pyfunction!(
-        time_ordering::value_run_boundaries_checked,
+        time_ordering::compute_presorted_user_ends,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(
+        time_ordering::compute_presorted_user_ends_with_timestamps,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(time_ordering::value_run_boundaries, m)?)?;
     m.add_function(wrap_pyfunction!(
         total_distance::total_distance_presorted,
         m

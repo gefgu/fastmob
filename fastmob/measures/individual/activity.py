@@ -400,7 +400,10 @@ def activity_transition_matrix(
 
     activities, codes = _factorize_activities(df, activity_col)
     n_activities = len(activities)
-    _, indices, ends = _build_indexed_user_ranges(df, user_id_col)
+    _, indices, ends = _build_indexed_user_ranges(
+        len(df),
+        df.get_column(user_id_col).to_arrow() if user_id_col is not None else None,
+    )
     flat_counts = _kernel_result(activity_transition_counts(codes.to_arrow(), indices, ends, n_activities))
     transition_matrix = np.asarray(flat_counts, dtype=float).reshape(n_activities, n_activities)
     total = transition_matrix.sum()

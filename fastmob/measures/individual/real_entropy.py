@@ -103,7 +103,11 @@ def real_entropy(
     df = df.drop_nulls(subset=[datetime_col, location_id_col])
 
     timestamps = _extract_timestamp_arrow(df, datetime_col)
-    uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamps)
+    uid_values, indices, ends = _build_indexed_user_ranges(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamps,
+    )
 
     location_codes, _ = _factorize_arrow_values(df.get_column(location_id_col).to_arrow(), sort=False)
     ordered_location_codes = pc.take(location_codes, indices)

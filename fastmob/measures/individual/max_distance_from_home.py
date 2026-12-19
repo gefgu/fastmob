@@ -128,7 +128,11 @@ def max_distance_from_home(
     lats_data = df.get_column(lat_col).to_arrow()
     lngs_data = df.get_column(lng_col).to_arrow()
     hours_data = hours.to_arrow()
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        coordinates=(lats_data, lngs_data),
+    )
     if indices is None:
         home_lats, home_lngs = home_location_presorted(
             lats_data, lngs_data, hours_data, ends, float(start_night), float(end_night)

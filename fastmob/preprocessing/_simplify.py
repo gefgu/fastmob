@@ -218,14 +218,13 @@ def simplify(
     config = SimplifyConfig(method=method_name, **params)
 
     if is_sorted:
-        _, sorted_indices, ends = _build_indexed_user_ranges(df, uid_col, uid_values=uid_values)
+        _, sorted_indices, ends = _build_indexed_user_ranges(len(df), uid_values)
         raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
-            df,
-            uid_col,
-            timestamps=timestamp_arrow,
-            uid_values=uid_values,
+            len(df),
+            uid_values,
+            timestamp_values=timestamp_arrow,
         )
         raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
 

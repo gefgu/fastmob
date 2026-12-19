@@ -122,7 +122,11 @@ def k_radius_of_gyration(
     timestamps = _extract_timestamps(df, datetime_col)
     timestamps_data = timestamps.to_arrow()
 
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats, lngs))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        coordinates=(lats, lngs),
+    )
     if indices is None:
         krg_values = _as_arrow(k_radius_of_gyration_presorted(lats, lngs, timestamps_data, ends, k))
         if uid_col is None:

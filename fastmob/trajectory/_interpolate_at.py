@@ -124,7 +124,10 @@ def interpolate_at(
     query_times_s = _query_timestamps_s(at)
 
     uid_values, indices, ends = _build_user_ranges_auto(
-        df, uid_col, timestamp_arrow, coordinates=(lats_data, lngs_data)
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamp_arrow,
+        coordinates=(lats_data, lngs_data),
     )
     if indices is None:
         out_lats, out_lngs, out_valid = interpolate_at_presorted(

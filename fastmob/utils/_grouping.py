@@ -22,7 +22,9 @@ def _take_uid_values(uid_values: Any | None, user_indices: Any) -> Any:
 
 def _uint32_series(df: nw.DataFrame, values: Any) -> nw.Series:
     return nw.from_arrow(
-        pa.table({"__fastmob_uid_codes__": pa.array(_as_arrow(values), type=pa.uint32())}),
+        pa.table(
+            {"__fastmob_uid_codes__": pa.array(_as_arrow(values), type=pa.uint32())}
+        ),
         backend=df.implementation,
     ).get_column("__fastmob_uid_codes__")
 
@@ -58,7 +60,9 @@ def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
     arrays = []
     for value in values:
         array = _as_arrow(value)
-        arrays.append(array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array)
+        arrays.append(
+            array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
+        )
     if len({array.type for array in arrays}) != 1:
         raise ValueError("jointly factorized columns must use the same Arrow data type")
     codes, _ = _factorize_arrow_values(pa.concat_arrays(arrays), sort=False)
@@ -66,7 +70,9 @@ def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
     results = []
     for array in arrays:
         encoded = codes.slice(offset, len(array))
-        results.append(pc.if_else(pc.is_valid(array), encoded, pa.scalar(None, type=pa.uint32())))
+        results.append(
+            pc.if_else(pc.is_valid(array), encoded, pa.scalar(None, type=pa.uint32()))
+        )
         offset += len(array)
     return tuple(results)
 
@@ -98,16 +104,11 @@ def _factorize_uids_uint32(
 
 
 def _build_indexed_user_ranges(
-    df: nw.DataFrame,
-    uid_col: str | None,
-    timestamps: Any | None = None,
+    num_rows: int,
     uid_values: Any | None = None,
-) -> tuple[Any | None, Any, Any]:
-    """Build stable grouped indices, optionally ordered by timestamp within each user.
-
-    `uid_values` lets a caller pass an Arrow uid column it already holds; see
-    `_build_presorted_user_ends`.
-    """
+    timestamp_values: Any | None = None,
+) -> tuple[pa.Array | None, pa.Array, pa.Array]:
+    """Build stable grouped indices, optionally ordered by timestamp within each user."""
     from fastmob._core import (
         indexed_user_indices,
         single_user_indices,
@@ -115,22 +116,29 @@ def _build_indexed_user_ranges(
     )
 
     timer = StageTimer("FASTMOB_PROFILE_JUMP_LENGTHS", "[jump_lengths] user ranges")
-
-    if uid_col is None:
-        if timestamps is None:
-            raw_indices, raw_ends = single_user_indices(len(df))
-        else:
-            raw_indices, raw_ends = time_ordered_user_indices(None, timestamps)
-        return None, pa.array(_as_arrow(raw_indices)), pa.array(_as_arrow(raw_ends))
+    if timestamp_values is not None:
+        timestamp_values = pa.array(_as_arrow(timestamp_values))
+        if len(timestamp_values) != num_rows:
+            raise ValueError("timestamps and dataframe must have the same length")
 
     if uid_values is None:
-        uid_values = pa.array(df.get_column(uid_col).to_arrow())
+        if timestamp_values is None:
+            raw_indices, raw_ends = single_user_indices(num_rows)
+        else:
+            raw_indices, raw_ends = time_ordered_user_indices(None, timestamp_values)
+        return None, pa.array(_as_arrow(raw_indices)), pa.array(_as_arrow(raw_ends))
+
+    uid_values = pa.array(_as_arrow(uid_values))
+    if len(uid_values) != num_rows:
+        raise ValueError("uids and dataframe must have the same length")
     codes, representatives = _factorize_arrow_values(uid_values, sort=False)
     timer.checkpoint("user_id_factorization")
-    if timestamps is None:
+    if timestamp_values is None:
         raw_indices, raw_ends = indexed_user_indices(codes, len(representatives))
     else:
-        raw_indices, raw_ends = time_ordered_user_indices(codes, timestamps, len(representatives))
+        raw_indices, raw_ends = time_ordered_user_indices(
+            codes, timestamp_values, len(representatives)
+        )
     timer.checkpoint("ordering_and_ranges")
     labels = pc.take(uid_values, representatives)
     del codes
@@ -143,13 +151,12 @@ def _build_indexed_user_ranges(
 
 
 def _build_user_ranges_auto(
-    df: nw.DataFrame,
-    uid_col: str | None,
-    timestamps: Any | None = None,
+    num_rows: int,
+    uid_values: Any | None = None,
+    timestamp_values: Any | None = None,
     *,
     coordinates: tuple[Any, Any] | None = None,
-    uid_values: Any | None = None,
-) -> tuple[Any | None, Any | None, Any]:
+) -> tuple[pa.Array | None, pa.Array | None, pa.Array]:
     """Build user ranges, taking the contiguous fast path when the data allows.
 
     Same contract as `_build_indexed_user_ranges`, except that the returned
@@ -157,7 +164,7 @@ def _build_user_ranges_auto(
     preconditions -- the caller should then use its contiguous kernel with
     `ends` alone.
 
-    Pass `timestamps` when the measure is order-dependent (jump lengths and
+    Pass `timestamp_values` when the measure is order-dependent (jump lengths and
     friends): the fast path then additionally requires non-decreasing time
     within each user.  Order-independent measures (radius of gyration) leave it
     ``None`` and only require grouping.
@@ -169,150 +176,138 @@ def _build_user_ranges_auto(
     answer. Callers whose kernels do not read coordinates leave it ``None``;
     in that case only grouping and optional timestamp ordering are checked.
 
-    Contiguity requires that each uid lead at most one run. The primitive
-    scan builds the boundaries needed by the contiguous kernels and stops at
-    the first repeated run. Other uid types use Arrow's `run_end_encode` and
-    check the resulting run labels for repeats.
-
-    The ordering checks run before the coordinate one even though the coordinate
-    one is simpler: row order is what actually varies between frames, so testing
-    it first is what keeps a frame that was never going to qualify from paying
-    for a scan of both coordinate columns.
-
-    Output: [AI AGENT FILL THIS LATER AND MAKE IT MORE CLEAR IN HOW IT WORKS]
+    Each UID must occupy one run. The function returns labels, optional
+    gather indices, and exclusive run ends.
     """
-    from fastmob._core import (
-        coordinates_all_finite,
-        single_user_indices,
-        time_ordered_user_indices,
-        validate_timestamps_sorted,
-        validate_timestamps_within_ends,
-    )
+    from fastmob._core import coordinates_all_finite, validate_timestamps_sorted
 
     def _coordinates_usable() -> bool:
         return coordinates is None or coordinates_all_finite(*coordinates)
 
-    n = len(df)
-    if uid_col is None:
-        ordered = timestamps is None or validate_timestamps_sorted(timestamps)
+    if timestamp_values is not None:
+        timestamp_values = pa.array(_as_arrow(timestamp_values))
+        if len(timestamp_values) != num_rows:
+            raise ValueError("timestamps and dataframe must have the same length")
+    if uid_values is None:
+        ordered = timestamp_values is None or validate_timestamps_sorted(timestamp_values)
         if ordered and _coordinates_usable():
-            return None, None, pa.array([] if n == 0 else [n], type=pa.uint64())
-        if timestamps is None:
-            raw_indices, raw_ends = single_user_indices(n)
-        else:
-            raw_indices, raw_ends = time_ordered_user_indices(None, timestamps)
-        return None, pa.array(_as_arrow(raw_indices)), pa.array(_as_arrow(raw_ends))
+            return None, None, pa.array([num_rows] if num_rows else [], type=pa.uint64())
+        return _build_indexed_user_ranges(num_rows, None, timestamp_values)
 
-    # Materialized once and shared with whichever path wins, so guessing wrong
-    # does not convert the uid column twice.
-    uid_values = (
-        pa.array(_as_arrow(uid_values)) if uid_values is not None else pa.array(df.get_column(uid_col).to_arrow())
-    )
-    labels, ends, grouped = _presorted_user_ends_and_grouped(df, uid_col, uid_values, check_grouped=True)
-    if grouped is None:
-        grouped = len(pc.unique(labels)) == len(labels)
-    if grouped and (timestamps is None or validate_timestamps_within_ends(timestamps, ends)) and _coordinates_usable():
+    uid_values = pa.array(_as_arrow(uid_values))
+    if len(uid_values) != num_rows:
+        raise ValueError("uids and dataframe must have the same length")
+    boundaries = _build_presorted_user_ends_with_timestamps(uid_values, timestamp_values)
+    if boundaries is not None and _coordinates_usable():
+        labels, ends = boundaries
         return labels, None, ends
 
-    return _build_indexed_user_ranges(df, uid_col, timestamps, uid_values)
+    return _build_indexed_user_ranges(num_rows, uid_values, timestamp_values)
+
+
+def _user_boundaries(
+    uid_values: pa.Array | pa.ChunkedArray,
+    timestamp_values: Any | None = None,
+) -> tuple[pa.Array, pa.Array, bool]:
+    from fastmob._core import (
+        compute_presorted_user_ends,
+        compute_presorted_user_ends_with_timestamps,
+        validate_timestamps_within_ends,
+    )
+
+    uids = pa.array(uid_values)
+    values = uids
+    if pa.types.is_dictionary(uids.type):
+        dictionary = uids.dictionary
+        try:
+            unique = (
+                not pa.types.is_floating(dictionary.type)
+                and not dictionary.null_count
+                and len(pc.unique(dictionary)) == len(dictionary)
+            )
+        except pa.ArrowNotImplementedError:
+            unique = False
+        # Codes preserve run equality only for a one-to-one, non-null dictionary.
+        values = uids.indices if unique else uids.dictionary_decode()
+    timestamps = pa.array(_as_arrow(timestamp_values)) if timestamp_values is not None else None
+    if timestamps is None:
+        raw_ends = compute_presorted_user_ends(values)
+        ordered = True
+    else:
+        if len(timestamps) != len(uids):
+            raise ValueError("uids and timestamps must have the same length")
+        scanned = compute_presorted_user_ends_with_timestamps(values, timestamps)
+        raw_ends, ordered = scanned if scanned is not None else (None, True)
+
+    if raw_ends is None:
+        encoded = pc.run_end_encode(values)
+        ends = pc.cast(encoded.run_ends, pa.uint64())
+        if timestamps is not None:
+            ordered = validate_timestamps_within_ends(timestamps, ends)
+    else:
+        ends = pa.array(raw_ends)
+
+    if not len(ends):
+        return uids.slice(0, 0), ends, ordered
+    starts = pa.concat_arrays([pa.array([0], type=pa.uint64()), ends.slice(0, len(ends) - 1)])
+    return pc.take(uids, starts), ends, ordered
 
 
 def _build_presorted_user_ends(
     df: nw.DataFrame,
-    uid_col: str | None,
-    uid_values: Any | None = None,
-) -> tuple[Any | None, Any]:
-    """Build contiguous user group end indices for data already grouped by user.
-
-    `uid_values` lets a caller that has already materialized the uid column as
-    an Arrow array hand it over rather than have it converted again; converting
-    a 4M-row column measured ~6ms.
-    """
-    labels, ends, _ = _presorted_user_ends_and_grouped(df, uid_col, uid_values)
+    uid_values: pa.Array | pa.ChunkedArray | None = None,
+) -> tuple[pa.Array | None, pa.Array]:
+    """Return labels and exclusive ends for contiguous UID runs."""
+    n = len(df)
+    if uid_values is None:
+        return None, pa.array([n] if n else [], type=pa.uint64())
+    if len(uid_values) != n:
+        raise ValueError("uids and dataframe must have the same length")
+    labels, ends, _ = _user_boundaries(uid_values)
     return labels, ends
 
 
-def _presorted_user_ends_and_grouped(
-    df: nw.DataFrame,
-    uid_col: str | None,
-    uid_values: Any | None = None,
-    *,
-    check_grouped: bool = False,
-) -> tuple[Any | None, Any, bool | None]:
-    """`_build_presorted_user_ends` plus, on request, whether the uids are grouped.
+def _build_presorted_user_ends_with_timestamps(
+    uid_values: pa.Array | pa.ChunkedArray,
+    timestamp_values: Any | None = None,
+) -> tuple[pa.Array, pa.Array] | None:
+    """Return boundaries when UIDs are grouped and times ascend within each run."""
+    if timestamp_values is not None:
+        timestamp_values = pa.array(_as_arrow(timestamp_values))
+        if len(timestamp_values) != len(uid_values):
+            raise ValueError("uids and timestamps must have the same length")
+    if len(uid_values) >= 65_536 and pa.types.is_integer(uid_values.type):
+        # Many unsorted frames repeat a UID in the first few runs. Reject them
+        # before allocating offsets and labels for every run in the full column.
+        prefix_labels, _, _ = _user_boundaries(uid_values.slice(0, 256))
+        if len(pc.unique(prefix_labels)) != len(prefix_labels):
+            return None
 
-    With `check_grouped`, the same Rust scan that finds the run boundaries also
-    checks that no uid leads two runs, which saves a separate uniqueness pass.
-    The third element is ``None`` when that verdict was not produced -- it was
-    not requested, or the scan declined the column (strings, dictionaries,
-    nulls) -- and a caller that needs it must check uniqueness itself.
-    A failed primitive check returns neither labels nor ends.
-    """
-    from fastmob._core import value_run_boundaries, value_run_boundaries_checked
-
-    n = len(df)
-    if uid_col is None:
-        return None, pa.array([] if n == 0 else [n], type=pa.uint64()), None
-
-    if uid_values is None:
-        uid_values = pa.array(df.get_column(uid_col).to_arrow())
-    if n == 0:
-        return uid_values.slice(0, 0), pa.array([], type=pa.uint64()), None
-
-    # Comparing adjacent elements of a flat primitive buffer in Rust measured
-    # ~15x cheaper than `run_end_encode` at 4M rows.  It declines anything whose
-    # runs are not simply "adjacent values compare equal" -- strings,
-    # dictionaries, a column with nulls -- which then takes the Arrow route.
-    if check_grouped:
-        scanned = value_run_boundaries_checked(uid_values)
+    labels, ends, ordered = _user_boundaries(uid_values, timestamp_values)
+    if not ordered:
+        return None
+    values = labels.dictionary_decode() if pa.types.is_dictionary(labels.type) else labels
+    # Factorization uses the same equality as the scan for NaNs and signed zero.
+    if pa.types.is_floating(values.type):
+        _, representatives = _factorize_arrow_values(values, sort=False)
     else:
-        boundaries = value_run_boundaries(uid_values)
-        scanned = None if boundaries is None else (*boundaries, None)
-    if scanned is not None:
-        starts, ends, grouped = scanned
-        if grouped is False:
-            return None, None, False
-        return pc.take(uid_values, pa.array(starts)), pa.array(ends), grouped
-
-    encoded = pc.run_end_encode(uid_values)
-    return encoded.values, pc.cast(encoded.run_ends, pa.uint64()), None
+        try:
+            representatives = pc.unique(values)
+        except pa.ArrowNotImplementedError:
+            _, representatives = _factorize_arrow_values(values, sort=False)
+    if len(representatives) != len(labels):
+        return None
+    return labels, ends
 
 
 def _build_presorted_indices_and_ends(
     df: nw.DataFrame,
-    uid_col: str | None,
-    uid_values: Any | None = None,
-) -> tuple[Any | None, Any, Any]:
-    """Cheap presorted-mode drop-in for `_build_indexed_user_ranges`.
-
-    `_build_indexed_user_ranges` always pays for a hash-based factorize plus
-    the ``indexed_user_indices``/``time_ordered_user_indices`` Rust kernels --
-    work that makes sense when the caller's ordering can't be trusted, but is
-    pure waste when the frame is already grouped by user and, within each
-    user, already in the desired order: the "sorted indices" the kernel needs
-    are then just the identity permutation, and the only real work left is
-    finding each user's contiguous run boundary, which
-    `_build_presorted_user_ends` already does via a single `pyarrow`
-    `run_end_encode` scan -- no hashing, no Rust factorize call.
-
-    ``cluster()`` gets the same saving a different way: it physically sorts
-    the frame via ``_prepare_trajectory(sort=True)`` and then calls
-    `_build_presorted_user_ends` directly, since its kernel needs only
-    boundaries and no indices array. This helper carries that same
-    "boundaries are cheap" idea to the indices-based, non-physically-resorted
-    call sites, which still need an explicit ``sorted_indices`` array to hand
-    the kernel.
-
-    The remaining caller is `fastmob.preprocessing._filter`, whose ``filter``
-    and outlier-detection entry points take an internal ``is_sorted`` flag.
-    Measures that detect orderedness rather than being told about it go
-    through `_build_user_ranges_auto` instead, which returns ``None`` indices
-    on the contiguous path and lets the caller substitute
-    ``single_user_indices`` only if its kernel needs them.
-    """
+    uid_values: pa.Array | pa.ChunkedArray | None = None,
+) -> tuple[pa.Array | None, pa.Array, pa.Array]:
+    """Build contiguous user ranges and the identity gather indices."""
     from fastmob._core import single_user_indices
 
-    labels, ends = _build_presorted_user_ends(df, uid_col, uid_values)
+    labels, ends = _build_presorted_user_ends(df, uid_values)
     identity_indices, _ = single_user_indices(len(df))
     return labels, pa.array(_as_arrow(identity_indices)), ends
 

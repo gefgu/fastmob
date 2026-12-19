@@ -119,8 +119,8 @@ def radius_of_gyration(
     lngs_data = df.get_column(lng_col).to_arrow()
     # Order-independent, so the fast path only asks for grouping, not time order.
     uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
         coordinates=(lats_data, lngs_data),
     )
     if indices is None:

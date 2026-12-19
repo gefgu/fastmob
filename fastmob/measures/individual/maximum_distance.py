@@ -118,7 +118,12 @@ def maximum_distance(
     lngs_data = df.get_column(lng_col).to_arrow()
 
     timestamps = _extract_timestamp_arrow(df, datetime_col)
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamps, coordinates=(lats_data, lngs_data))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamps,
+        coordinates=(lats_data, lngs_data),
+    )
     if indices is None:
         max_distances = _as_arrow(maximum_distance_presorted(lats_data, lngs_data, ends))
     else:

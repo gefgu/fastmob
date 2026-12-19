@@ -182,7 +182,7 @@ def cdr_to_visitation_df(
     if len(df) == 0:
         return _empty_native(_VISITATION_COLUMNS, df.implementation)
 
-    _, group_ends = _build_presorted_user_ends(df, user_id_column)
+    _, group_ends = _build_presorted_user_ends(df, df.get_column(user_id_column).to_arrow())
 
     user_values = df.get_column(user_id_column).to_list()
     venues = df.get_column(venue_column).to_list()
@@ -313,7 +313,7 @@ def cdr_to_trips_df(
     if len(df) == 0:
         return _empty_native(_TRIPS_COLUMNS, df.implementation)
 
-    _, group_ends = _build_presorted_user_ends(df, user_id_column)
+    _, group_ends = _build_presorted_user_ends(df, df.get_column(user_id_column).to_arrow())
 
     users = df.get_column(user_id_column).to_list()
     areas = df.get_column("area").to_list()

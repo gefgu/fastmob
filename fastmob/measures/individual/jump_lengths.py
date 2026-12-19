@@ -122,8 +122,8 @@ def jump_lengths(
 
     timestamps = df.get_column(datetime_col).to_arrow()
     uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
         timestamps,
         coordinates=(lats_data, lngs_data),
     )

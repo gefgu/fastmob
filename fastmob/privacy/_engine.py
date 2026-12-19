@@ -158,8 +158,8 @@ def assess_risk(
     time_keys = _time_keys(df, datetime_col, time_precision) if time_precision is not None else None
     timestamps = _extract_timestamp_arrow(df, datetime_col) if attack == "sequence" else None
     uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
         timestamps,
         coordinates=(df.get_column(lat_col).to_arrow(), df.get_column(lng_col).to_arrow()),
     )

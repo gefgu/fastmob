@@ -175,7 +175,10 @@ def interpolate(
     config = InterpolationConfig(method=method_name, sampling_rate_s=sampling_rate_s, **params)
 
     uid_values, indices, ends = _build_user_ranges_auto(
-        df, uid_col, timestamp_arrow, coordinates=(lats_data, lngs_data)
+        len(df),
+        df.get_column(uid_col).to_arrow() if uid_col is not None else None,
+        timestamp_arrow,
+        coordinates=(lats_data, lngs_data),
     )
     if indices is None:
         out_lats, out_lngs, out_times, out_user_idx = interpolate_trajectory_presorted(
