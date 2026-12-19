@@ -19,7 +19,9 @@ def require_optional(module_name: str, extra: str):
     try:
         return import_module(module_name)
     except ImportError as exc:
-        raise ImportError(f"{module_name} is required: pip install fastmob[{extra}]") from exc
+        raise ImportError(
+            f"{module_name} is required: pip install fastmob[{extra}]"
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -33,7 +35,13 @@ LNG_CANDIDATES: list[str] = ["lng", "lon", "longitude", "long"]
 UID_CANDIDATES: list[str] = ["uid", "user", "user_id"]
 
 # Bucket length for `dt.truncate`, keyed by the calendar unit callers name ("hour", "day", ...).
-TEMPORAL_TRUNCATE_UNITS: dict[str, str] = {"hour": "1h", "day": "1d", "week": "1w", "month": "1mo", "year": "1y"}
+TEMPORAL_TRUNCATE_UNITS: dict[str, str] = {
+    "hour": "1h",
+    "day": "1d",
+    "week": "1w",
+    "month": "1mo",
+    "year": "1y",
+}
 
 ACTIVITY_CANDIDATES: list[str] = ["purpose", "activity", "act", "location_type"]
 TIMESTAMP_CANDIDATES: list[str] = ["start_timestamp", "timestamp", "datetime"]
@@ -74,13 +82,17 @@ def _detect_required_column(
             f"Available columns: {df.columns}. Pass the column name explicitly."
         )
     if column not in df.columns:
-        raise ValueError(f"Column {column!r} not found. Available columns: {df.columns}.")
+        raise ValueError(
+            f"Column {column!r} not found. Available columns: {df.columns}."
+        )
     return column
 
 
 def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> Any:
     """Build an empty native DataFrame using the same backend as ``nw_df``."""
-    return nw.from_dict({col: [] for col in columns}, backend=nw_df.implementation).to_native()
+    return nw.from_dict(
+        {col: [] for col in columns}, backend=nw_df.implementation
+    ).to_native()
 
 
 def _with_datetime_column(df: nw.DataFrame, column: str) -> nw.DataFrame:
@@ -142,7 +154,9 @@ def _float_arrow(series: nw.Series) -> pa.Array | pa.ChunkedArray:
     return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
 
 
-def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, Any]:
+def _to_arrow_columns(
+    df: nw.DataFrame, columns: Iterable[str | None]
+) -> dict[str, Any]:
     """Materialize several dataframe columns through one Arrow table conversion."""
     names = list(dict.fromkeys(name for name in columns if name is not None))
     if not names:
@@ -210,7 +224,11 @@ def _narwhals_safe_value(values: Any) -> Any:
         is_list_array = str(values.type).startswith("list<")
     except Exception:  # noqa: BLE001
         is_list_array = False
-    if hasattr(values, "__arrow_c_array__") and hasattr(values, "to_numpy") and not is_list_array:
+    if (
+        hasattr(values, "__arrow_c_array__")
+        and hasattr(values, "to_numpy")
+        and not is_list_array
+    ):
         try:
             return values.to_numpy(zero_copy_only=False)
         except TypeError:
@@ -233,7 +251,9 @@ def _take_uid_values(uid_values: Any | None, user_indices: Any) -> Any:
 
 def _uint32_series(df: nw.DataFrame, values: Any) -> nw.Series:
     return nw.from_arrow(
-        pa.table({"__fastmob_uid_codes__": pa.array(_as_arrow(values), type=pa.uint32())}),
+        pa.table(
+            {"__fastmob_uid_codes__": pa.array(_as_arrow(values), type=pa.uint32())}
+        ),
         backend=df.implementation,
     ).get_column("__fastmob_uid_codes__")
 
@@ -269,7 +289,9 @@ def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
     arrays = []
     for value in values:
         array = _as_arrow(value)
-        arrays.append(array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array)
+        arrays.append(
+            array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
+        )
     if len({array.type for array in arrays}) != 1:
         raise ValueError("jointly factorized columns must use the same Arrow data type")
     codes, _ = _factorize_arrow_values(pa.concat_arrays(arrays), sort=False)
@@ -277,7 +299,9 @@ def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
     results = []
     for array in arrays:
         encoded = codes.slice(offset, len(array))
-        results.append(pc.if_else(pc.is_valid(array), encoded, pa.scalar(None, type=pa.uint32())))
+        results.append(
+            pc.if_else(pc.is_valid(array), encoded, pa.scalar(None, type=pa.uint32()))
+        )
         offset += len(array)
     return tuple(results)
 
@@ -330,17 +354,23 @@ def _extract_timestamps(df: nw.DataFrame, datetime_col: str) -> nw.Series:
     try:
         values = nw.col(datetime_col).dt.timestamp("ms")
         return df.with_columns(
-            values.fill_null(_NULL_TIMESTAMP_SENTINEL_MS).cast(nw.Int64).alias("__fastmob_timestamp__")
+            values.fill_null(_NULL_TIMESTAMP_SENTINEL_MS)
+            .cast(nw.Int64)
+            .alias("__fastmob_timestamp__")
         ).get_column("__fastmob_timestamp__")
     except TypeError:
         normalized = _with_datetime_column(df, datetime_col)
         values = nw.col(datetime_col).dt.timestamp("ms")
         return normalized.with_columns(
-            values.fill_null(_NULL_TIMESTAMP_SENTINEL_MS).cast(nw.Int64).alias("__fastmob_timestamp__")
+            values.fill_null(_NULL_TIMESTAMP_SENTINEL_MS)
+            .cast(nw.Int64)
+            .alias("__fastmob_timestamp__")
         ).get_column("__fastmob_timestamp__")
 
 
-def _extract_timestamp_arrow(df: nw.DataFrame, datetime_col: str) -> pa.Array | pa.ChunkedArray:
+def _extract_timestamp_arrow(
+    df: nw.DataFrame, datetime_col: str
+) -> pa.Array | pa.ChunkedArray:
     """Return the native Arrow timestamp column without changing its unit."""
     if not isinstance(df.schema[datetime_col], nw.Datetime):
         df = _with_datetime_column(df, datetime_col)
@@ -364,10 +394,16 @@ def _timestamps_ms_to_datetime_ns(values: Any) -> np.ndarray:
             values = values.to_numpy(zero_copy_only=False)
         except TypeError:
             values = values.to_numpy()
-    return (np.asarray(values, dtype="int64") * 1_000_000).astype("int64").view("datetime64[ns]")
+    return (
+        (np.asarray(values, dtype="int64") * 1_000_000)
+        .astype("int64")
+        .view("datetime64[ns]")
+    )
 
 
-def _extract_hours(df: nw.DataFrame, datetime_col: str) -> tuple[nw.DataFrame, nw.Series]:
+def _extract_hours(
+    df: nw.DataFrame, datetime_col: str
+) -> tuple[nw.DataFrame, nw.Series]:
     """Add and return an ``__hour__`` Float64 column derived from datetime.
 
     Computed via a millisecond-epoch cast plus integer arithmetic
@@ -385,7 +421,9 @@ def _extract_hours(df: nw.DataFrame, datetime_col: str) -> tuple[nw.DataFrame, n
     df = _with_datetime_column(df, datetime_col)
     naive = _strip_time_zone(df, datetime_col)
     hour_values = naive.with_columns(
-        (nw.col(datetime_col).dt.timestamp("ms") // 3_600_000 % 24).cast(nw.Float64).alias("__hour__")
+        (nw.col(datetime_col).dt.timestamp("ms") // 3_600_000 % 24)
+        .cast(nw.Float64)
+        .alias("__hour__")
     ).get_column("__hour__")
     df = df.with_columns(hour_values)
     return df, df.get_column("__hour__")
@@ -405,7 +443,11 @@ def _build_indexed_user_ranges(
     import pyarrow as pa
     import pyarrow.compute as pc
 
-    from fastmob._core import indexed_user_indices, single_user_indices, time_ordered_user_indices
+    from fastmob._core import (
+        indexed_user_indices,
+        single_user_indices,
+        time_ordered_user_indices,
+    )
 
     timer = StageTimer("FASTMOB_PROFILE_JUMP_LENGTHS", "[jump_lengths] user ranges")
 
@@ -423,7 +465,9 @@ def _build_indexed_user_ranges(
     if timestamps is None:
         raw_indices, raw_ends = indexed_user_indices(codes, len(representatives))
     else:
-        raw_indices, raw_ends = time_ordered_user_indices(codes, timestamps, len(representatives))
+        raw_indices, raw_ends = time_ordered_user_indices(
+            codes, timestamps, len(representatives)
+        )
     timer.checkpoint("ordering_and_ranges")
     labels = pc.take(uid_values, representatives)
     del codes
@@ -471,6 +515,8 @@ def _build_user_ranges_auto(
     one is simpler: row order is what actually varies between frames, so testing
     it first is what keeps a frame that was never going to qualify from paying
     for a scan of both coordinate columns.
+
+    Output: [AI AGENT FILL THIS LATER AND MAKE IT MORE CLEAR IN HOW IT WORKS]
     """
     import pyarrow as pa
     import pyarrow.compute as pc
@@ -500,18 +546,28 @@ def _build_user_ranges_auto(
     # Materialized once and shared with whichever path wins, so guessing wrong
     # does not convert the uid column twice.
     uid_values = (
-        pa.array(_as_arrow(uid_values)) if uid_values is not None else pa.array(df.get_column(uid_col).to_arrow())
+        pa.array(_as_arrow(uid_values))
+        if uid_values is not None
+        else pa.array(df.get_column(uid_col).to_arrow())
     )
-    labels, ends, grouped = _presorted_user_ends_and_grouped(df, uid_col, uid_values, check_grouped=True)
+    labels, ends, grouped = _presorted_user_ends_and_grouped(
+        df, uid_col, uid_values, check_grouped=True
+    )
     if grouped is None:
         grouped = len(pc.unique(labels)) == len(labels)
-    if grouped and (timestamps is None or validate_timestamps_within_ends(timestamps, ends)) and _coordinates_usable():
+    if (
+        grouped
+        and (timestamps is None or validate_timestamps_within_ends(timestamps, ends))
+        and _coordinates_usable()
+    ):
         return labels, None, ends
 
     return _build_indexed_user_ranges(df, uid_col, timestamps, uid_values)
 
 
-def _rechunk_kernel_columns(nw_df: nw.DataFrame, columns: Iterable[str | None]) -> nw.DataFrame:
+def _rechunk_kernel_columns(
+    nw_df: nw.DataFrame, columns: Iterable[str | None]
+) -> nw.DataFrame:
     """Consolidate the columns a Rust kernel will read into one chunk each.
 
     Polars parses and sorts in parallel and leaves one chunk per split -- 641
@@ -536,7 +592,11 @@ def _rechunk_kernel_columns(nw_df: nw.DataFrame, columns: Iterable[str | None]) 
     if nw_df.implementation.value != "polars":
         return nw_df
     native = nw_df.to_native()
-    wanted = [name for name in dict.fromkeys(columns) if name is not None and name in native.columns]
+    wanted = [
+        name
+        for name in dict.fromkeys(columns)
+        if name is not None and name in native.columns
+    ]
     chunked = [name for name in wanted if native[name].n_chunks() > 1]
     if not chunked:
         return nw_df
@@ -674,8 +734,12 @@ def _trajectory_input(
     )
     df = _with_datetime_column(df, datetime_col)
     if df.schema[lat_col] != nw.Float64 or df.schema[lng_col] != nw.Float64:
-        df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
-    required = [datetime_col, lat_col, lng_col] + ([uid_col] if uid_col is not None else [])
+        df = df.with_columns(
+            nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64)
+        )
+    required = [datetime_col, lat_col, lng_col] + (
+        [uid_col] if uid_col is not None else []
+    )
     return df.drop_nulls(subset=required), datetime_col, lat_col, lng_col, uid_col
 
 
@@ -746,7 +810,11 @@ def _prepare_trajectory(
     if drop_nulls:
         nw_df = nw_df.drop_nulls(subset=[datetime_col, lat_col, lng_col])
     if sort:
-        sort_cols = [uid_col, datetime_col, _ROW_ORDER_COL] if uid_col else [datetime_col, _ROW_ORDER_COL]
+        sort_cols = (
+            [uid_col, datetime_col, _ROW_ORDER_COL]
+            if uid_col
+            else [datetime_col, _ROW_ORDER_COL]
+        )
         nw_df = nw_df.sort(*sort_cols)
 
     nw_df = nw_df.with_columns(
