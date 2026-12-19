@@ -7,12 +7,10 @@ import narwhals as nw
 
 from fastmob._core import number_of_locations_indexed
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_indexed_user_ranges,
-    _detect_trajectory_columns,
-    _narwhals_safe_value,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _narwhals_safe_value
+from fastmob.utils._grouping import _build_indexed_user_ranges
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def random_entropy(

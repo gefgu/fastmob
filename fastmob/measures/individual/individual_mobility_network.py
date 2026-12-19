@@ -9,15 +9,11 @@ from fastmob._core import (
     individual_mobility_network_presorted,
 )
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _take_uid_values,
-    _to_native,
-    _with_datetime_column,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto, _take_uid_values
+from fastmob.utils._time import _extract_timestamp_arrow, _with_datetime_column
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def _unpack_network(raw: tuple[Any, ...]) -> tuple[Any, ...]:

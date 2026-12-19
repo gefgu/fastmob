@@ -8,7 +8,7 @@ from typing import Any
 import narwhals as nw
 import numpy as np
 
-from fastmob.utils._common import LNG_CANDIDATES, _pick_existing_column
+from fastmob.utils._columns import LNG_CANDIDATES, _pick_existing_column
 
 from .base import BaseDataFrame
 

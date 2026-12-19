@@ -6,21 +6,17 @@ from typing import Any, Literal, get_args
 import narwhals as nw
 import numpy as np
 
-from fastmob.utils._common import (
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _empty_like, _to_native
+from fastmob.utils._columns import (
     DATETIME_CANDIDATES,
     LOCATION_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
-    _as_arrow,
-    _build_indexed_user_ranges,
-    _empty_like,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
     _pick_existing_column,
-    _take_uid_values,
-    _timestamps_ms_to_datetime_ns,
-    _to_native,
 )
+from fastmob.utils._grouping import _build_indexed_user_ranges, _take_uid_values
+from fastmob.utils._time import _extract_timestamp_arrow, _extract_timestamps, _timestamps_ms_to_datetime_ns
 
 COLD_START_STRATEGIES = Literal["frequency", "baseline", "max_frequency", "suffix", "none"]
 CLUSTERING_METHODS = Literal["kmeans", "gmm"]
@@ -96,7 +92,7 @@ def _expand_to_5min_trajectory(
 
     if impute_gaps:
         from fastmob._core import expand_5min_trajectory_with_imputation_batch_indexed
-        from fastmob.utils._common import _factorize_arrow_values
+        from fastmob.utils._grouping import _factorize_arrow_values
 
         location_array = _as_arrow(nw_df.get_column(location_id_col))
         location_codes, representative_indices = _factorize_arrow_values(location_array, sort=False)

@@ -6,13 +6,10 @@ import narwhals as nw
 
 from fastmob._core import frequency_rank_indexed, frequency_rank_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _take_uid_values,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto, _take_uid_values
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def _unpack_rank(raw: tuple[Any, Any, Any, Any]) -> tuple[Any, Any, Any, Any]:

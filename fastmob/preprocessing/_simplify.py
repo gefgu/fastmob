@@ -10,14 +10,11 @@ from fastmob._core import (
 )
 from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_indexed_user_ranges,
-    _detect_trajectory_columns,
-    _extract_timestamps,
-    _narwhals_safe_value,
-    _to_arrow_columns,
-)
+from fastmob.utils._arrow import _as_arrow, _to_arrow_columns
+from fastmob.utils._backend import _narwhals_safe_value
+from fastmob.utils._grouping import _build_indexed_user_ranges
+from fastmob.utils._time import _extract_timestamps
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 # Bare extractor supplies numeric timestamps to the simplification kernel.
 # Ordering receives the original Arrow timestamp array separately. lat/lng go

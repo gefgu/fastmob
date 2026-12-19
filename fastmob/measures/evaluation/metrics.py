@@ -13,7 +13,7 @@ import pyarrow as pa
 
 from fastmob._core import jensen_shannon as _jensen_shannon_divergence
 from fastmob._core import wasserstein as _wasserstein
-from fastmob.utils._common import _finite_arrow_array
+from fastmob.utils._arrow import _finite_arrow_array
 
 
 def jensen_shannon_divergence(distribution1: Any, distribution2: Any) -> float:

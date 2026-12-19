@@ -6,13 +6,11 @@ import narwhals as nw
 
 from fastmob._core import total_distance_indexed, total_distance_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto
+from fastmob.utils._time import _extract_timestamp_arrow
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def distance_straight_line(

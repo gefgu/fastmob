@@ -18,14 +18,10 @@ from fastmob._core import (
 )
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.measures.individual.home_location import home_location
-from fastmob.utils._common import (
-    USER_ID_CANDIDATES,
-    _as_arrow,
-    _detect_required_column,
-    _extract_timestamps,
-    _factorize_arrow_values,
-    _strip_time_zone,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._columns import USER_ID_CANDIDATES, _detect_required_column
+from fastmob.utils._grouping import _factorize_arrow_values
+from fastmob.utils._time import _extract_timestamps, _strip_time_zone
 
 _VISITATION_YLABEL = r"$\rho_i(r,f)$ (visitors km$^{-2}$)"
 _H3_CELL_COL = "h3_cell"

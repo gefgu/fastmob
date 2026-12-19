@@ -5,7 +5,7 @@ from typing import Any
 import narwhals as nw
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
+from fastmob.utils._columns import (
     DATETIME_CANDIDATES,
     LOCATION_CANDIDATES,
     UID_CANDIDATES,

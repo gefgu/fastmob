@@ -24,16 +24,14 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob._core import NextLocationModels
-from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    UID_CANDIDATES,
+from fastmob.utils._columns import LOCATION_CANDIDATES, UID_CANDIDATES, _pick_existing_column
+from fastmob.utils._grouping import (
     _build_indexed_user_ranges,
     _build_presorted_user_ends,
-    _extract_timestamp_arrow,
     _factorize_arrow_values,
-    _pick_existing_column,
     _uint32_series,
 )
+from fastmob.utils._time import _extract_timestamp_arrow
 
 
 def _batched_tail_contexts(

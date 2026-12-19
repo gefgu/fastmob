@@ -6,7 +6,8 @@ from typing import Any
 import narwhals as nw
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _detect_trajectory_columns, _with_datetime_column
+from fastmob.utils._time import _with_datetime_column
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def uncorrelated_location_entropy(

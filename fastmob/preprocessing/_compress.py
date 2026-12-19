@@ -7,12 +7,10 @@ import numpy as np
 
 from fastmob._core import compress_trajectory_representatives_indexed, single_user_indices
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _with_datetime_column,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._grouping import _build_user_ranges_auto
+from fastmob.utils._time import _with_datetime_column
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def _unpack_result(result: tuple[Any, Any, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

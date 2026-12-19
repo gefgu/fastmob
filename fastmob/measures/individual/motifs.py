@@ -7,19 +7,17 @@ from typing import Any
 import narwhals as nw
 
 from fastmob import _core
-from fastmob.utils._common import (
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._columns import (
     DURATION_CANDIDATES,
     LOCATION_CANDIDATES,
     PURPOSE_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
-    _as_arrow,
-    _build_user_ranges_auto,
-    _extract_timestamp_arrow,
-    _factorize_arrow_values,
     _pick_existing_column,
-    _strip_time_zone,
 )
+from fastmob.utils._grouping import _build_user_ranges_auto, _factorize_arrow_values
+from fastmob.utils._time import _extract_timestamp_arrow, _strip_time_zone
 
 _END_TIMESTAMP_CANDIDATES = ["end_timestamp", "end_time"]
 

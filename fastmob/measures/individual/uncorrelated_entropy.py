@@ -6,12 +6,10 @@ import narwhals as nw
 
 from fastmob._core import uncorrelated_entropy_indexed
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_indexed_user_ranges,
-    _detect_trajectory_columns,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_indexed_user_ranges
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def uncorrelated_entropy(

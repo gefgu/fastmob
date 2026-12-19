@@ -657,7 +657,7 @@ def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend):
 
 
 def test_factorize_accepts_empty_and_all_missing_arrow_columns():
-    from fastmob.utils._common import _factorize_arrow_values
+    from fastmob.utils._grouping import _factorize_arrow_values
 
     codes, representatives = _factorize_arrow_values(pa.array([], pa.null()), sort=False)
     assert len(codes) == 0 and len(representatives) == 0

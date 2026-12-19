@@ -6,13 +6,11 @@ import narwhals as nw
 
 from fastmob._core import k_radius_of_gyration_indexed, k_radius_of_gyration_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamps,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto
+from fastmob.utils._time import _extract_timestamps
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def k_radius_of_gyration(

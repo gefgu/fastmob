@@ -38,7 +38,9 @@ from typing import Any
 import narwhals as nw
 
 from fastmob._core import tripleg_lengths_attributed
-from fastmob.utils._common import _as_arrow, _factorize_uids_uint32, _narwhals_safe_value
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _narwhals_safe_value
+from fastmob.utils._grouping import _factorize_uids_uint32
 
 from .base import BaseDataFrame
 

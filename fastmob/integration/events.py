@@ -15,13 +15,8 @@ import narwhals as nw
 import numpy as np
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    DATETIME_CANDIDATES,
-    LAT_CANDIDATES,
-    LNG_CANDIDATES,
-    _extract_timestamps,
-    _pick_existing_column,
-)
+from fastmob.utils._columns import DATETIME_CANDIDATES, LAT_CANDIDATES, LNG_CANDIDATES, _pick_existing_column
+from fastmob.utils._time import _extract_timestamps
 
 
 def _detect_lat_lng_datetime(

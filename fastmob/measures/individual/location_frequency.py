@@ -6,14 +6,10 @@ import narwhals as nw
 
 from fastmob._core import location_frequency_presorted, location_frequency_values_indexed
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _take_uid_values,
-    _to_native,
-    _values_to_list,
-)
+from fastmob.utils._arrow import _as_arrow, _values_to_list
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto, _take_uid_values
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def _unpack_location_frequency(raw: tuple[Any, ...]) -> tuple[Any, ...]:

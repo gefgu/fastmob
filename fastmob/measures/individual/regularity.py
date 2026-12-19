@@ -6,7 +6,7 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.utils._common import (
+from fastmob.utils._columns import (
     LOCATION_CANDIDATES,
     LOCATION_TYPE_CANDIDATES,
     USER_ID_CANDIDATES,

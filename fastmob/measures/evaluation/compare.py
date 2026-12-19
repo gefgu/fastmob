@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import narwhals as nw
 
-from fastmob.utils._common import _finite_arrow_array
+from fastmob.utils._arrow import _finite_arrow_array
 
 from .metrics import wasserstein_distance
 

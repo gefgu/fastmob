@@ -8,13 +8,9 @@ import narwhals as nw
 
 from fastmob._core import h3_cluster_labels_arrow as _h3_cluster_labels
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_presorted_user_ends,
-    _detect_trajectory_columns,
-    _prepare_trajectory,
-    _to_arrow_columns,
-)
+from fastmob.utils._arrow import _as_arrow, _to_arrow_columns
+from fastmob.utils._grouping import _build_presorted_user_ends
+from fastmob.utils._trajectory import _detect_trajectory_columns, _prepare_trajectory
 
 # Calibrated around H3's average cell edge lengths.  The automatic path keeps
 # the long-standing kilometre-radius API useful; callers needing exact grid

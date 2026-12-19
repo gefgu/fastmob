@@ -14,7 +14,8 @@ import narwhals as nw
 import pyarrow as pa
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import UID_CANDIDATES, _detect_trajectory_columns, _pick_existing_column
+from fastmob.utils._columns import UID_CANDIDATES, _pick_existing_column
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def _seconds(value) -> float | None:

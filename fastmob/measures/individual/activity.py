@@ -14,17 +14,15 @@ from fastmob._core import (
     activity_transition_counts,
     daily_activity_percentages,
 )
-from fastmob.utils._common import (
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._columns import (
     ACTIVITY_CANDIDATES,
     DAY_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
-    _as_arrow,
-    _build_indexed_user_ranges,
-    _factorize_arrow_values,
     _pick_existing_column,
-    _uint32_series,
 )
+from fastmob.utils._grouping import _build_indexed_user_ranges, _factorize_arrow_values, _uint32_series
 
 _WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday"}
 _WEEKENDS = {"saturday", "sunday"}

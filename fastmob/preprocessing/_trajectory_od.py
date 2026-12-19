@@ -6,13 +6,10 @@ import narwhals as nw
 import numpy as np
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_presorted_user_ends,
-    _detect_trajectory_columns,
-    _prepare_trajectory,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_presorted_user_ends
+from fastmob.utils._trajectory import _detect_trajectory_columns, _prepare_trajectory
 
 from ._h3 import latlng_to_h3
 

@@ -8,16 +8,11 @@ import narwhals as nw
 from fastmob._core import detect_stay_locations_batch_indexed, single_user_indices
 from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamps,
-    _take_uid_values,
-    _timestamps_ms_to_datetime_ns,
-    _to_native,
-    _with_datetime_column,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto, _take_uid_values
+from fastmob.utils._time import _extract_timestamps, _timestamps_ms_to_datetime_ns, _with_datetime_column
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def _unwrap_stay(_l: Any, _g: Any, _e: Any, _lv: Any, _r: Any) -> tuple:

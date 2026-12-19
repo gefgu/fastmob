@@ -9,16 +9,9 @@ import pyarrow.compute as pc
 
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
-    _build_indexed_user_ranges,
-    _extract_timestamp_arrow,
-    _factorize_arrow_values,
-    _pick_existing_column,
-    _with_datetime_column,
-)
+from fastmob.utils._columns import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES, _pick_existing_column
+from fastmob.utils._grouping import _build_indexed_user_ranges, _factorize_arrow_values
+from fastmob.utils._time import _extract_timestamp_arrow, _with_datetime_column
 
 
 def real_entropy(

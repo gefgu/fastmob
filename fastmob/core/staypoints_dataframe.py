@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 
-from fastmob.utils._common import (
+from fastmob.utils._columns import (
     LAT_CANDIDATES,
     LNG_CANDIDATES,
     TIMESTAMP_CANDIDATES,

@@ -11,14 +11,10 @@ from fastmob._core import (
     radius_of_gyration_presorted,
 )
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _filter_result_values,
-    _result_scalar,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow, _filter_result_values, _result_scalar
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def radius_of_gyration(

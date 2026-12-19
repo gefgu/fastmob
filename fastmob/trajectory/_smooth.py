@@ -20,12 +20,9 @@ from fastmob._core import (
 )
 from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
-from fastmob.utils._common import (
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
-)
+from fastmob.utils._grouping import _build_user_ranges_auto
+from fastmob.utils._time import _extract_timestamp_arrow, _extract_timestamps
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def _to_new_series_values(values: Any) -> Any:

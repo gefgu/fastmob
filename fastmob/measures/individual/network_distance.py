@@ -18,14 +18,8 @@ import numpy as np
 
 from fastmob._core import haversine_m_batch
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    LAT_CANDIDATES,
-    LNG_CANDIDATES,
-    UID_CANDIDATES,
-    _detect_trajectory_columns,
-    _pick_existing_column,
-    _prepare_trajectory,
-)
+from fastmob.utils._columns import LAT_CANDIDATES, LNG_CANDIDATES, UID_CANDIDATES, _pick_existing_column
+from fastmob.utils._trajectory import _detect_trajectory_columns, _prepare_trajectory
 
 from ...network.road_graph import RoadNetwork
 from ...network.snap import snap_locations_to_graph

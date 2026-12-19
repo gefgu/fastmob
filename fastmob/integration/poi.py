@@ -15,7 +15,7 @@ import narwhals as nw
 import numpy as np
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import LAT_CANDIDATES, LNG_CANDIDATES, _pick_existing_column
+from fastmob.utils._columns import LAT_CANDIDATES, LNG_CANDIDATES, _pick_existing_column
 
 from ..network._nearest import nearest_candidate
 

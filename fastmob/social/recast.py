@@ -16,7 +16,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core import Locations, Staypoints
-from fastmob.utils._common import _factorize_arrow_values, _with_datetime_column
+from fastmob.utils._grouping import _factorize_arrow_values
+from fastmob.utils._time import _with_datetime_column
 
 
 class RecastClass(IntEnum):

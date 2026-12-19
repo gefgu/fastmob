@@ -17,18 +17,15 @@ from fastmob._core import (
     timestamps_ms_all_valid,
 )
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    TEMPORAL_TRUNCATE_UNITS,
-    _as_arrow,
+from fastmob.utils._arrow import _as_arrow, _float_arrow
+from fastmob.utils._grouping import (
     _build_indexed_user_ranges,
     _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
     _factorize_arrow_values,
-    _float_arrow,
     _uint32_series,
 )
+from fastmob.utils._time import TEMPORAL_TRUNCATE_UNITS, _extract_timestamp_arrow, _extract_timestamps
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 __all__ = [
     "segment",

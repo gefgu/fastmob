@@ -10,7 +10,7 @@ import pyarrow.compute as pc
 
 from fastmob._core import factorize_arrow
 from fastmob._core import interest_network as _interest_network
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._arrow import _as_arrow
 
 if TYPE_CHECKING:
     from fastmob.core.locations_dataframe import Locations

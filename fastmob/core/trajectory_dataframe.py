@@ -8,7 +8,7 @@ import pyarrow as pa
 
 from fastmob.core.base import BaseDataFrame
 from fastmob.measures.individual import jump_lengths
-from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory
+from fastmob.utils._trajectory import _detect_trajectory_columns, _prepare_trajectory
 
 LATITUDE = "lat"
 LONGITUDE = "lng"

@@ -73,7 +73,7 @@ class BaseDataFrame:
         Requires the optional ``fastmob[vis]`` extra.  ``second`` may be another
         Fastmob dataframe wrapper or an eager dataframe with the same column.
         """
-        from fastmob.utils._common import require_optional
+        from fastmob.utils._backend import require_optional
 
         vis = require_optional("fastmob.vis", "vis")
         other = getattr(second, "df", second)
@@ -81,7 +81,7 @@ class BaseDataFrame:
 
     def plot_bar(self, *, category_col, value_col, **kwargs):
         """Build a categorical bar chart from existing columns."""
-        from fastmob.utils._common import require_optional
+        from fastmob.utils._backend import require_optional
 
         return require_optional("fastmob.vis", "vis").bar(
             self.df, category_col=category_col, value_col=value_col, **kwargs
@@ -89,7 +89,7 @@ class BaseDataFrame:
 
     def plot_heatmap(self, *, x_col, y_col, value_col, **kwargs):
         """Build a long-form heatmap from existing columns."""
-        from fastmob.utils._common import require_optional
+        from fastmob.utils._backend import require_optional
 
         return require_optional("fastmob.vis", "vis").heatmap(
             self.df, x_col=x_col, y_col=y_col, value_col=value_col, **kwargs
@@ -97,13 +97,13 @@ class BaseDataFrame:
 
     def plot_scatter(self, *, x_col, y_col, **kwargs):
         """Build a scatter chart from existing columns."""
-        from fastmob.utils._common import require_optional
+        from fastmob.utils._backend import require_optional
 
         return require_optional("fastmob.vis", "vis").scatter(self.df, x_col=x_col, y_col=y_col, **kwargs)
 
     def plot_boxplot(self, *, category_col, value_col, **kwargs):
         """Build a box plot from existing long-form columns."""
-        from fastmob.utils._common import require_optional
+        from fastmob.utils._backend import require_optional
 
         return require_optional("fastmob.vis", "vis").boxplot(
             self.df, category_col=category_col, value_col=value_col, **kwargs

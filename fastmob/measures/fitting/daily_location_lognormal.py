@@ -10,13 +10,9 @@ import narwhals as nw
 from fastmob._core import daily_unique_location_histogram_arrow
 from fastmob.core.locations_dataframe import Locations
 from fastmob.core.staypoints_dataframe import Staypoints
-from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    _detect_required_column,
-    _strip_time_zone,
-    _values_to_list,
-    _with_datetime_column,
-)
+from fastmob.utils._arrow import _values_to_list
+from fastmob.utils._columns import LOCATION_CANDIDATES, _detect_required_column
+from fastmob.utils._time import _strip_time_zone, _with_datetime_column
 
 
 def fit_daily_location_lognormal(

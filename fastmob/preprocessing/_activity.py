@@ -16,7 +16,7 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.utils._common import _with_datetime_column
+from fastmob.utils._time import _with_datetime_column
 
 
 def _as_native_and_wrapper(staypoints: Any) -> tuple[Any, Any]:

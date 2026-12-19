@@ -7,15 +7,11 @@ import narwhals as nw
 from fastmob._core import jump_lengths_indexed, jump_lengths_presorted
 from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _float_arrow,
-    _grouped_arrow_values,
-    _to_native,
-    _with_datetime_column,
-)
+from fastmob.utils._arrow import _as_arrow, _float_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto, _grouped_arrow_values
+from fastmob.utils._time import _with_datetime_column
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 _DISPATCHER = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 

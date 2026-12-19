@@ -20,16 +20,10 @@ import pyarrow.compute as pc
 from fastmob._core import mean_area_volume_arrow as _mean_area_volume_arrow
 from fastmob.core.locations_dataframe import Locations
 from fastmob.core.staypoints_dataframe import Staypoints
-from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
-    _as_arrow,
-    _factorize_arrow_values,
-    _pick_existing_column,
-    _strip_time_zone,
-    _with_datetime_column,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._columns import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES, _pick_existing_column
+from fastmob.utils._grouping import _factorize_arrow_values
+from fastmob.utils._time import _strip_time_zone, _with_datetime_column
 
 _END_TIMESTAMP_CANDIDATES: list[str] = ["end_timestamp", "end_time"]
 

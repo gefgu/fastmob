@@ -14,13 +14,9 @@ from typing import Any
 import narwhals as nw
 
 from fastmob._core import tours_from_trips
-from fastmob.utils._common import (
-    _as_arrow,
-    _factorize_uids_uint32,
-    _list_column_from_offsets,
-    _narwhals_safe_value,
-    _values_to_list,
-)
+from fastmob.utils._arrow import _as_arrow, _list_column_from_offsets, _values_to_list
+from fastmob.utils._backend import _narwhals_safe_value
+from fastmob.utils._grouping import _factorize_uids_uint32
 
 from .base import BaseDataFrame
 

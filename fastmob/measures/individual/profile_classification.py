@@ -15,7 +15,7 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.utils._common import (
+from fastmob.utils._columns import (
     ACTIVITY_CANDIDATES,
     LOCATION_CANDIDATES,
     TIMESTAMP_CANDIDATES,
@@ -89,7 +89,7 @@ def _cluster_and_label(
     import pyarrow as pa
 
     from fastmob._core import cluster_standardized_kmeans_arrow
-    from fastmob.utils._common import _as_arrow
+    from fastmob.utils._arrow import _as_arrow
 
     first = pa.array(_as_arrow(profiles.get_column(_CLUSTER_FEATURES[0])), type=pa.float64())
     second = pa.array(_as_arrow(profiles.get_column(_CLUSTER_FEATURES[1])), type=pa.float64())

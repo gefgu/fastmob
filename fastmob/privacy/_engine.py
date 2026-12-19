@@ -8,12 +8,9 @@ import narwhals as nw
 
 from fastmob._core import privacy_assess_risk
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _factorize_arrow_values,
-)
+from fastmob.utils._grouping import _build_user_ranges_auto, _factorize_arrow_values
+from fastmob.utils._time import _extract_timestamp_arrow
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 _NO_ROW = (1 << 64) - 1
 

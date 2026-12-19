@@ -12,15 +12,11 @@ from fastmob._core import (
 )
 from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
-    _grouped_arrow_values,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto, _grouped_arrow_values
+from fastmob.utils._time import _extract_timestamp_arrow, _extract_timestamps
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 # Kept for the elapsed-time kernel input below and the merge=True output
 # contract shim, matching jump_lengths.py's precedent. Ordering receives the

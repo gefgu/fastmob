@@ -8,12 +8,9 @@ import narwhals as nw
 from fastmob._core import mean_square_displacement_indexed
 from fastmob.core.base import unwrap_native
 from fastmob.core.dispatch import TrajectoryDispatcher
-from fastmob.utils._common import (
-    _build_indexed_user_ranges,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
-)
+from fastmob.utils._grouping import _build_indexed_user_ranges
+from fastmob.utils._time import _extract_timestamp_arrow, _extract_timestamps
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 # TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
 _TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})

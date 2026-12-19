@@ -6,12 +6,10 @@ import narwhals as nw
 
 from fastmob._core import number_of_locations_indexed, number_of_locations_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _to_native,
-)
+from fastmob.utils._arrow import _as_arrow
+from fastmob.utils._backend import _to_native
+from fastmob.utils._grouping import _build_user_ranges_auto
+from fastmob.utils._trajectory import _detect_trajectory_columns
 
 
 def number_of_locations(

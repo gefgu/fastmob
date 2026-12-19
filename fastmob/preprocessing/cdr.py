@@ -10,7 +10,8 @@ from fastmob._core import cdr_approx_travel_minutes as _cdr_approx_travel_minute
 from fastmob._core import cdr_trip_indices as _cdr_trip_indices
 from fastmob._core import cdr_visitation_stays as _cdr_visitation_stays
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _ROW_ORDER_COL, _build_presorted_user_ends
+from fastmob.utils._grouping import _build_presorted_user_ends
+from fastmob.utils._trajectory import _ROW_ORDER_COL
 
 _VISITATION_COLUMNS = [
     "user_id",
