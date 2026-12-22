@@ -20,12 +20,14 @@ import pyarrow.compute as pc
 from fastmob._core import mean_area_volume_arrow as _mean_area_volume_arrow
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.utils._common import (
+    _arrow_series,
     _as_arrow,
     _as_naive_microseconds,
     _detect_visit_columns,
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _present_mask,
     _with_datetime_column,
 )
 
@@ -59,7 +61,8 @@ def _aggregate_mean_area_volume(
 ) -> IntoDataFrame:
     """Run the Rust aggregation on a non-empty visit table and build the result.
 
-    1. Parse both timestamps and keep their local clock time, in microseconds.
+    1. Drop the rows without a timestamp (with a warning) or without an area (null or NaN).
+       Then parse both timestamps and keep their local clock time, in microseconds.
     2. Replace areas and users by codes and aggregate them in Rust.
     3. Map the area codes back, format the time bins and sort by ``(str(area), time_bin)``.
 
@@ -92,6 +95,9 @@ def _aggregate_mean_area_volume(
     ['08:00']
     """
     nw_df = _drop_null_datetimes(nw_df, start_col, end_col)
+    has_area = _present_mask(_as_arrow(nw_df.get_column(area_col)))
+    if not pc.all(has_area, min_count=0).as_py():
+        nw_df = nw_df.filter(_arrow_series(nw_df, "__has_area__", has_area))
     if len(nw_df) == 0:
         return _empty_like(nw_df, ["area", "time_bin", "mean_volume"])
     nw_df = _with_datetime_column(_with_datetime_column(nw_df, start_col), end_col)
@@ -162,6 +168,7 @@ def mean_area_volume(
 
     Notes
     -----
+    - A stay without an area (null or NaN) is left out.
     - A stay where ``start == end`` produces exactly one bin (the floored start).
     - A stay that ends in an earlier 10-minute slot than it starts in produces
       no bins and is silently skipped.
@@ -234,7 +241,7 @@ def build_stvd(
     the two resulting distributions are defined over the same physical places, then compare
     them with ``stvd_emd``.
 
-    1. Validate the staypoints' location IDs against the catalogue.
+    1. Validate the staypoints' location IDs against the catalogue. Staypoints without one are left out.
     2. Aggregate them with `mean_area_volume`, using the location as the area.
     3. Join each location's centroid.
 

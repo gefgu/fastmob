@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import narwhals as nw
 import pandas as pd
+import pyarrow as pa
 import pytest
 from fastmob.core import Locations, Staypoints
 from fastmob.measures.collective.stvd import build_stvd, mean_area_volume
@@ -334,3 +336,51 @@ def test_staypoints_build_stvd_delegates():
     via_method = staypoints.build_stvd(locations)
     via_function = build_stvd(staypoints, locations)
     pd.testing.assert_frame_equal(via_method, via_function)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+@pytest.mark.parametrize("missing", [None, float("nan")])
+def test_mean_area_volume_excludes_visits_without_an_area(backend, missing):
+    visits = _df(
+        area=[1.0, missing, 1.0, missing],
+        user_id=["u1", "u2", "u3", "u4"],
+        start_timestamp=[pd.Timestamp("2020-01-06 08:00")] * 4,
+        end_timestamp=[pd.Timestamp("2020-01-06 08:00")] * 4,
+    )
+    if backend == "polars":
+        pl = pytest.importorskip("polars")
+        visits = pl.DataFrame(visits.to_dict("list"), strict=False)  # keeps NaN a value and None a null
+    elif backend == "pyarrow":
+        visits = pa.table(visits.to_dict("list"))
+
+    result = nw.from_native(mean_area_volume(visits), eager_only=True)
+
+    assert result["area"].to_list() == [1.0]
+    assert result["mean_volume"].to_list() == pytest.approx([2 / 7])
+
+
+def test_mean_area_volume_is_empty_when_no_visit_has_an_area():
+    stay = [pd.Timestamp("2020-01-06 08:00")]
+    visits = _df(area=[None], user_id=["u1"], start_timestamp=stay, end_timestamp=stay)
+
+    result = mean_area_volume(visits)
+
+    assert list(result.columns) == ["area", "time_bin", "mean_volume"]
+    assert len(result) == 0
+
+
+def test_build_stvd_excludes_staypoints_without_a_location():
+    staypoints = _df(
+        uid=["u1", "u2"],
+        location_id=["home", None],
+        lat=[0.0, 0.0],
+        lng=[0.0, 0.0],
+        started_at=[pd.Timestamp("2020-01-06 08:00")] * 2,
+        finished_at=[pd.Timestamp("2020-01-06 08:00")] * 2,
+    )
+    catalogue = Locations(_df(location_id=["home"], center_lat=[0.0], center_lng=[0.0]), scope="global")
+
+    result = build_stvd(staypoints, catalogue)
+
+    assert result["location_id"].tolist() == ["home"]
+    assert result["mean_volume"].tolist() == pytest.approx([1 / 7])
