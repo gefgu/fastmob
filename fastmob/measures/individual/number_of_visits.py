@@ -8,6 +8,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _skip_missing_coordinates,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -28,10 +29,10 @@ def number_of_visits(
     ``number_of_visits`` individual measure.
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
+       Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. Groups the rows by user, in place when they are already grouped with finite coordinates,
        else through an index.
-    3. Counts each user's rows. Through the index, rows with a null latitude or longitude are
-       not counted; a Polars NaN is not a null and is counted.
+    3. Counts each user's rows that have a position.
 
     Parameters
     ----------
@@ -79,6 +80,7 @@ def number_of_visits(
         cast_float_coordinates=True,
         source=traj,
     )
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
     uid_values, indices, ends = _build_user_ranges_auto(
         len(df),

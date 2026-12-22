@@ -268,6 +268,48 @@ def _drop_null_datetimes(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame
     return kept
 
 
+def _skip_missing_coordinates(df: nw.DataFrame, lat_col: str, lng_col: str) -> nw.DataFrame:
+    """Null every missing coordinate, and warn once with the number of rows that lack one.
+
+    This is the one rule for missing coordinates in the location measures: a NaN counts as missing like a null, so
+    that Polars and PyArrow, which keep the two apart, skip the same rows as pandas. The rows stay, so that a user
+    without any position is still reported; the callers and their kernels skip a null coordinate.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Input of a public function.
+    lat_col : str
+        Latitude column.
+    lng_col : str
+        Longitude column.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        ``df`` with NaN coordinates replaced by null.
+
+    Examples
+    --------
+    >>> import narwhals as nw, polars as pl, warnings
+    >>> df = nw.from_native(pl.DataFrame({"lat": [float("nan"), 1.0], "lng": [0.0, 1.0]}), eager_only=True)
+    >>> with warnings.catch_warnings():
+    ...     warnings.simplefilter("ignore")
+    ...     _skip_missing_coordinates(df, "lat", "lng").get_column("lat").to_list()
+    [None, 1.0]
+    """
+    nulled = [
+        nw.when(~nw.col(column).is_nan()).then(nw.col(column)).alias(column)
+        for column in (lat_col, lng_col)
+        if df.schema[column].is_float() and df.get_column(column).is_nan().any()
+    ]
+    df = df.with_columns(*nulled) if nulled else df
+    missing = int((df.get_column(lat_col).is_null() | df.get_column(lng_col).is_null()).sum())
+    if missing:
+        _warn_user(f"Skipped {missing} row(s) with a missing coordinate.")
+    return df
+
+
 def _parsed_datetimes(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
     """Parse the ``columns`` that are not datetimes yet (strings, objects); datetime columns are left untouched.
 

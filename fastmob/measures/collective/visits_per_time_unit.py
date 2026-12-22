@@ -161,7 +161,8 @@ def visits_per_time_unit(
     ``"1D"``, ``"15min"``).  Results are returned using the same dataframe
     backend as the input.
 
-    1. Keep the rows with a datetime and a position.
+    1. Keep the rows with a datetime and a position; rows with a missing (null or NaN) coordinate are skipped, with
+       a warning.
     2. Truncate each datetime to the start of its bin and count the rows per bin.
     3. For a ``freq`` that Narwhals cannot truncate to (for example ``"1W"``), resample with pandas instead,
        which must then be installed.

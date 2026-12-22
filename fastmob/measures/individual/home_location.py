@@ -11,6 +11,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _hour_of_day,
+    _skip_missing_coordinates,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -101,7 +102,7 @@ def home_location(
     bound the nighttime window.
 
     1. Resolves the column names, casts the coordinates to ``Float64`` and takes the local clock
-       hour of each row.
+       hour of each row. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. Groups the rows by user, in place when they are already grouped with finite coordinates,
        else through an index.
     3. Picks each user's most frequent ``(lat, lng)`` pair among the night rows, or among all
@@ -172,6 +173,7 @@ def home_location(
         source=traj,
     )
     df = _drop_null_datetimes(df, datetime_col)
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
     hours = _as_arrow(_hour_of_day(df, datetime_col))
     lats = _as_arrow(df.get_column(lat_col))

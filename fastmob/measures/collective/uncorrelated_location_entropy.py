@@ -33,7 +33,8 @@ def uncorrelated_location_entropy(
     where \\(p(u, l)\\) is the fraction of all visits to \\(l\\) that belong to
     user \\(u\\).  A location is a unique exact ``(lat, lng)`` pair.
 
-    1. Keep the rows with a datetime and a position, and cast the coordinates to ``Float64``.
+    1. Keep the rows with a datetime and a position, and cast the coordinates to ``Float64``. Rows with a missing
+       (null or NaN) coordinate are skipped, with a warning.
     2. Count the visits of each user to each location.
     3. Divide by the location's total to get \\(p(u, l)\\), and sum \\(-p \\log_2 p\\) per location.
 

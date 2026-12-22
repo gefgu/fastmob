@@ -38,8 +38,8 @@ def homes_per_location(
     (see `home_location`) and :math:`U`
     is the set of all individuals.
 
-    1. Infer one home per user with `home_location`.
-    2. Count the users of each distinct home position.
+    1. Infer one home per user with `home_location`, which skips rows with a missing coordinate and warns.
+    2. Count the users of each distinct home position; a user without any position is not counted.
 
     Parameters
     ----------
@@ -135,8 +135,11 @@ def homes_per_location(
             f"Available columns: {homes.columns}."
         )
 
+    # A user without any position has no home to count.
+    has_home = ~(nw.col(home_lat).is_null() | nw.col(home_lat).is_nan())
     return (
         homes.select([home_lat, home_lng])
+        .filter(has_home)
         .group_by([home_lat, home_lng])
         .agg(nw.len().alias("n_homes"))
         .sort("n_homes", descending=True)

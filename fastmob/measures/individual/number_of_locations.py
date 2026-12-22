@@ -8,6 +8,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _skip_missing_coordinates,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -28,6 +29,7 @@ def number_of_locations(
     skmob convention of float equality without spatial clustering.
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
+       Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. Groups the rows by user, in place when they are already grouped with finite coordinates,
        else through an index that skips rows without a valid coordinate.
     3. Counts the distinct coordinate pairs of each user.
@@ -80,6 +82,7 @@ def number_of_locations(
         cast_float_coordinates=True,
         source=traj,
     )
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))

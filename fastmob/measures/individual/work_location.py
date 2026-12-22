@@ -11,6 +11,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _hour_of_day,
+    _skip_missing_coordinates,
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -32,6 +33,7 @@ def work_location(
     """Return each user's most visited place on weekdays during working hours.
 
     1. Checks the hour bounds, resolves the column names and casts the coordinates to ``Float64``.
+       Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. Keeps the rows with ``start_work <= hour < end_work`` (local clock hours, no time-zone
        conversion) on Monday to Friday.
     3. Picks each user's most frequent ``(lat, lng)`` pair among those rows, with the kernel
@@ -94,6 +96,7 @@ def work_location(
         source=traj,
     )
     df = _drop_null_datetimes(df, datetime_col)
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
     df = _with_datetime_column(df, datetime_col)
     hours = _hour_of_day(df, datetime_col)
     weekday = nw.col(datetime_col).dt.weekday()

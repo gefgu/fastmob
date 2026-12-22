@@ -27,7 +27,8 @@ def random_location_entropy(
     distinct users who visited the location.  A location is a unique exact
     ``(lat, lng)`` pair, as in scikit-mobility.
 
-    1. Keep the rows with a datetime and a position, and cast the coordinates to ``Float64``.
+    1. Keep the rows with a datetime and a position, and cast the coordinates to ``Float64``. Rows with a missing
+       (null or NaN) coordinate are skipped, with a warning.
     2. Count the distinct users of each location.
     3. Take the base-2 logarithm of the count.
 

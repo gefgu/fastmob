@@ -8,6 +8,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _skip_missing_coordinates,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
@@ -36,7 +37,7 @@ def uncorrelated_entropy(
     user's total visits.  A location is a unique exact ``(lat, lng)`` pair.
 
     1. Resolves the column names, casts the coordinates to ``Float64`` and indexes the rows by
-       user.
+       user. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. In Rust (``uncorrelated_entropy_indexed``), counts the visits to each location, skipping
        rows without a valid coordinate, and takes the entropy of their shares. A user with one
        location, or none, gets 0.
@@ -99,6 +100,7 @@ def uncorrelated_entropy(
         cast_float_coordinates=True,
         source=traj,
     )
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
     uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col))
     lats = _as_arrow(df.get_column(lat_col))

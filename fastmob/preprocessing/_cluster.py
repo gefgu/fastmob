@@ -12,8 +12,10 @@ from fastmob._core import h3_cluster_labels_arrow as _h3_cluster_labels
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
+    _detect_trajectory_columns,
     _prepare_trajectory,
     _restore_ids,
+    _skip_missing_coordinates,
     _to_arrow_columns,
 )
 from fastmob.utils._user_ranges import _build_presorted_user_ends
@@ -67,7 +69,7 @@ def cluster(
 ) -> IntoDataFrame:
     """Cluster stop locations with H3 cells and connected components.
 
-    1. Drop rows with a missing datetime or coordinate and sort by user and time.
+    1. Drop rows with a missing datetime or coordinate (null or NaN), with a warning, and sort by user and time.
     2. Assign each point to an H3 cell; per user, cells with fewer than ``min_samples`` points are noise.
     3. Join the remaining cells that are neighbours into one cluster.
     4. Number each user's clusters from 0, largest first.
@@ -120,8 +122,11 @@ def cluster(
     resolution = _resolve_resolution(cluster_radius_km, h3_resolution)
 
     source = nw.from_native(unwrap_native(traj), eager_only=True)
+    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+        source, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
+    )
     df, datetime_col, lat_col, lng_col, uid_col = _prepare_trajectory(
-        traj,
+        _skip_missing_coordinates(source, lat_col, lng_col).to_native(),
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,

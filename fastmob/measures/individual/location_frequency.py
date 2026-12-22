@@ -12,6 +12,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _skip_missing_coordinates,
     _take_uid_values,
     _values_to_list,
 )
@@ -57,6 +58,7 @@ def location_frequency(
     :math:`u`'s trajectory.
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
+       Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. Groups the rows by user, in place when they are already grouped with finite coordinates,
        else through an index that skips rows without a valid coordinate.
     3. In Rust, counts the visits to each exact ``(lat, lng)`` pair and orders each user's places
@@ -126,6 +128,7 @@ def location_frequency(
         cast_float_coordinates=True,
         source=traj,
     )
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))

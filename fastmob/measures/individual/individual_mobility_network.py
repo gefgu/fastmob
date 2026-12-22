@@ -16,6 +16,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _skip_missing_coordinates,
     _take_uid_values,
     _timestamp_arrow,
     _with_datetime_column,
@@ -60,7 +61,7 @@ def individual_mobility_network(
     returns the number of times :math:`u` travelled that edge.
 
     1. Resolves the column names, drops rows with a null datetime and casts the coordinates to
-       ``Float64``.
+       ``Float64``. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. Groups the rows by user in time order, in place when they are already stored that way with
        finite coordinates, else through an index that skips rows without a valid coordinate.
     3. In Rust, counts each move between consecutive points; a location is an exact
@@ -122,6 +123,7 @@ def individual_mobility_network(
         source=traj,
     )
     df = _drop_null_datetimes(_with_datetime_column(df, datetime_col), datetime_col)
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))

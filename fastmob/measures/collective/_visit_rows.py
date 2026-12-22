@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _detect_trajectory_columns, _drop_null_datetimes, _with_datetime_column
+from fastmob.utils._common import (
+    _detect_trajectory_columns,
+    _drop_null_datetimes,
+    _skip_missing_coordinates,
+    _with_datetime_column,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -30,7 +35,8 @@ def _visit_rows(
     2. Select the datetime, latitude, longitude and (with ``keep_uid``) uid columns, so that the rest of a wide
        input is not processed.
     3. Ensure the datetime column has a datetime dtype.
-    4. Drop rows with a null datetime, latitude or longitude; a null uid is kept.
+    4. Drop rows with a null datetime or a missing (null or NaN) latitude or longitude, with a warning; a null uid
+       is kept.
 
     Unlike `_prepare_trajectory`, this neither sorts nor casts the coordinates, and it takes no column names from
     a ``TrajDataFrame``.
@@ -77,5 +83,6 @@ def _visit_rows(
     )
     columns = [datetime_col, lat_col, lng_col] + ([uid_col] if keep_uid and uid_col is not None else [])
     df = _with_datetime_column(df.select(columns), datetime_col)
-    df = _drop_null_datetimes(df, datetime_col).drop_nulls(subset=[lat_col, lng_col])
+    df = _skip_missing_coordinates(_drop_null_datetimes(df, datetime_col), lat_col, lng_col)
+    df = df.drop_nulls(subset=[lat_col, lng_col])
     return df, datetime_col, lat_col, lng_col, uid_col

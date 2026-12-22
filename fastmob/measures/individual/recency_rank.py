@@ -9,6 +9,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _skip_missing_coordinates,
     _timestamp_arrow,
     _with_datetime_column,
 )
@@ -32,6 +33,7 @@ def recency_rank(
     so on.
 
     1. Resolves the column names, casts the coordinates to ``Float64`` and parses the datetimes.
+       Rows with a missing (null or NaN) coordinate are skipped, with a warning.
     2. Groups the rows by user in time order, in place when they are already stored that way with
        finite coordinates, else through an index.
     3. In Rust, reads each user's rows from the latest and numbers each new exact ``(lat, lng)``
@@ -88,6 +90,7 @@ def recency_rank(
         source=traj,
     )
     df = _drop_null_datetimes(df, datetime_col)
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
     df = _with_datetime_column(df, datetime_col)
 
     lats = _as_arrow(df.get_column(lat_col))
