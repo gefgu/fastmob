@@ -22,7 +22,7 @@ from fastmob.core import Locations, TrajDataFrame
 from fastmob.utils._common import _present_mask
 
 from ._outputs import _trajectory_frame
-from ._validation import require_model_locations, require_positive_finite
+from ._validation import epoch_seconds, require_model_locations, require_positive_finite
 from .gravity import Gravity
 from .markov_diary_generator import MarkovDiaryGenerator
 
@@ -216,9 +216,9 @@ class EPR:
         Parameters
         ----------
         start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
+            Start time of the simulation. A naive one is read as UTC.
         end_date : pandas.Timestamp or datetime
-            End time of the simulation.
+            End time of the simulation. A naive one is read as UTC.
         spatial_tessellation : Locations
             Global catalogue of the places agents can visit.
         gravity_singly : Gravity or None, optional
@@ -295,8 +295,8 @@ class EPR:
             float(self._beta),
             float(self._tau),
             float(self._min_wait_time),
-            int(start_date.timestamp()),
-            int(end_date.timestamp()),
+            epoch_seconds(start_date),
+            epoch_seconds(end_date),
             *self._gravity_kernel_args(),
             int(n_agents),
             None if random_state is None else int(random_state),
@@ -772,9 +772,9 @@ class Ditras(EPR):
         Parameters
         ----------
         start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
+            Start time of the simulation. A naive one is read as UTC.
         end_date : pandas.Timestamp or datetime
-            End time of the simulation.
+            End time of the simulation. A naive one is read as UTC.
         spatial_tessellation : Locations
             Global catalogue of the places agents can visit.
         gravity_singly : Gravity or None, optional
@@ -845,8 +845,8 @@ class Ditras(EPR):
         self._trajectories_ = []
         backend = self._load_locations(spatial_tessellation, relevance_column)
 
-        start_ts = int(start_date.timestamp())
-        end_ts = int(end_date.timestamp())
+        start_ts = epoch_seconds(start_date)
+        end_ts = epoch_seconds(end_date)
         slots_per_day = getattr(self._diary_generator, "_slots_per_day", 24)
         slot_seconds = 86400 // slots_per_day
         total_slots = (end_ts - start_ts) // slot_seconds

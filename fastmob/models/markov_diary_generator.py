@@ -12,6 +12,8 @@ from fastmob import _core
 from fastmob.constants import DATETIME, UID
 from fastmob.utils._common import _as_arrow
 
+from ._validation import epoch_seconds
+
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
 
@@ -172,7 +174,7 @@ class MarkovDiaryGenerator:
             ``granularity_minutes=60``; e.g. 96 slots = one day at 15-min
             granularity).
         start_date : pandas.Timestamp or datetime
-            Starting timestamp for the diary.
+            Starting timestamp for the diary. A naive one is read as UTC.
         random_state : int or None, optional
             Random seed for reproducibility. The default is ``None``.
 
@@ -197,7 +199,7 @@ class MarkovDiaryGenerator:
         """
         # An unfitted generator passes None, for which Rust builds a stay-at-home chain.
         seed = int(random_state) if random_state is not None else secrets.randbits(31)
-        start_ts = int(start_date.timestamp())
+        start_ts = epoch_seconds(start_date)
         ts_arr, locs_arr, starts, ends = _core.markov_diary_batch_generate_arrow(
             self._cdf_matrix_flat, diary_length, start_ts, 1, seed, self._slots_per_day
         )

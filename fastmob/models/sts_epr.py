@@ -14,7 +14,7 @@ from fastmob.core import Locations, TrajDataFrame
 
 from ._outputs import _trajectory_frame
 from ._social import _build_social_graph
-from ._validation import require_model_locations
+from ._validation import epoch_seconds, require_model_locations
 from .markov_diary_generator import MarkovDiaryGenerator
 
 
@@ -167,9 +167,9 @@ class STS_epr:
         Parameters
         ----------
         start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
+            Start time of the simulation. A naive one is read as UTC.
         end_date : pandas.Timestamp or datetime
-            End time of the simulation.
+            End time of the simulation. A naive one is read as UTC.
         spatial_tessellation : Locations
             Global catalogue of at least 3 locations with a relevance column.
         diary_generator : MarkovDiaryGenerator
@@ -281,8 +281,8 @@ class STS_epr:
         else:
             flat_distances = pa.array([], type=pa.float64())
 
-        start_ts = int(start_date.timestamp())
-        end_ts = int(end_date.timestamp())
+        start_ts = epoch_seconds(start_date)
+        end_ts = epoch_seconds(end_date)
         slots_per_day = getattr(diary_generator, "_slots_per_day", 24)
         total_slots = (end_ts - start_ts) // (86400 // slots_per_day)
         indipendency_window_s = int(indipendency_window * 3600)

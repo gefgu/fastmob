@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from fastmob.core import Locations
@@ -24,6 +25,20 @@ def require_positive_finite(name: str, value: object) -> float:
     if not math.isfinite(number) or number <= 0:
         raise ValueError(f"Argument '{name}' must be a finite number > 0, got {value!r}.")
     return number
+
+
+def epoch_seconds(moment: datetime) -> int:
+    """Return ``moment`` as seconds since the Unix epoch, reading a naive datetime as UTC.
+
+    ``datetime.timestamp()`` reads a naive one in the machine's time zone, while the models write their output
+    times as naive UTC.
+
+    >>> epoch_seconds(datetime(1970, 1, 2))
+    86400
+    """
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int(moment.timestamp())
 
 
 def require_model_locations(locations: Locations) -> ModelLocations:

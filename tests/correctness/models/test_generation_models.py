@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import datetime
 import importlib
 import sys
+import time
 
 import numpy as np
 import pandas as pd
@@ -701,3 +703,42 @@ def test_geosim_move_choices_do_not_depend_on_waiting_times():
     assert len(first) == n_agents
     assert 0.45 < explored.mean() < 0.55
     assert waits_h[explored].mean() == pytest.approx(waits_h[~explored].mean(), abs=0.5)
+
+
+@pytest.mark.parametrize("model", ["markov_diary", "epr", "ditras", "geosim", "sts_epr"])
+def test_generators_read_naive_datetimes_as_utc(model, monkeypatch):
+    """A naive ``datetime.datetime`` was read in the machine's time zone, which shifted the whole output."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("cannot change the process time zone on this platform")
+    monkeypatch.setenv("TZ", "Etc/GMT+5")
+    time.tzset()
+    try:
+        # Naive on purpose.
+        start, end = datetime.datetime(2020, 1, 1), datetime.datetime(2020, 1, 3)  # noqa: DTZ001
+        locations = _locations(_tessellation(3))
+        if model == "markov_diary":
+            diary = MarkovDiaryGenerator().generate(24, start, random_state=0)
+            times = diary["datetime"].to_pylist()
+        else:
+            if model == "epr":
+                result = DensityEPR().generate(start, end, locations, n_agents=2, random_state=0)
+            elif model == "ditras":
+                result = Ditras(MarkovDiaryGenerator()).generate(start, end, locations, n_agents=2, random_state=0)
+            elif model == "geosim":
+                result = GeoSim().generate(start, end, locations, n_agents=2, random_state=0)
+            else:
+                result = STS_epr().generate(
+                    start,
+                    end,
+                    locations,
+                    _fitted_diary_generator(),
+                    n_agents=2,
+                    random_state=0,
+                    relevance_column="relevance",
+                )
+            times = list(result["datetime"])
+        assert min(times) == start
+        assert max(times) <= end
+    finally:
+        monkeypatch.undo()
+        time.tzset()

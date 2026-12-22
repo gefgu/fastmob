@@ -8,7 +8,7 @@ from fastmob.core import Locations, TrajDataFrame
 
 from ._outputs import _trajectory_frame
 from ._social import _build_social_graph
-from ._validation import require_model_locations, require_positive_finite
+from ._validation import epoch_seconds, require_model_locations, require_positive_finite
 
 
 class GeoSim:
@@ -168,9 +168,9 @@ class GeoSim:
         Parameters
         ----------
         start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
+            Start time of the simulation. A naive one is read as UTC.
         end_date : pandas.Timestamp or datetime
-            End time of the simulation.
+            End time of the simulation. A naive one is read as UTC.
         spatial_tessellation : Locations
             Global catalogue of at least 2 locations.
         social_graph : ``"random"`` or list of (uid, uid) tuples, optional
@@ -234,8 +234,8 @@ class GeoSim:
         lats = prepared.latitudes
         lngs = prepared.longitudes
 
-        start_ts = int(start_date.timestamp())
-        end_ts = int(end_date.timestamp())
+        start_ts = epoch_seconds(start_date)
+        end_ts = epoch_seconds(end_date)
         indipendency_window_s = int(indipendency_window * 3600)
         dt_update_s = int(dt_update_mobSim * 3600)
         seed = int(random_state) if random_state is not None else None
