@@ -3,8 +3,9 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::utils::{as_u32_array, ranges_from_ends};
+use crate::utils::{arrow_values, as_u32_array, ranges_from_ends};
 
+/// Location diversity of each user's visit sequence.
 #[pyfunction]
 pub fn diversity_users(
     py: Python<'_>,
@@ -12,9 +13,8 @@ pub fn diversity_users(
     ends: ArrowPyArray,
 ) -> PyResult<Vec<f64>> {
     let location_ids = as_u32_array(location_ids, "location_ids")?;
-    let n_location_ids = location_ids.len();
-    let location_ids = location_ids.values().to_vec();
-    let ranges = ranges_from_ends(ends, n_location_ids)?;
-    let result = py.detach(move || core_diversity_users(location_ids, ranges));
-    result.map_err(PyValueError::new_err)
+    let ranges = ranges_from_ends(ends, location_ids.len())?;
+    let location_ids = arrow_values(&location_ids).to_vec();
+    py.detach(move || core_diversity_users(location_ids, ranges))
+        .map_err(PyValueError::new_err)
 }

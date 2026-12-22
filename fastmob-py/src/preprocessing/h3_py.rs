@@ -1,28 +1,23 @@
-use arrow_array::Array;
 use fastmob_core::preprocessing::h3::{
     INVALID_CELL, batch_cells_to_latlng, batch_latlng_to_cells, batch_latlng_to_h3_centered,
 };
 use geo::{LineString, Polygon};
+use h3o::CellIndex;
 use h3o::geom::TilerBuilder;
-use h3o::{CellIndex, Resolution};
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_u64_values, arrow_valid_rows, arrow_values, as_nullable_f64_array, as_nullable_u64_array,
-    f64_results_into_arrow_nullable, u64_results_into_arrow_nullable,
+    arrow_valid_rows, arrow_values, as_nullable_f64_array, as_nullable_u64_array,
+    f64_results_into_arrow_nullable, h3_resolution, u64_results_into_arrow_nullable,
 };
 
-fn resolve_resolution(resolution: u8) -> PyResult<Resolution> {
-    Resolution::try_from(resolution).map_err(|_| {
-        PyValueError::new_err(format!(
-            "H3 resolution must be between 0 and 15, got {resolution}"
-        ))
-    })
-}
+/// How resolution errors name the argument.
+const RESOLUTION_NAME: &str = "H3 resolution";
 
+/// A polygon from its `(lng, lat)` rings, the exterior one first.
 fn polygon_from_rings(rings: Vec<Vec<(f64, f64)>>) -> Result<Polygon<f64>, String> {
     let mut rings = rings.into_iter();
     let exterior = rings
@@ -43,18 +38,17 @@ fn polygon_from_rings(rings: Vec<Vec<(f64, f64)>>) -> Result<Polygon<f64>, Strin
     Ok(Polygon::new(LineString::from(exterior), interiors))
 }
 
-/// Cover GeoJSON-style polygons with H3 cells using Rust ``h3o``.
+/// H3 cells covering a multipolygon, sorted and without duplicates.
 ///
-/// ``polygons`` is a multipolygon-shaped list: polygons, rings, then
-/// ``(longitude, latitude)`` coordinate pairs. Keeping the interchange shape
-/// free of GeoPandas/Shapely types lets the GIL be released for the H3 work.
+/// `polygons` is a list of polygons, each a list of rings of `(longitude, latitude)` pairs.
+/// Plain lists keep it free of GeoPandas/Shapely types, so the GIL can be released.
 #[pyfunction]
 pub fn h3_polygons_to_cells(
     py: Python<'_>,
     polygons: Vec<Vec<Vec<(f64, f64)>>>,
     resolution: u8,
 ) -> PyResult<Vec<u64>> {
-    let resolution = resolve_resolution(resolution)?;
+    let resolution = h3_resolution(resolution, RESOLUTION_NAME)?;
     let result: Result<Vec<u64>, String> = py.detach(|| {
         let mut tiler = TilerBuilder::new(resolution).build();
         for polygon in polygons {
@@ -70,7 +64,7 @@ pub fn h3_polygons_to_cells(
     result.map_err(PyValueError::new_err)
 }
 
-/// Return one ``(longitude, latitude)`` ring per H3 cell using Rust ``h3o``.
+/// The closed `(longitude, latitude)` boundary ring of each H3 cell.
 #[pyfunction]
 pub fn h3_cells_to_boundaries(py: Python<'_>, cells: Vec<u64>) -> PyResult<Vec<Vec<(f64, f64)>>> {
     let result: Result<Vec<Vec<(f64, f64)>>, String> = py.detach(|| {
@@ -93,15 +87,15 @@ pub fn h3_cells_to_boundaries(py: Python<'_>, cells: Vec<u64>) -> PyResult<Vec<V
     result.map_err(PyValueError::new_err)
 }
 
+/// Centre `(latitudes, longitudes)` of each H3 cell; null for a null or invalid cell.
 #[pyfunction]
 pub fn h3_to_latlng_arrow(
     py: Python<'_>,
     cells: ArrowPyArray,
 ) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let cells = as_nullable_u64_array(cells, "cells")?;
-    let values = arrow_u64_values(&cells);
-    let valid_rows: Option<Vec<bool>> =
-        (cells.null_count() > 0).then(|| (0..cells.len()).map(|idx| cells.is_valid(idx)).collect());
+    let values = arrow_values(&cells);
+    let valid_rows = arrow_valid_rows(&[&cells]);
     let (lats, lngs) = py.detach(|| batch_cells_to_latlng(values, valid_rows.as_deref()));
     Ok((
         f64_results_into_arrow_nullable(lats),
@@ -109,6 +103,7 @@ pub fn h3_to_latlng_arrow(
     ))
 }
 
+/// H3 cell of each point, for NumPy arrays.
 #[pyfunction]
 pub fn latlng_to_h3_numpy<'py>(
     py: Python<'py>,
@@ -116,7 +111,7 @@ pub fn latlng_to_h3_numpy<'py>(
     longitudes: PyReadonlyArray1<'py, f64>,
     resolution: u8,
 ) -> PyResult<Bound<'py, PyArray1<u64>>> {
-    let resolution = resolve_resolution(resolution)?;
+    let resolution = h3_resolution(resolution, RESOLUTION_NAME)?;
     let lats = latitudes.as_slice()?;
     let lngs = longitudes.as_slice()?;
 
@@ -125,6 +120,7 @@ pub fn latlng_to_h3_numpy<'py>(
     Ok(PyArray1::from_vec(py, cells))
 }
 
+/// H3 cell of each point; null where the point has none.
 #[pyfunction]
 pub fn latlng_to_h3_arrow(
     py: Python<'_>,
@@ -132,7 +128,7 @@ pub fn latlng_to_h3_arrow(
     longitudes: ArrowPyArray,
     resolution: u8,
 ) -> PyResult<ArrowPyArray> {
-    let resolution = resolve_resolution(resolution)?;
+    let resolution = h3_resolution(resolution, RESOLUTION_NAME)?;
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
 
@@ -145,9 +141,8 @@ pub fn latlng_to_h3_arrow(
     Ok(u64_results_into_arrow_nullable(cells, INVALID_CELL))
 }
 
-/// Convert `(lat, lng)` pairs directly to `(cell, center_lat, center_lng)` in
-/// one pass, for callers that need both instead of chaining
-/// [`latlng_to_h3_arrow`] and [`h3_to_latlng_arrow`].
+/// `(cells, center_latitudes, center_longitudes)` of each point in one pass, instead of
+/// chaining [`latlng_to_h3_arrow`] and [`h3_to_latlng_arrow`].
 #[pyfunction]
 pub fn latlng_to_h3_centered_arrow(
     py: Python<'_>,
@@ -155,7 +150,7 @@ pub fn latlng_to_h3_centered_arrow(
     longitudes: ArrowPyArray,
     resolution: u8,
 ) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
-    let resolution = resolve_resolution(resolution)?;
+    let resolution = h3_resolution(resolution, RESOLUTION_NAME)?;
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
 

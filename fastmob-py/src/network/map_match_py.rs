@@ -1,17 +1,15 @@
-use std::sync::Arc;
-
-use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, StringArray};
+use arrow_array::{Array, Float64Array, Int64Array, StringArray};
 use fastmob_core::utils::validate_indexed_ends;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::PyArray;
+use pyo3_arrow::PyArray as ArrowPyArray;
 use rustc_hash::FxHashMap;
 
 use super::map_match::{Fix, Match, MatchSettings, Segment, match_users};
 use super::road_graph_py::RoadNetworkHandle;
 use crate::utils::{
-    ArrowUsizeArrayExt, arrow_i64_values, arrow_values, as_complete_f64_array, as_i64_array,
-    as_nullable_f64_array,
+    ArrowIndexArrayExt, arrow_values, as_complete_f64_array, as_i64_array, as_nullable_f64_array,
+    into_arrow,
 };
 
 /// Join the edge list with the node coordinates. Edges that name an unknown node are left out.
@@ -84,37 +82,32 @@ fn gps_fixes(lat: &Float64Array, lng: &Float64Array, time_s: &Float64Array) -> P
         .collect())
 }
 
-fn into_arrow(array: impl Array + 'static) -> PyArray {
-    PyArray::from_array_ref(Arc::new(array) as ArrayRef)
-}
-
 /// Map-match the fixes of many users on a prepared road network. See [`super::map_match`].
 ///
 /// `ends` splits the rows by user; `indices` lists the row numbers grouped that way, or is `None` when the rows
 /// already are. Returns `edge_from`, `edge_to`, `fraction`, `lat`, `lng`, `distance_m`, `status` and `score`,
 /// one value per fix and null (status `"unmatched"`) where a fix has no candidate segment.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn match_trajectories(
     py: Python<'_>,
     network: PyRef<'_, RoadNetworkHandle>,
-    edge_from: PyArray,
-    edge_to: PyArray,
-    edge_length_m: PyArray,
-    node_ids: PyArray,
-    node_lat: PyArray,
-    node_lng: PyArray,
-    latitudes: PyArray,
-    longitudes: PyArray,
-    times_s: PyArray,
-    indices: Option<PyArray>,
-    ends: PyArray,
+    edge_from: ArrowPyArray,
+    edge_to: ArrowPyArray,
+    edge_length_m: ArrowPyArray,
+    node_ids: ArrowPyArray,
+    node_lat: ArrowPyArray,
+    node_lng: ArrowPyArray,
+    latitudes: ArrowPyArray,
+    longitudes: ArrowPyArray,
+    times_s: ArrowPyArray,
+    indices: Option<ArrowPyArray>,
+    ends: ArrowPyArray,
     candidate_radius_m: f64,
     max_candidates: usize,
     gps_sigma_m: f64,
     gap_seconds: f64,
     max_speed_mps: f64,
-) -> PyResult<[PyArray; 8]> {
+) -> PyResult<[ArrowPyArray; 8]> {
     let edge_from = as_i64_array(edge_from, "edge_from")?;
     let edge_to = as_i64_array(edge_to, "edge_to")?;
     let edge_length_m = as_complete_f64_array(edge_length_m, "edge_length_m")?;
@@ -139,10 +132,10 @@ pub fn match_trajectories(
     let rows = indices.unwrap_or_else(|| (0..n_rows).collect());
     validate_indexed_ends(n_rows, &rows, &ends).map_err(PyValueError::new_err)?;
     let segments = road_segments(
-        arrow_i64_values(&edge_from),
-        arrow_i64_values(&edge_to),
+        arrow_values(&edge_from),
+        arrow_values(&edge_to),
         arrow_values(&edge_length_m),
-        arrow_i64_values(&node_ids),
+        arrow_values(&node_ids),
         arrow_values(&node_lat),
         arrow_values(&node_lng),
     )?;

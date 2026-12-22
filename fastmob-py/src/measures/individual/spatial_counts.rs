@@ -1,4 +1,3 @@
-use crate::utils::ArrowUsizeArrayExt;
 use fastmob_core::measures::individual::spatial_counts::{
     number_of_locations_from_ends_impl, number_of_locations_indexed_impl,
     number_of_visits_from_ends_impl, number_of_visits_indexed_impl,
@@ -9,37 +8,32 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::adapters::trajectory::{run_indexed_coordinate_arrow, run_presorted_coordinate_arrow};
-use crate::utils::u64_results_into_arrow;
+use crate::utils::{ArrowIndexArrayExt, u64_results_into_arrow};
 
-fn arrow_u64_output(py: Python<'_>, values: Vec<u64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, u64_results_into_arrow(values))?.into_any())
-}
-
+/// Number of records of each user, from the group ends alone.
 #[pyfunction]
 pub fn number_of_visits_presorted<'py>(
     py: Python<'py>,
     n_values: usize,
-    ends: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
 ) -> PyResult<Bound<'py, PyArray1<u64>>> {
     Ok(number_of_visits_from_ends_impl(n_values, &ends.as_slice()?)
         .map_err(PyValueError::new_err)?
         .into_pyarray(py))
 }
 
+/// [`number_of_visits_presorted`] for rows reached through `indices`, skipping rows where
+/// `valid_rows` is false.
 #[pyfunction]
 #[pyo3(signature = (n_values, indices, ends, valid_rows = None))]
 pub fn number_of_visits_indexed<'py>(
     py: Python<'py>,
     n_values: usize,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
     valid_rows: Option<PyReadonlyArray1<'py, bool>>,
 ) -> PyResult<Bound<'py, PyArray1<u64>>> {
-    let valid_slice: Option<&[bool]> = if let Some(ref v) = valid_rows {
-        Some(v.as_slice()?)
-    } else {
-        None
-    };
+    let valid_slice = valid_rows.as_ref().map(|v| v.as_slice()).transpose()?;
     let indices = indices.as_slice()?;
     let ends = ends.as_slice()?;
     Ok(
@@ -49,29 +43,31 @@ pub fn number_of_visits_indexed<'py>(
     )
 }
 
+/// Number of distinct `(lat, lng)` locations of each user. Each user's rows are contiguous.
 #[pyfunction]
-pub fn number_of_locations_presorted<'py>(
-    py: Python<'py>,
+pub fn number_of_locations_presorted(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
+    ends: ArrowPyArray,
+) -> PyResult<ArrowPyArray> {
     let values =
         run_presorted_coordinate_arrow(py, latitudes, longitudes, ends, |coords, ends| {
             number_of_locations_from_ends_impl(coords.latitudes, coords.longitudes, ends)
         })?
         .map_err(PyValueError::new_err)?;
-    arrow_u64_output(py, values)
+    Ok(u64_results_into_arrow(values))
 }
 
+/// [`number_of_locations_presorted`] for rows reached through `indices`.
 #[pyfunction]
-pub fn number_of_locations_indexed<'py>(
-    py: Python<'py>,
+pub fn number_of_locations_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
+) -> PyResult<ArrowPyArray> {
     let values = run_indexed_coordinate_arrow(py, latitudes, longitudes, indices, ends, |view| {
         number_of_locations_indexed_impl(
             view.coordinates.latitudes,
@@ -82,5 +78,5 @@ pub fn number_of_locations_indexed<'py>(
         )
     })?
     .map_err(PyValueError::new_err)?;
-    arrow_u64_output(py, values)
+    Ok(u64_results_into_arrow(values))
 }

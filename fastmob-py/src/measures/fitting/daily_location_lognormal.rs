@@ -4,24 +4,18 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::{measures::individual::factorization::factorize_array, utils::u64_results_into_arrow};
+use crate::measures::individual::factorization::factorize_array;
+use crate::utils::{MICROSECONDS_PER_DAY, as_nullable_timestamp_us_array, u64_results_into_arrow};
 
-fn timestamp_days(array: ArrowPyArray) -> PyResult<(TimestampMicrosecondArray, Vec<i64>)> {
-    let (array, _) = array.into_inner();
-    let timestamps = array
-        .as_any()
-        .downcast_ref::<TimestampMicrosecondArray>()
-        .cloned()
-        .ok_or_else(|| {
-            PyValueError::new_err("expected timestamp[us] Arrow array for timestamps")
-        })?;
-    let days = (0..timestamps.len())
-        .map(|index| timestamps.value(index).div_euclid(86_400_000_000))
-        .collect();
-    Ok((timestamps, days))
+fn days_since_epoch(timestamps: &TimestampMicrosecondArray) -> Vec<i64> {
+    (0..timestamps.len())
+        .map(|index| timestamps.value(index).div_euclid(MICROSECONDS_PER_DAY))
+        .collect()
 }
 
-/// Build the daily distinct-location histogram from Arrow columns.
+/// Histogram of the number of distinct locations a user visits in a day.
+///
+/// Returns `(daily_location_counts, frequencies)`; rows with a null are skipped.
 #[pyfunction]
 pub fn daily_unique_location_histogram_arrow(
     py: Python<'_>,
@@ -31,7 +25,8 @@ pub fn daily_unique_location_histogram_arrow(
 ) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let (user_ids, _) = user_ids.into_inner();
     let (location_ids, _) = location_ids.into_inner();
-    let (timestamps, days) = timestamp_days(timestamps)?;
+    let timestamps = as_nullable_timestamp_us_array(timestamps, "timestamps")?;
+    let days = days_since_epoch(&timestamps);
     let (counts, frequencies) = py
         .detach(|| {
             let (user_codes, _) = factorize_array(user_ids.as_ref(), false)?;

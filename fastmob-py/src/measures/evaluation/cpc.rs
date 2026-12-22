@@ -1,10 +1,19 @@
-use arrow_array::{Array, Float64Array, UInt32Array, UInt64Array};
+//! Common part of commuters (CPC) and of links (CPL) between two OD matrices.
+//!
+//! Each matrix is three sparse columns: origin, destination and an optional flow weight.
+
+use arrow_array::{Array, ArrowPrimitiveType, Float64Array, PrimitiveArray};
+use fastmob_core::measures::evaluation::cpc::{
+    EdgeCounts, common_part_of_commuters_distance as core_cpc_distance,
+    common_part_of_commuters_from_counts, common_part_of_links_from_counts, sparse_edge_counts,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::PyArray;
+use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{as_nullable_u32_array, as_nullable_u64_array};
 
+/// The flow column of a matrix; without one every row counts once.
 enum Weights {
     Values(Float64Array),
     Ones,
@@ -33,7 +42,7 @@ impl Weights {
     }
 }
 
-fn weights(array: Option<PyArray>, name: &str) -> PyResult<Weights> {
+fn weights(array: Option<ArrowPyArray>, name: &str) -> PyResult<Weights> {
     let Some(array) = array else {
         return Ok(Weights::Ones);
     };
@@ -46,232 +55,174 @@ fn weights(array: Option<PyArray>, name: &str) -> PyResult<Weights> {
         .ok_or_else(|| PyValueError::new_err(format!("{name} must be an Arrow float64 array")))
 }
 
-fn encoded_rows_u32<'a>(
-    origin: &'a UInt32Array,
-    destination: &'a UInt32Array,
-    weights: &'a Weights,
-) -> impl Iterator<Item = (Option<u32>, Option<u32>, f64)> + 'a {
-    (0..origin.len()).map(move |index| {
-        (
-            origin.is_valid(index).then(|| origin.value(index)),
-            destination
-                .is_valid(index)
-                .then(|| destination.value(index)),
-            weights.value(index),
-        )
-    })
+/// One OD matrix with ids of type `T`.
+struct OdColumns<T: ArrowPrimitiveType> {
+    origin: PrimitiveArray<T>,
+    destination: PrimitiveArray<T>,
+    weight: Weights,
 }
 
-fn encoded_rows_u64<'a>(
-    origin: &'a UInt64Array,
-    destination: &'a UInt64Array,
-    weights: &'a Weights,
-) -> impl Iterator<Item = (Option<u64>, Option<u64>, f64)> + 'a {
-    (0..origin.len()).map(move |index| {
-        (
-            origin.is_valid(index).then(|| origin.value(index)),
-            destination
-                .is_valid(index)
-                .then(|| destination.value(index)),
-            weights.value(index),
-        )
-    })
-}
-
-fn check_equal_lengths(
-    origin_a: &UInt32Array,
-    destination_a: &UInt32Array,
-    weight_a: &Weights,
-    origin_b: &UInt32Array,
-    destination_b: &UInt32Array,
-    weight_b: &Weights,
-) -> PyResult<()> {
-    for (origin, destination, weight, name) in [
-        (origin_a, destination_a, weight_a, "a"),
-        (origin_b, destination_b, weight_b, "b"),
-    ] {
-        if origin.len() != destination.len()
-            || weight.len().is_some_and(|length| origin.len() != length)
-        {
+impl<T> OdColumns<T>
+where
+    T: ArrowPrimitiveType,
+    T::Native: std::hash::Hash + Eq,
+{
+    fn check_lengths(&self, name: &str) -> PyResult<()> {
+        let length = self.origin.len();
+        if length != self.destination.len() || self.weight.len().is_some_and(|w| length != w) {
             return Err(PyValueError::new_err(format!(
                 "origin_{name}, destination_{name}, and weight_{name} must have equal lengths"
             )));
         }
+        Ok(())
     }
-    Ok(())
+
+    /// Flow per edge and the total flow.
+    fn edge_counts(&self) -> PyResult<(EdgeCounts<T::Native>, f64)> {
+        let rows = (0..self.origin.len()).map(|index| {
+            (
+                self.origin
+                    .is_valid(index)
+                    .then(|| self.origin.value(index)),
+                self.destination
+                    .is_valid(index)
+                    .then(|| self.destination.value(index)),
+                self.weight.value(index),
+            )
+        });
+        sparse_edge_counts(rows).map_err(PyValueError::new_err)
+    }
 }
 
-fn check_equal_lengths_u64(
-    origin_a: &UInt64Array,
-    destination_a: &UInt64Array,
-    weight_a: &Weights,
-    origin_b: &UInt64Array,
-    destination_b: &UInt64Array,
-    weight_b: &Weights,
-) -> PyResult<()> {
-    for (origin, destination, weight, name) in [
-        (origin_a, destination_a, weight_a, "a"),
-        (origin_b, destination_b, weight_b, "b"),
-    ] {
-        if origin.len() != destination.len()
-            || weight.len().is_some_and(|length| origin.len() != length)
-        {
-            return Err(PyValueError::new_err(format!(
-                "origin_{name}, destination_{name}, and weight_{name} must have equal lengths"
-            )));
-        }
-    }
-    Ok(())
+/// Downcast the columns of both matrices, `a` then `b`, ids before weights.
+fn od_pair<T: ArrowPrimitiveType>(
+    ids: [ArrowPyArray; 4],
+    weight_a: Option<ArrowPyArray>,
+    weight_b: Option<ArrowPyArray>,
+    as_ids: fn(ArrowPyArray, &str) -> PyResult<PrimitiveArray<T>>,
+) -> PyResult<(OdColumns<T>, OdColumns<T>)> {
+    let [origin_a, destination_a, origin_b, destination_b] = ids;
+    let origin_a = as_ids(origin_a, "origin_a")?;
+    let destination_a = as_ids(destination_a, "destination_a")?;
+    let origin_b = as_ids(origin_b, "origin_b")?;
+    let destination_b = as_ids(destination_b, "destination_b")?;
+    let a = OdColumns {
+        origin: origin_a,
+        destination: destination_a,
+        weight: weights(weight_a, "weight_a")?,
+    };
+    let b = OdColumns {
+        origin: origin_b,
+        destination: destination_b,
+        weight: weights(weight_b, "weight_b")?,
+    };
+    Ok((a, b))
 }
 
-/// Compute CPC from pre-factorized sparse Arrow OD columns.
+fn commuters<T>((a, b): (OdColumns<T>, OdColumns<T>)) -> PyResult<f64>
+where
+    T: ArrowPrimitiveType,
+    T::Native: std::hash::Hash + Eq,
+{
+    a.check_lengths("a")?;
+    b.check_lengths("b")?;
+    let (counts_a, total_a) = a.edge_counts()?;
+    let (counts_b, total_b) = b.edge_counts()?;
+    Ok(common_part_of_commuters_from_counts(
+        counts_a, total_a, counts_b, total_b,
+    ))
+}
+
+/// Unlike [`commuters`], this does not check that the columns have equal lengths.
+fn links<T>((a, b): (OdColumns<T>, OdColumns<T>)) -> PyResult<f64>
+where
+    T: ArrowPrimitiveType,
+    T::Native: std::hash::Hash + Eq,
+{
+    let (counts_a, _) = a.edge_counts()?;
+    let (counts_b, _) = b.edge_counts()?;
+    Ok(common_part_of_links_from_counts(&counts_a, &counts_b))
+}
+
+/// CPC of two OD matrices whose ids were factorized to shared `uint32` codes.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn common_part_of_commuters(
-    origin_a: PyArray,
-    destination_a: PyArray,
-    weight_a: Option<PyArray>,
-    origin_b: PyArray,
-    destination_b: PyArray,
-    weight_b: Option<PyArray>,
+    origin_a: ArrowPyArray,
+    destination_a: ArrowPyArray,
+    weight_a: Option<ArrowPyArray>,
+    origin_b: ArrowPyArray,
+    destination_b: ArrowPyArray,
+    weight_b: Option<ArrowPyArray>,
 ) -> PyResult<f64> {
-    let origin_a = as_nullable_u32_array(origin_a, "origin_a")?;
-    let destination_a = as_nullable_u32_array(destination_a, "destination_a")?;
-    let origin_b = as_nullable_u32_array(origin_b, "origin_b")?;
-    let destination_b = as_nullable_u32_array(destination_b, "destination_b")?;
-    let weight_a = weights(weight_a, "weight_a")?;
-    let weight_b = weights(weight_b, "weight_b")?;
-    check_equal_lengths(
-        &origin_a,
-        &destination_a,
-        &weight_a,
-        &origin_b,
-        &destination_b,
-        &weight_b,
-    )?;
-    let (counts_a, total_a) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u32(&origin_a, &destination_a, &weight_a),
-    )
-    .map_err(PyValueError::new_err)?;
-    let (counts_b, total_b) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u32(&origin_b, &destination_b, &weight_b),
-    )
-    .map_err(PyValueError::new_err)?;
-    Ok(
-        fastmob_core::measures::evaluation::cpc::common_part_of_commuters_from_counts(
-            counts_a, total_a, counts_b, total_b,
-        ),
-    )
+    commuters(od_pair(
+        [origin_a, destination_a, origin_b, destination_b],
+        weight_a,
+        weight_b,
+        as_nullable_u32_array,
+    )?)
 }
 
-/// Compute CPC directly from already-numeric (e.g. H3 cell id) sparse Arrow OD
-/// columns, skipping the joint-factorization step: equality among integers is
-/// already well-defined, so the origin/destination values can be hashed as-is.
+/// [`common_part_of_commuters`] for ids that are already `uint64` (such as H3 cells), so
+/// no factorization is needed.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn common_part_of_commuters_u64(
-    origin_a: PyArray,
-    destination_a: PyArray,
-    weight_a: Option<PyArray>,
-    origin_b: PyArray,
-    destination_b: PyArray,
-    weight_b: Option<PyArray>,
+    origin_a: ArrowPyArray,
+    destination_a: ArrowPyArray,
+    weight_a: Option<ArrowPyArray>,
+    origin_b: ArrowPyArray,
+    destination_b: ArrowPyArray,
+    weight_b: Option<ArrowPyArray>,
 ) -> PyResult<f64> {
-    let origin_a = as_nullable_u64_array(origin_a, "origin_a")?;
-    let destination_a = as_nullable_u64_array(destination_a, "destination_a")?;
-    let origin_b = as_nullable_u64_array(origin_b, "origin_b")?;
-    let destination_b = as_nullable_u64_array(destination_b, "destination_b")?;
-    let weight_a = weights(weight_a, "weight_a")?;
-    let weight_b = weights(weight_b, "weight_b")?;
-    check_equal_lengths_u64(
-        &origin_a,
-        &destination_a,
-        &weight_a,
-        &origin_b,
-        &destination_b,
-        &weight_b,
-    )?;
-    let (counts_a, total_a) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u64(&origin_a, &destination_a, &weight_a),
-    )
-    .map_err(PyValueError::new_err)?;
-    let (counts_b, total_b) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u64(&origin_b, &destination_b, &weight_b),
-    )
-    .map_err(PyValueError::new_err)?;
-    Ok(
-        fastmob_core::measures::evaluation::cpc::common_part_of_commuters_from_counts(
-            counts_a, total_a, counts_b, total_b,
-        ),
-    )
+    commuters(od_pair(
+        [origin_a, destination_a, origin_b, destination_b],
+        weight_a,
+        weight_b,
+        as_nullable_u64_array,
+    )?)
 }
 
+/// Common part of links: CPC on which edges exist, ignoring how much flows on them.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn common_part_of_links(
-    origin_a: PyArray,
-    destination_a: PyArray,
-    weight_a: Option<PyArray>,
-    origin_b: PyArray,
-    destination_b: PyArray,
-    weight_b: Option<PyArray>,
+    origin_a: ArrowPyArray,
+    destination_a: ArrowPyArray,
+    weight_a: Option<ArrowPyArray>,
+    origin_b: ArrowPyArray,
+    destination_b: ArrowPyArray,
+    weight_b: Option<ArrowPyArray>,
 ) -> PyResult<f64> {
-    let origin_a = as_nullable_u32_array(origin_a, "origin_a")?;
-    let destination_a = as_nullable_u32_array(destination_a, "destination_a")?;
-    let origin_b = as_nullable_u32_array(origin_b, "origin_b")?;
-    let destination_b = as_nullable_u32_array(destination_b, "destination_b")?;
-    let weight_a = weights(weight_a, "weight_a")?;
-    let weight_b = weights(weight_b, "weight_b")?;
-    let (counts_a, _) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u32(&origin_a, &destination_a, &weight_a),
-    )
-    .map_err(PyValueError::new_err)?;
-    let (counts_b, _) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u32(&origin_b, &destination_b, &weight_b),
-    )
-    .map_err(PyValueError::new_err)?;
-    Ok(
-        fastmob_core::measures::evaluation::cpc::common_part_of_links_from_counts(
-            &counts_a, &counts_b,
-        ),
-    )
+    links(od_pair(
+        [origin_a, destination_a, origin_b, destination_b],
+        weight_a,
+        weight_b,
+        as_nullable_u32_array,
+    )?)
 }
 
-/// Numeric-id counterpart of [`common_part_of_links`]; see
-/// [`common_part_of_commuters_u64`] for why factorization can be skipped.
+/// [`common_part_of_links`] for `uint64` ids.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn common_part_of_links_u64(
-    origin_a: PyArray,
-    destination_a: PyArray,
-    weight_a: Option<PyArray>,
-    origin_b: PyArray,
-    destination_b: PyArray,
-    weight_b: Option<PyArray>,
+    origin_a: ArrowPyArray,
+    destination_a: ArrowPyArray,
+    weight_a: Option<ArrowPyArray>,
+    origin_b: ArrowPyArray,
+    destination_b: ArrowPyArray,
+    weight_b: Option<ArrowPyArray>,
 ) -> PyResult<f64> {
-    let origin_a = as_nullable_u64_array(origin_a, "origin_a")?;
-    let destination_a = as_nullable_u64_array(destination_a, "destination_a")?;
-    let origin_b = as_nullable_u64_array(origin_b, "origin_b")?;
-    let destination_b = as_nullable_u64_array(destination_b, "destination_b")?;
-    let weight_a = weights(weight_a, "weight_a")?;
-    let weight_b = weights(weight_b, "weight_b")?;
-    let (counts_a, _) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u64(&origin_a, &destination_a, &weight_a),
-    )
-    .map_err(PyValueError::new_err)?;
-    let (counts_b, _) = fastmob_core::measures::evaluation::cpc::sparse_edge_counts(
-        encoded_rows_u64(&origin_b, &destination_b, &weight_b),
-    )
-    .map_err(PyValueError::new_err)?;
-    Ok(
-        fastmob_core::measures::evaluation::cpc::common_part_of_links_from_counts(
-            &counts_a, &counts_b,
-        ),
-    )
+    links(od_pair(
+        [origin_a, destination_a, origin_b, destination_b],
+        weight_a,
+        weight_b,
+        as_nullable_u64_array,
+    )?)
 }
 
+/// CPC of two aligned distance distributions.
 #[pyfunction]
-pub fn common_part_of_commuters_distance(values_a: PyArray, values_b: PyArray) -> PyResult<f64> {
+pub fn common_part_of_commuters_distance(
+    values_a: ArrowPyArray,
+    values_b: ArrowPyArray,
+) -> PyResult<f64> {
     let (a, _) = values_a.into_inner();
     let (b, _) = values_b.into_inner();
     let a = a
@@ -282,10 +233,5 @@ pub fn common_part_of_commuters_distance(values_a: PyArray, values_b: PyArray) -
         .as_any()
         .downcast_ref::<Float64Array>()
         .ok_or_else(|| PyValueError::new_err("values_b must be float64"))?;
-    Ok(
-        fastmob_core::measures::evaluation::cpc::common_part_of_commuters_distance(
-            a.values(),
-            b.values(),
-        ),
-    )
+    Ok(core_cpc_distance(a.values(), b.values()))
 }

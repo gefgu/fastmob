@@ -4,13 +4,16 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
+use super::{AgentPoints, agent_points_into_arrow};
 use crate::utils::{
-    arrow_i32_values, arrow_i64_values, arrow_values, as_complete_f64_array, as_f64_array,
-    as_i32_array, as_i64_array, f64_results_into_arrow, i64_results_into_arrow,
+    arrow_values, as_complete_f64_array, as_f64_array, as_i32_array, as_i64_array,
+    clamped_usize_values,
 };
 
+/// STS-EPR: [GeoSim](super::geosim) with agents that follow their Markov diaries.
+///
+/// Returns `(agent_ids, latitudes, longitudes, timestamps)`.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
     latitudes, longitudes, relevances, distances,
     neighbor_starts, neighbors,
@@ -53,24 +56,14 @@ pub fn model_sts_epr_simulate_agents<'py>(
     let lngs = longitudes.as_slice()?;
     let rels = relevances.as_slice()?;
     let dists = distances.as_slice()?;
-    let ns_raw = neighbor_starts.as_slice()?;
-    let nb_raw = neighbors.as_slice()?;
-    let dt_raw = diary_timestamps.as_slice()?;
-    let da_raw = diary_abs_locs.as_slice()?;
-    let ds_raw = diary_starts.as_slice()?;
-    let de_raw = diary_ends.as_slice()?;
-
-    let ns: Vec<usize> = ns_raw.iter().map(|&v| v.max(0) as usize).collect();
-    let nb: Vec<usize> = nb_raw.iter().map(|&v| v.max(0) as usize).collect();
-    let ds: Vec<usize> = ds_raw.iter().map(|&v| v.max(0) as usize).collect();
-    let de: Vec<usize> = de_raw.iter().map(|&v| v.max(0) as usize).collect();
-
-    let sl_buf: Vec<usize>;
-    let sl: Option<&[usize]> = match &starting_locs {
-        Some(v) => {
-            sl_buf = v.as_slice()?.iter().map(|&x| x.max(0) as usize).collect();
-            Some(&sl_buf)
-        }
+    let neighbor_starts = clamped_usize_values(neighbor_starts.as_slice()?);
+    let neighbors = clamped_usize_values(neighbors.as_slice()?);
+    let diary_timestamps = diary_timestamps.as_slice()?;
+    let diary_locations = diary_abs_locs.as_slice()?;
+    let diary_starts = clamped_usize_values(diary_starts.as_slice()?);
+    let diary_ends = clamped_usize_values(diary_ends.as_slice()?);
+    let starting_locs = match &starting_locs {
+        Some(values) => Some(clamped_usize_values(values.as_slice()?)),
         None => None,
     };
 
@@ -79,12 +72,12 @@ pub fn model_sts_epr_simulate_agents<'py>(
         lngs,
         rels,
         dists,
-        &ns,
-        &nb,
-        dt_raw,
-        da_raw,
-        &ds,
-        &de,
+        &neighbor_starts,
+        &neighbors,
+        diary_timestamps,
+        diary_locations,
+        &diary_starts,
+        &diary_ends,
         rho,
         gamma,
         alpha,
@@ -94,7 +87,7 @@ pub fn model_sts_epr_simulate_agents<'py>(
         dt_update_mob_sim_s,
         n_agents,
         master_seed,
-        sl,
+        starting_locs.as_deref(),
         starting_locs_mode_relevance,
     )
     .map_err(PyValueError::new_err)?;
@@ -107,8 +100,8 @@ pub fn model_sts_epr_simulate_agents<'py>(
     ))
 }
 
+/// [`model_sts_epr_simulate_agents`] for Arrow columns.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
     latitudes, longitudes, relevances, distances,
     neighbor_starts, neighbors,
@@ -118,8 +111,7 @@ pub fn model_sts_epr_simulate_agents<'py>(
     n_agents, master_seed=None, starting_locs=None,
     starting_locs_mode_relevance=false
 ))]
-pub fn model_sts_epr_simulate_agents_arrow<'py>(
-    py: Python<'py>,
+pub fn model_sts_epr_simulate_agents_arrow(
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     relevances: ArrowPyArray,
@@ -141,7 +133,7 @@ pub fn model_sts_epr_simulate_agents_arrow<'py>(
     master_seed: Option<u64>,
     starting_locs: Option<ArrowPyArray>,
     starting_locs_mode_relevance: bool,
-) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
+) -> PyResult<AgentPoints> {
     let lats = as_f64_array(latitudes, "latitudes")?;
     let lngs = as_f64_array(longitudes, "longitudes")?;
     let relevances = as_complete_f64_array(relevances, "relevances")?;
@@ -152,31 +144,16 @@ pub fn model_sts_epr_simulate_agents_arrow<'py>(
     let diary_locations = as_i32_array(diary_abs_locs, "diary_abs_locs")?;
     let diary_starts = as_i64_array(diary_starts, "diary_starts")?;
     let diary_ends = as_i64_array(diary_ends, "diary_ends")?;
-    let starts: Vec<usize> = arrow_i64_values(&neighbor_starts)
-        .iter()
-        .map(|&v| v.max(0) as usize)
-        .collect();
-    let neighbors: Vec<usize> = arrow_i64_values(&neighbors)
-        .iter()
-        .map(|&v| v.max(0) as usize)
-        .collect();
-    let diary_starts: Vec<usize> = arrow_i64_values(&diary_starts)
-        .iter()
-        .map(|&v| v.max(0) as usize)
-        .collect();
-    let diary_ends: Vec<usize> = arrow_i64_values(&diary_ends)
-        .iter()
-        .map(|&v| v.max(0) as usize)
-        .collect();
+    let starts = clamped_usize_values(arrow_values(&neighbor_starts));
+    let neighbors = clamped_usize_values(arrow_values(&neighbors));
+    let diary_starts = clamped_usize_values(arrow_values(&diary_starts));
+    let diary_ends = clamped_usize_values(arrow_values(&diary_ends));
     let starting_locs = starting_locs
         .map(|values| as_i64_array(values, "starting_locs"))
         .transpose()?;
-    let starting_locs: Option<Vec<usize>> = starting_locs.as_ref().map(|array| {
-        arrow_i64_values(array)
-            .iter()
-            .map(|&v| v.max(0) as usize)
-            .collect()
-    });
+    let starting_locs = starting_locs
+        .as_ref()
+        .map(|array| clamped_usize_values(arrow_values(array)));
     let (agents, out_lats, out_lngs, timestamps) = simulate_sts_epr_impl(
         arrow_values(&lats),
         arrow_values(&lngs),
@@ -184,8 +161,8 @@ pub fn model_sts_epr_simulate_agents_arrow<'py>(
         arrow_values(&distances),
         &starts,
         &neighbors,
-        arrow_i64_values(&diary_timestamps),
-        arrow_i32_values(&diary_locations),
+        arrow_values(&diary_timestamps),
+        arrow_values(&diary_locations),
         &diary_starts,
         &diary_ends,
         rho,
@@ -201,10 +178,7 @@ pub fn model_sts_epr_simulate_agents_arrow<'py>(
         starting_locs_mode_relevance,
     )
     .map_err(PyValueError::new_err)?;
-    Ok((
-        Py::new(py, i64_results_into_arrow(agents))?.into_any(),
-        Py::new(py, f64_results_into_arrow(out_lats))?.into_any(),
-        Py::new(py, f64_results_into_arrow(out_lngs))?.into_any(),
-        Py::new(py, i64_results_into_arrow(timestamps))?.into_any(),
+    Ok(agent_points_into_arrow(
+        agents, out_lats, out_lngs, timestamps,
     ))
 }

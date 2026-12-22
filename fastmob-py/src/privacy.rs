@@ -1,96 +1,62 @@
-use crate::utils::ArrowUsizeArrayExt;
 use fastmob_core::preprocessing::h3::{INVALID_CELL, batch_latlng_to_cells};
-use fastmob_core::privacy::{AttackKind, privacy_assess_risk_impl};
-use h3o::Resolution;
+use fastmob_core::privacy::{AttackKind, PrivacyRiskResult, privacy_assess_risk_impl};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_u32_values, arrow_u64_values, arrow_valid_rows, arrow_values, as_nullable_f64_array,
-    as_u32_array, as_u64_array,
+    ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_nullable_f64_array, as_u32_array,
+    as_u64_array, h3_resolution as parse_h3_resolution,
 };
 
+/// The result of [`privacy_assess_risk`]; every attribute is a PyArrow array.
 #[pyclass(name = "PrivacyRiskResult")]
-pub struct PyPrivacyRiskResult {
-    user_indices: Vec<usize>,
-    risks: Vec<f64>,
-    force_lats: Vec<f64>,
-    force_lngs: Vec<f64>,
-    row_indices: Vec<usize>,
-    force_user_indices: Vec<usize>,
-    instances: Vec<usize>,
-    elems: Vec<usize>,
-    probs: Vec<f64>,
-}
-
-impl From<fastmob_core::privacy::PrivacyRiskResult> for PyPrivacyRiskResult {
-    fn from(result: fastmob_core::privacy::PrivacyRiskResult) -> Self {
-        Self {
-            user_indices: result.user_indices,
-            risks: result.risks,
-            force_lats: result.force_lats,
-            force_lngs: result.force_lngs,
-            row_indices: result.row_indices,
-            force_user_indices: result.force_user_indices,
-            instances: result.instances,
-            elems: result.elems,
-            probs: result.probs,
-        }
-    }
-}
+pub struct PyPrivacyRiskResult(PrivacyRiskResult);
 
 #[pymethods]
 impl PyPrivacyRiskResult {
     #[getter]
     fn user_indices(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_usize_array(py, &self.user_indices)
+        pyarrow_array(py, self.0.user_indices.clone())
     }
     #[getter]
     fn risks(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_f64_array(py, &self.risks)
+        pyarrow_array(py, self.0.risks.clone())
     }
     #[getter]
     fn force_lats(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_f64_array(py, &self.force_lats)
+        pyarrow_array(py, self.0.force_lats.clone())
     }
     #[getter]
     fn force_lngs(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_f64_array(py, &self.force_lngs)
+        pyarrow_array(py, self.0.force_lngs.clone())
     }
     #[getter]
     fn row_indices(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_usize_array(py, &self.row_indices)
+        pyarrow_array(py, self.0.row_indices.clone())
     }
     #[getter]
     fn force_user_indices(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_usize_array(py, &self.force_user_indices)
+        pyarrow_array(py, self.0.force_user_indices.clone())
     }
     #[getter]
     fn instances(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_usize_array(py, &self.instances)
+        pyarrow_array(py, self.0.instances.clone())
     }
     #[getter]
     fn elems(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_usize_array(py, &self.elems)
+        pyarrow_array(py, self.0.elems.clone())
     }
     #[getter]
     fn probs(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        arrow_f64_array(py, &self.probs)
+        pyarrow_array(py, self.0.probs.clone())
     }
 }
 
-fn arrow_usize_array(py: Python<'_>, values: &[usize]) -> PyResult<Py<PyAny>> {
+fn pyarrow_array<'py>(py: Python<'py>, values: impl IntoPyObject<'py>) -> PyResult<Py<PyAny>> {
     PyModule::import(py, "pyarrow")?
         .getattr("array")?
-        .call1((values.to_vec(),))
-        .map(Bound::unbind)
-}
-
-fn arrow_f64_array(py: Python<'_>, values: &[f64]) -> PyResult<Py<PyAny>> {
-    PyModule::import(py, "pyarrow")?
-        .getattr("array")?
-        .call1((values.to_vec(),))
+        .call1((values,))
         .map(Bound::unbind)
 }
 
@@ -98,27 +64,21 @@ fn attack_kind(name: &str) -> PyResult<AttackKind> {
     AttackKind::try_from(name).map_err(PyValueError::new_err)
 }
 
-fn resolve_resolution(resolution: u8) -> PyResult<Resolution> {
-    Resolution::try_from(resolution).map_err(|_| {
-        PyValueError::new_err(format!(
-            "h3_resolution must be between 0 and 15, got {resolution}"
-        ))
-    })
-}
-
+/// Re-identification risk of each target user under a background-knowledge attack.
+///
+/// Locations are `location_ids` when given, otherwise H3 cells at `h3_resolution`.
 #[pyfunction]
 #[pyo3(signature = (latitudes, longitudes, ends, target_user_indices, attack, knowledge_length, time_keys=None, indices=None, tolerance=0.0, force_instances=false, h3_resolution=12, location_ids=None))]
-#[allow(clippy::too_many_arguments)]
-pub fn privacy_assess_risk<'py>(
-    py: Python<'py>,
+pub fn privacy_assess_risk(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
-    target_user_indices: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
+    target_user_indices: ArrowPyArray,
     attack: &str,
     knowledge_length: usize,
     time_keys: Option<ArrowPyArray>,
-    indices: Option<pyo3_arrow::PyArray>,
+    indices: Option<ArrowPyArray>,
     tolerance: f64,
     force_instances: bool,
     h3_resolution: u8,
@@ -127,7 +87,7 @@ pub fn privacy_assess_risk<'py>(
     let time_keys = time_keys
         .map(|values| as_u32_array(values, "time_keys"))
         .transpose()?;
-    let time_keys_slice = time_keys.as_ref().map(arrow_u32_values);
+    let time_keys_slice = time_keys.as_ref().map(arrow_values);
     let indices = match indices.as_ref() {
         Some(values) => Some(values.as_slice()?),
         None => None,
@@ -147,24 +107,19 @@ pub fn privacy_assess_risk<'py>(
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
+    let row_is_valid = |row: usize| valid_rows.as_ref().is_none_or(|rows| rows[row]);
     let (location_ids, h3_valid_rows) = if let Some(ids) = provided_location_ids {
-        let cells = arrow_u64_values(&ids).to_vec();
-        let valid = cells
-            .iter()
-            .enumerate()
-            .map(|(idx, _)| valid_rows.as_ref().is_none_or(|rows| rows[idx]))
-            .collect();
+        let cells = arrow_values(&ids).to_vec();
+        let valid = (0..cells.len()).map(row_is_valid).collect();
         (cells, valid)
     } else {
-        let resolution = resolve_resolution(h3_resolution)?;
+        let resolution = parse_h3_resolution(h3_resolution, "h3_resolution")?;
         py.detach(|| {
             let cells = batch_latlng_to_cells(lats, lngs, resolution, valid_rows.as_deref());
             let valid: Vec<bool> = cells
                 .iter()
                 .enumerate()
-                .map(|(idx, &cell)| {
-                    cell != INVALID_CELL && valid_rows.as_ref().is_none_or(|rows| rows[idx])
-                })
+                .map(|(row, &cell)| cell != INVALID_CELL && row_is_valid(row))
                 .collect();
             (cells, valid)
         })
@@ -184,5 +139,5 @@ pub fn privacy_assess_risk<'py>(
         &location_ids,
     )
     .map_err(PyValueError::new_err)?;
-    Py::new(py, PyPrivacyRiskResult::from(result))
+    Py::new(py, PyPrivacyRiskResult(result))
 }

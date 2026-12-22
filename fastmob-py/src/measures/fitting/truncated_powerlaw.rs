@@ -3,8 +3,9 @@ use numpy::PyReadonlyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-/// Fit a truncated power-law to positive values via a parallel Rust grid
-/// search. Returns `((c, r0, beta, kappa), x_bin_centers, y_bin_densities)`.
+/// Fit a truncated power law to positive values by grid search.
+///
+/// Returns `((c, r0, beta, kappa), x_bin_centers, y_bin_densities)`.
 #[pyfunction]
 pub fn fit_truncated_powerlaw_grid(
     py: Python<'_>,

@@ -3,13 +3,16 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
+use super::{AgentPoints, agent_points_into_arrow};
 use crate::utils::{
-    arrow_i32_values, arrow_i64_values, arrow_values, as_complete_f64_array, as_f64_array,
-    as_i32_array, as_i64_array, f64_results_into_arrow, i64_results_into_arrow,
+    arrow_values, as_complete_f64_array, as_f64_array, as_i32_array, as_i64_array,
+    clamped_usize_values,
 };
 
+/// DITRAS: agents that follow their Markov diaries, choosing places by gravity.
+///
+/// Returns `(agent_ids, latitudes, longitudes, timestamps)`.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
     latitudes, longitudes, relevances,
     diary_timestamps, diary_abs_locs, diary_starts, diary_ends,
@@ -17,8 +20,7 @@ use crate::utils::{
     rho, gamma, start_ts, end_ts,
     n_agents, master_seed=None, starting_locs=None
 ))]
-pub fn model_ditras_simulate_agents_arrow<'py>(
-    py: Python<'py>,
+pub fn model_ditras_simulate_agents_arrow(
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     relevances: ArrowPyArray,
@@ -37,7 +39,7 @@ pub fn model_ditras_simulate_agents_arrow<'py>(
     n_agents: usize,
     master_seed: Option<u64>,
     starting_locs: Option<ArrowPyArray>,
-) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
+) -> PyResult<AgentPoints> {
     let lats = as_f64_array(latitudes, "latitudes")?;
     let lngs = as_f64_array(longitudes, "longitudes")?;
     let rels = as_complete_f64_array(relevances, "relevances")?;
@@ -45,29 +47,20 @@ pub fn model_ditras_simulate_agents_arrow<'py>(
     let locations = as_i32_array(diary_abs_locs, "diary_abs_locs")?;
     let starts = as_i64_array(diary_starts, "diary_starts")?;
     let ends = as_i64_array(diary_ends, "diary_ends")?;
-    let starts: Vec<usize> = arrow_i64_values(&starts)
-        .iter()
-        .map(|&v| v.max(0) as usize)
-        .collect();
-    let ends: Vec<usize> = arrow_i64_values(&ends)
-        .iter()
-        .map(|&v| v.max(0) as usize)
-        .collect();
+    let starts = clamped_usize_values(arrow_values(&starts));
+    let ends = clamped_usize_values(arrow_values(&ends));
     let start_locations = starting_locs
         .map(|values| as_i64_array(values, "starting_locs"))
         .transpose()?;
-    let start_locations: Option<Vec<usize>> = start_locations.as_ref().map(|array| {
-        arrow_i64_values(array)
-            .iter()
-            .map(|&v| v.max(0) as usize)
-            .collect()
-    });
+    let start_locations = start_locations
+        .as_ref()
+        .map(|array| clamped_usize_values(arrow_values(array)));
     let (agents, out_lats, out_lngs, out_ts) = simulate_ditras_agents_impl(
         arrow_values(&lats),
         arrow_values(&lngs),
         arrow_values(&rels),
-        arrow_i64_values(&timestamps),
-        arrow_i32_values(&locations),
+        arrow_values(&timestamps),
+        arrow_values(&locations),
         &starts,
         &ends,
         deterrence_type,
@@ -83,10 +76,5 @@ pub fn model_ditras_simulate_agents_arrow<'py>(
         start_locations.as_deref(),
     )
     .map_err(PyValueError::new_err)?;
-    Ok((
-        Py::new(py, i64_results_into_arrow(agents))?.into_any(),
-        Py::new(py, f64_results_into_arrow(out_lats))?.into_any(),
-        Py::new(py, f64_results_into_arrow(out_lngs))?.into_any(),
-        Py::new(py, i64_results_into_arrow(out_ts))?.into_any(),
-    ))
+    Ok(agent_points_into_arrow(agents, out_lats, out_lngs, out_ts))
 }

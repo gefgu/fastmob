@@ -8,33 +8,32 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use crate::adapters::trajectory::{run_indexed_coordinate_arrow, run_presorted_coordinate_arrow};
 use crate::utils::f64_results_into_arrow;
 
-type PyRogResult<'py> = (Py<PyAny>, Bound<'py, PyArray1<bool>>);
+/// `(radius_km, is_valid)`, one value per user.
+type PyRogResult<'py> = (ArrowPyArray, Bound<'py, PyArray1<bool>>);
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
-
+/// Radius of gyration of each user's points (km). Each user's rows are contiguous.
 #[pyfunction]
 pub fn radius_of_gyration_presorted<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
 ) -> PyResult<PyRogResult<'py>> {
     let (values, validity) =
         run_presorted_coordinate_arrow(py, latitudes, longitudes, ends, |coords, ends| {
             radius_of_gyration_presorted_impl(coords.latitudes, coords.longitudes, ends)
         })?;
-    Ok((arrow_f64_output(py, values)?, validity.into_pyarray(py)))
+    Ok((f64_results_into_arrow(values), validity.into_pyarray(py)))
 }
 
+/// [`radius_of_gyration_presorted`] for rows reached through `indices`.
 #[pyfunction]
 pub fn radius_of_gyration_indexed<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
 ) -> PyResult<PyRogResult<'py>> {
     let (values, validity) =
         run_indexed_coordinate_arrow(py, latitudes, longitudes, indices, ends, |view| {
@@ -46,5 +45,5 @@ pub fn radius_of_gyration_indexed<'py>(
                 view.valid_rows,
             )
         })?;
-    Ok((arrow_f64_output(py, values)?, validity.into_pyarray(py)))
+    Ok((f64_results_into_arrow(values), validity.into_pyarray(py)))
 }

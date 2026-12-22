@@ -2,52 +2,44 @@ use fastmob_core::hierarchy::trips::{
     ToursResult, TriplegLengthsResult, TripsResult, tours_from_trips_impl,
     tripleg_lengths_attributed_impl, trips_from_timeline_impl,
 };
-use numpy::IntoPyArray;
+use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_bool_values, arrow_i64_values, arrow_u8_values, arrow_u32_values, arrow_values,
-    as_bool_array, as_complete_f64_array, as_i64_array, as_u8_array, as_u32_array,
-    f64_results_into_arrow, i64_results_into_arrow, u32_results_into_arrow,
+    arrow_bool_values, arrow_values, as_bool_array, as_complete_f64_array, as_i64_array,
+    as_u8_array, as_u32_array, f64_results_into_arrow, i64_results_into_arrow,
+    u32_results_into_arrow, u64_from_usize,
 };
 
-type TriplegLengthsPyResult = (Py<PyAny>, Py<PyAny>, Py<PyAny>);
+/// `(uid_codes, segment_ids, lengths_km)`, one row per tripleg.
+type TriplegLengthsPyResult = (ArrowPyArray, ArrowPyArray, ArrowPyArray);
+
+/// `(uid_codes, started_at_us, finished_at_us, origin_staypoint_ids,
+/// destination_staypoint_ids, tripleg_offsets, tripleg_ids)`.
 type TripsPyResult<'py> = (
-    Py<PyAny>,
-    Py<PyAny>,
-    Py<PyAny>,
-    Py<PyAny>,
-    Py<PyAny>,
-    Bound<'py, numpy::PyArray1<u64>>,
-    Py<PyAny>,
+    ArrowPyArray,
+    ArrowPyArray,
+    ArrowPyArray,
+    ArrowPyArray,
+    ArrowPyArray,
+    Bound<'py, PyArray1<u64>>,
+    ArrowPyArray,
 );
+
+/// `(uid_codes, started_at_us, finished_at_us, location_ids, journey_offsets,
+/// journey_trip_ids)`.
 type ToursPyResult<'py> = (
-    Py<PyAny>,
-    Py<PyAny>,
-    Py<PyAny>,
-    Py<PyAny>,
-    Bound<'py, numpy::PyArray1<u64>>,
-    Py<PyAny>,
+    ArrowPyArray,
+    ArrowPyArray,
+    ArrowPyArray,
+    ArrowPyArray,
+    Bound<'py, PyArray1<u64>>,
+    ArrowPyArray,
 );
 
-fn arrow_u32_output(py: Python<'_>, values: Vec<u32>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, u32_results_into_arrow(values))?.into_any())
-}
-
-fn arrow_i64_output(py: Python<'_>, values: Vec<i64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, i64_results_into_arrow(values))?.into_any())
-}
-
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
-
-fn u64_offsets(values: Vec<usize>) -> Vec<u64> {
-    values.into_iter().map(|value| value as u64).collect()
-}
-
+/// Length of every tripleg, from its positionfixes.
 #[pyfunction]
 pub fn tripleg_lengths_attributed(
     py: Python<'_>,
@@ -66,8 +58,8 @@ pub fn tripleg_lengths_attributed(
     let result: TriplegLengthsResult = py
         .detach(|| {
             tripleg_lengths_attributed_impl(
-                arrow_u32_values(&uid_codes),
-                arrow_i64_values(&segment_ids),
+                arrow_values(&uid_codes),
+                arrow_values(&segment_ids),
                 &is_stop_values,
                 arrow_values(&latitudes),
                 arrow_values(&longitudes),
@@ -75,24 +67,25 @@ pub fn tripleg_lengths_attributed(
         })
         .map_err(PyValueError::new_err)?;
     Ok((
-        arrow_u32_output(py, result.uid_codes)?,
-        arrow_i64_output(py, result.segment_ids)?,
-        arrow_f64_output(py, result.lengths_km)?,
+        u32_results_into_arrow(result.uid_codes),
+        i64_results_into_arrow(result.segment_ids),
+        f64_results_into_arrow(result.lengths_km),
     ))
 }
 
-fn trips_output_arrow<'py>(py: Python<'py>, result: TripsResult) -> PyResult<TripsPyResult<'py>> {
-    Ok((
-        arrow_u32_output(py, result.uid_codes)?,
-        arrow_i64_output(py, result.started_at_us)?,
-        arrow_i64_output(py, result.finished_at_us)?,
-        arrow_i64_output(py, result.origin_staypoint_ids)?,
-        arrow_i64_output(py, result.destination_staypoint_ids)?,
-        u64_offsets(result.tripleg_offsets).into_pyarray(py),
-        arrow_i64_output(py, result.tripleg_ids)?,
-    ))
+fn trips_into_py(py: Python<'_>, result: TripsResult) -> TripsPyResult<'_> {
+    (
+        u32_results_into_arrow(result.uid_codes),
+        i64_results_into_arrow(result.started_at_us),
+        i64_results_into_arrow(result.finished_at_us),
+        i64_results_into_arrow(result.origin_staypoint_ids),
+        i64_results_into_arrow(result.destination_staypoint_ids),
+        u64_from_usize(result.tripleg_offsets).into_pyarray(py),
+        i64_results_into_arrow(result.tripleg_ids),
+    )
 }
 
+/// Group each user's timeline of staypoints and triplegs into trips between activities.
 #[pyfunction]
 pub fn trips_from_timeline<'py>(
     py: Python<'py>,
@@ -115,30 +108,31 @@ pub fn trips_from_timeline<'py>(
     let result = py
         .detach(|| {
             trips_from_timeline_impl(
-                arrow_u32_values(&uid_codes),
-                arrow_u8_values(&kind_codes),
+                arrow_values(&uid_codes),
+                arrow_values(&kind_codes),
                 &activity_values,
-                arrow_i64_values(&staypoint_ids),
-                arrow_i64_values(&tripleg_ids),
-                arrow_i64_values(&started_at_us),
-                arrow_i64_values(&finished_at_us),
+                arrow_values(&staypoint_ids),
+                arrow_values(&tripleg_ids),
+                arrow_values(&started_at_us),
+                arrow_values(&finished_at_us),
             )
         })
         .map_err(PyValueError::new_err)?;
-    trips_output_arrow(py, result)
+    Ok(trips_into_py(py, result))
 }
 
-fn tours_output_arrow<'py>(py: Python<'py>, result: ToursResult) -> PyResult<ToursPyResult<'py>> {
-    Ok((
-        arrow_u32_output(py, result.uid_codes)?,
-        arrow_i64_output(py, result.started_at_us)?,
-        arrow_i64_output(py, result.finished_at_us)?,
-        arrow_i64_output(py, result.location_ids)?,
-        u64_offsets(result.journey_offsets).into_pyarray(py),
-        arrow_i64_output(py, result.journey_trip_ids)?,
-    ))
+fn tours_into_py(py: Python<'_>, result: ToursResult) -> ToursPyResult<'_> {
+    (
+        u32_results_into_arrow(result.uid_codes),
+        i64_results_into_arrow(result.started_at_us),
+        i64_results_into_arrow(result.finished_at_us),
+        i64_results_into_arrow(result.location_ids),
+        u64_from_usize(result.journey_offsets).into_pyarray(py),
+        i64_results_into_arrow(result.journey_trip_ids),
+    )
 }
 
+/// Chain trips that return to their starting location into tours.
 #[pyfunction]
 pub fn tours_from_trips<'py>(
     py: Python<'py>,
@@ -159,14 +153,14 @@ pub fn tours_from_trips<'py>(
     let result = py
         .detach(|| {
             tours_from_trips_impl(
-                arrow_u32_values(&uid_codes),
-                arrow_i64_values(&trip_ids),
-                arrow_i64_values(&started_at_us),
-                arrow_i64_values(&finished_at_us),
-                arrow_i64_values(&origin_location_ids),
-                arrow_i64_values(&destination_location_ids),
+                arrow_values(&uid_codes),
+                arrow_values(&trip_ids),
+                arrow_values(&started_at_us),
+                arrow_values(&finished_at_us),
+                arrow_values(&origin_location_ids),
+                arrow_values(&destination_location_ids),
             )
         })
         .map_err(PyValueError::new_err)?;
-    tours_output_arrow(py, result)
+    Ok(tours_into_py(py, result))
 }

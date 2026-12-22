@@ -5,6 +5,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{arrow_values, as_f64_array};
 
+/// Jensen-Shannon divergence of two distributions; counts are normalized first.
 #[pyfunction]
 pub fn jensen_shannon(a: ArrowPyArray, b: ArrowPyArray) -> PyResult<f64> {
     let a = as_f64_array(a, "a")?;

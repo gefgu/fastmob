@@ -5,12 +5,11 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_u64_values, arrow_valid_rows, arrow_values, as_nullable_f64_array, as_u64_array,
-    i32_results_into_arrow,
+    arrow_valid_rows, arrow_values, as_nullable_f64_array, as_u64_array, i32_results_into_arrow,
 };
 
-/// Arrow-only H3 connected-component labels. This avoids a NumPy conversion
-/// for every dataframe backend before entering the Rust kernel.
+/// Cluster label of every row: connected components of neighbouring H3 cells, within each
+/// user's range.
 #[pyfunction]
 pub fn h3_cluster_labels_arrow(
     py: Python<'_>,
@@ -26,7 +25,7 @@ pub fn h3_cluster_labels_arrow(
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
     let ends = as_u64_array(group_ends, "group_ends")?;
-    let ends: Vec<usize> = arrow_u64_values(&ends)
+    let ends: Vec<usize> = arrow_values(&ends)
         .iter()
         .map(|&end| {
             usize::try_from(end)

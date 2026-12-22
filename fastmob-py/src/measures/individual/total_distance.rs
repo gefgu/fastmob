@@ -8,33 +8,31 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use crate::adapters::trajectory::{run_indexed_coordinate_arrow, run_presorted_coordinate_arrow};
 use crate::utils::f64_results_into_arrow;
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
-
+/// Total distance travelled by each user (km). Rows are grouped and time-ordered.
 #[pyfunction]
-pub fn total_distance_presorted<'py>(
-    py: Python<'py>,
+pub fn total_distance_presorted(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
+    ends: ArrowPyArray,
+) -> PyResult<ArrowPyArray> {
     let values =
         run_presorted_coordinate_arrow(py, latitudes, longitudes, ends, |coords, ends| {
             total_distance_presorted_impl(coords.latitudes, coords.longitudes, ends)
         })?
         .map_err(PyValueError::new_err)?;
-    arrow_f64_output(py, values)
+    Ok(f64_results_into_arrow(values))
 }
 
+/// [`total_distance_presorted`] for rows reached through `indices`.
 #[pyfunction]
-pub fn total_distance_indexed<'py>(
-    py: Python<'py>,
+pub fn total_distance_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
+) -> PyResult<ArrowPyArray> {
     let values = run_indexed_coordinate_arrow(py, latitudes, longitudes, indices, ends, |view| {
         total_distance_indexed_impl(
             view.coordinates.latitudes,
@@ -45,5 +43,5 @@ pub fn total_distance_indexed<'py>(
         )
     })?
     .map_err(PyValueError::new_err)?;
-    arrow_f64_output(py, values)
+    Ok(f64_results_into_arrow(values))
 }

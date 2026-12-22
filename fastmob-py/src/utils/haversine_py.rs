@@ -5,14 +5,13 @@ use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+/// Great-circle distance between two points, in kilometres.
 #[pyfunction]
 pub fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     core_haversine_km(lat1, lon1, lat2, lon2)
 }
 
-/// Elementwise Haversine distance (metres) between two same-length arrays of
-/// points, computed in parallel. See
-/// [`fastmob_core::utils::haversine::haversine_m_batch`].
+/// Great-circle distance in **metres** between paired points of equal-length arrays.
 #[pyfunction]
 pub fn haversine_m_batch<'py>(
     py: Python<'py>,

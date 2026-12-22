@@ -7,6 +7,12 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::adapters::trajectory::run_two_sequence_arrow;
 
+/// A metric over two sequences `(lats_a, lngs_a, lats_b, lngs_b, epsilon_km)`.
+type Metric = fn(&[f64], &[f64], &[f64], &[f64], f64) -> Result<f64, String>;
+
+/// Which trajectory metric to compute: `"dtw"`, `"frechet"`, `"hausdorff"` or `"lcss"`.
+///
+/// `epsilon_km` is the match radius, used by `"lcss"` only.
 #[pyclass(name = "DistanceConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyDistanceConfig {
@@ -26,6 +32,8 @@ impl PyDistanceConfig {
     }
 }
 
+/// Distance in km between two trajectories. `"lcss"` returns a similarity in `[0, 1]`
+/// instead.
 #[pyfunction]
 pub fn trajectory_distance(
     py: Python<'_>,
@@ -35,50 +43,38 @@ pub fn trajectory_distance(
     longitudes_b: ArrowPyArray,
     config: PyDistanceConfig,
 ) -> PyResult<f64> {
+    let metric: Metric = match config.method.as_str() {
+        "dtw" => {
+            |lats_a, lngs_a, lats_b, lngs_b, _| dtw_distance_impl(lats_a, lngs_a, lats_b, lngs_b)
+        }
+        "frechet" => |lats_a, lngs_a, lats_b, lngs_b, _| {
+            frechet_distance_impl(lats_a, lngs_a, lats_b, lngs_b)
+        },
+        "hausdorff" => |lats_a, lngs_a, lats_b, lngs_b, _| {
+            hausdorff_distance_impl(lats_a, lngs_a, lats_b, lngs_b)
+        },
+        "lcss" => lcss_similarity_impl,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown distance method: {other:?}"
+            )));
+        }
+    };
     let epsilon_km = config.epsilon_km;
-    match config.method.as_str() {
-        "dtw" => run_two_sequence_arrow(
-            py,
-            latitudes_a,
-            longitudes_a,
-            latitudes_b,
-            longitudes_b,
-            |a, b| dtw_distance_impl(a.latitudes, a.longitudes, b.latitudes, b.longitudes),
-        ),
-        "frechet" => run_two_sequence_arrow(
-            py,
-            latitudes_a,
-            longitudes_a,
-            latitudes_b,
-            longitudes_b,
-            |a, b| frechet_distance_impl(a.latitudes, a.longitudes, b.latitudes, b.longitudes),
-        ),
-        "hausdorff" => run_two_sequence_arrow(
-            py,
-            latitudes_a,
-            longitudes_a,
-            latitudes_b,
-            longitudes_b,
-            |a, b| hausdorff_distance_impl(a.latitudes, a.longitudes, b.latitudes, b.longitudes),
-        ),
-        "lcss" => run_two_sequence_arrow(
-            py,
-            latitudes_a,
-            longitudes_a,
-            latitudes_b,
-            longitudes_b,
-            |a, b| {
-                lcss_similarity_impl(
-                    a.latitudes,
-                    a.longitudes,
-                    b.latitudes,
-                    b.longitudes,
-                    epsilon_km,
-                )
-            },
-        ),
-        other => Err(PyValueError::new_err(format!(
-            "unknown distance method: {other:?}"
-        ))),
-    }
+    run_two_sequence_arrow(
+        py,
+        latitudes_a,
+        longitudes_a,
+        latitudes_b,
+        longitudes_b,
+        |a, b| {
+            metric(
+                a.latitudes,
+                a.longitudes,
+                b.latitudes,
+                b.longitudes,
+                epsilon_km,
+            )
+        },
+    )
 }

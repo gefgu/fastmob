@@ -2,19 +2,21 @@ use arrow_array::Array;
 use fastmob_core::measures::collective::interest_network::interest_network_impl;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::PyArray;
+use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_u32_values, as_nullable_u32_array, u32_results_into_arrow, u64_results_into_arrow,
+    arrow_values, as_nullable_u32_array, u32_results_into_arrow, u64_results_into_arrow,
 };
 
-/// Count distinct users shared by each unordered pair of catalogue locations.
+/// Count the users shared by each pair of locations.
+///
+/// Takes one row per distinct `(user, location)`. Returns `(location_a, location_b, n_people)`.
 #[pyfunction]
 pub fn interest_network(
     py: Python<'_>,
-    user_codes: PyArray,
-    location_ranks: PyArray,
-) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
+    user_codes: ArrowPyArray,
+    location_ranks: ArrowPyArray,
+) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
     let user_codes = as_nullable_u32_array(user_codes, "user_codes")?;
     let location_ranks = as_nullable_u32_array(location_ranks, "location_ranks")?;
     if user_codes.null_count() > 0 || location_ranks.null_count() > 0 {
@@ -23,12 +25,7 @@ pub fn interest_network(
         ));
     }
     let edges = py
-        .detach(|| {
-            interest_network_impl(
-                arrow_u32_values(&user_codes),
-                arrow_u32_values(&location_ranks),
-            )
-        })
+        .detach(|| interest_network_impl(arrow_values(&user_codes), arrow_values(&location_ranks)))
         .map_err(PyValueError::new_err)?;
     let mut location_a = Vec::with_capacity(edges.len());
     let mut location_b = Vec::with_capacity(edges.len());
@@ -39,8 +36,8 @@ pub fn interest_network(
         n_people.push(count);
     }
     Ok((
-        Py::new(py, u32_results_into_arrow(location_a))?.into_any(),
-        Py::new(py, u32_results_into_arrow(location_b))?.into_any(),
-        Py::new(py, u64_results_into_arrow(n_people))?.into_any(),
+        u32_results_into_arrow(location_a),
+        u32_results_into_arrow(location_b),
+        u64_results_into_arrow(n_people),
     ))
 }

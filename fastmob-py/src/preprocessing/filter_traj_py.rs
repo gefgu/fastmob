@@ -4,9 +4,12 @@ use fastmob_core::preprocessing::filter_traj::{
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::run_indexed_timed_coordinate_arrow_ms;
-use crate::utils::{arrow_values, as_f64_array, bool_results_into_arrow};
+use crate::adapters::trajectory::{
+    run_indexed_timed_coordinate_arrow_ms, run_ranges_timed_coordinate_arrow,
+};
+use crate::utils::bool_results_into_arrow;
 
+/// Settings of the speed filter.
 #[pyclass(name = "FilterConfig", from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PyFilterConfig(pub CoreFilterConfig);
@@ -73,10 +76,7 @@ impl PyFilterConfig {
     }
 }
 
-fn arrow_bool_output(py: Python<'_>, values: Vec<bool>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, bool_results_into_arrow(values))?.into_any())
-}
-
+/// [`filter_trajectory_presorted`] over plain lists.
 #[pyfunction]
 pub fn filter_trajectory(
     latitudes: Vec<f64>,
@@ -94,6 +94,7 @@ pub fn filter_trajectory(
     ))
 }
 
+/// Keep mask of the speed filter for rows grouped by user; `ranges` are each user's `(start, end)`.
 #[pyfunction]
 pub fn filter_trajectory_presorted(
     py: Python<'_>,
@@ -102,33 +103,32 @@ pub fn filter_trajectory_presorted(
     timestamps_s: ArrowPyArray,
     ranges: Vec<(usize, usize)>,
     config: PyFilterConfig,
-) -> PyResult<Py<PyAny>> {
-    let latitudes = as_f64_array(latitudes, "latitudes")?;
-    let longitudes = as_f64_array(longitudes, "longitudes")?;
-    let timestamps_s = as_f64_array(timestamps_s, "timestamps_s")?;
-    let keep_mask = py.detach(|| {
-        filter_trajectory_impl(
-            arrow_values(&latitudes),
-            arrow_values(&longitudes),
-            arrow_values(&timestamps_s),
-            &ranges,
-            &config.0,
-        )
-    });
-    arrow_bool_output(py, keep_mask)
+) -> PyResult<ArrowPyArray> {
+    let keep_mask =
+        run_ranges_timed_coordinate_arrow(py, latitudes, longitudes, timestamps_s, |view| {
+            filter_trajectory_impl(
+                view.latitudes,
+                view.longitudes,
+                view.times,
+                &ranges,
+                &config.0,
+            )
+        })?;
+    Ok(bool_results_into_arrow(keep_mask))
 }
 
+/// [`filter_trajectory_presorted`] for rows reached through `sorted_indices`, with timestamps in
+/// milliseconds.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn filter_trajectory_indexed<'py>(
-    py: Python<'py>,
+pub fn filter_trajectory_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    sorted_indices: ArrowPyArray,
+    ends: ArrowPyArray,
     config: PyFilterConfig,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<ArrowPyArray> {
     let keep_mask = run_indexed_timed_coordinate_arrow_ms(
         py,
         latitudes,
@@ -148,5 +148,5 @@ pub fn filter_trajectory_indexed<'py>(
             )
         },
     )?;
-    arrow_bool_output(py, keep_mask)
+    Ok(bool_results_into_arrow(keep_mask))
 }

@@ -1,31 +1,30 @@
 use fastmob_core::integration::events::{SortedReferenceEvents, nearest_event_within_window};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::PyArray;
+use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_i64_values, arrow_usize_values, arrow_values, as_f64_array, as_i64_array, as_u64_array,
+    arrow_usize_values, arrow_values, as_f64_array, as_i64_array, as_u64_array,
     f64_results_into_arrow, i64_results_into_arrow,
 };
 
-/// Batch binding for `nearest_event_within_window`: for each trajectory
-/// point, finds the nearest (Haversine) reference event whose timestamp
-/// lies within `[time - window_ms, time + window_ms]`. The Python wrapper
-/// sorts `ref_*` by time ascending and passes `ref_original_index` (the
-/// pre-sort row position) so it can gather id/category columns afterwards.
+/// For each trajectory point, the nearest (Haversine) reference event with a timestamp within
+/// `window_ms` of it, as `(reference_rows, distances_m)`; the row is `-1` when there is none.
+///
+/// The `ref_*` columns must be sorted by time; `ref_original_index` is each one's row before
+/// sorting, which is what is returned.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn nearest_event_within_window_arrow(
     py: Python<'_>,
-    query_lat: PyArray,
-    query_lng: PyArray,
-    query_time_ms: PyArray,
-    ref_lat: PyArray,
-    ref_lng: PyArray,
-    ref_time_sorted_ms: PyArray,
-    ref_original_index: PyArray,
+    query_lat: ArrowPyArray,
+    query_lng: ArrowPyArray,
+    query_time_ms: ArrowPyArray,
+    ref_lat: ArrowPyArray,
+    ref_lng: ArrowPyArray,
+    ref_time_sorted_ms: ArrowPyArray,
+    ref_original_index: ArrowPyArray,
     window_ms: i64,
-) -> PyResult<(PyArray, PyArray)> {
+) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let query_lat = as_f64_array(query_lat, "query_lat")?;
     let query_lng = as_f64_array(query_lng, "query_lng")?;
     let query_time_ms = as_i64_array(query_time_ms, "query_time_ms")?;
@@ -51,13 +50,13 @@ pub fn nearest_event_within_window_arrow(
         let reference = SortedReferenceEvents {
             lat: arrow_values(&ref_lat),
             lng: arrow_values(&ref_lng),
-            time_sorted: arrow_i64_values(&ref_time_sorted_ms),
+            time_sorted: arrow_values(&ref_time_sorted_ms),
             original_index: arrow_usize_values(&ref_original_index),
         };
         nearest_event_within_window(
             arrow_values(&query_lat),
             arrow_values(&query_lng),
-            arrow_i64_values(&query_time_ms),
+            arrow_values(&query_time_ms),
             &reference,
             window_ms,
         )

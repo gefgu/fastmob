@@ -1,16 +1,43 @@
+//! Shared conversions between Python, Arrow and the Rust kernels.
+//!
+//! - `as_*_array`: check an incoming Arrow array's type (and nulls).
+//! - `arrow_*`: read an Arrow array as a Rust slice or vector.
+//! - `*_into_arrow`: hand a kernel's output back to Python.
+
 use std::sync::Arc;
 
 use arrow_array::{
-    Array, ArrayRef, BooleanArray, Float64Array, Int32Array, Int64Array, PrimitiveArray,
-    UInt8Array, UInt32Array, UInt64Array,
-    types::{Float64Type, Int64Type, UInt8Type, UInt32Type, UInt64Type},
+    Array, ArrayRef, ArrowPrimitiveType, BooleanArray, Float64Array, Int32Array, Int64Array,
+    PrimitiveArray, TimestampMicrosecondArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+    types::UInt64Type,
 };
+use h3o::Resolution;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::PyArray;
+use pyo3_arrow::PyArray as ArrowPyArray;
 use rayon::prelude::*;
 
-pub fn extract_arrow_array(values: &Bound<'_, PyAny>, name: &str) -> PyResult<PyArray> {
+// ---------------------------------------------------------------------------
+// Time units
+// ---------------------------------------------------------------------------
+
+pub const SECONDS_PER_DAY: i64 = 86_400;
+pub const MILLISECONDS_PER_DAY: i64 = SECONDS_PER_DAY * 1_000;
+pub const MICROSECONDS_PER_DAY: i64 = SECONDS_PER_DAY * 1_000_000;
+const MILLISECONDS_PER_SECOND: f64 = 1000.0;
+
+/// Stands for a null datetime in an `i64` timestamp column.
+///
+/// Same value as `fastmob.utils._common._extract_timestamps` writes: NumPy `int64`
+/// has no null, and `i64::MIN` is never a real Unix timestamp.
+pub const NULL_TIMESTAMP_SENTINEL_MS: i64 = i64::MIN;
+
+// ---------------------------------------------------------------------------
+// Input: type-checked Arrow arrays
+// ---------------------------------------------------------------------------
+
+/// Take an Arrow array from any object that exports the Arrow C data interface.
+pub fn extract_arrow_array(values: &Bound<'_, PyAny>, name: &str) -> PyResult<ArrowPyArray> {
     if !values.hasattr("__arrow_c_array__")? {
         return Err(PyValueError::new_err(format!(
             "expected Arrow array for {name}"
@@ -19,68 +46,27 @@ pub fn extract_arrow_array(values: &Bound<'_, PyAny>, name: &str) -> PyResult<Py
     values.extract()
 }
 
-pub fn f64_results_into_arrow(results: Vec<f64>) -> PyArray {
-    let array: ArrayRef = Arc::new(Float64Array::from(results));
-    PyArray::from_array_ref(array)
-}
-
-pub fn f64_results_into_arrow_nullable(results: Vec<f64>) -> PyArray {
-    let array: ArrayRef = Arc::new(Float64Array::from_iter(
-        results
-            .into_iter()
-            .map(|value| value.is_finite().then_some(value)),
-    ));
-    PyArray::from_array_ref(array)
-}
-
-pub fn u64_results_into_arrow(results: Vec<u64>) -> PyArray {
-    let array: ArrayRef = Arc::new(UInt64Array::from(results));
-    PyArray::from_array_ref(array)
-}
-
-pub fn i64_results_into_arrow(results: Vec<i64>) -> PyArray {
-    let array: ArrayRef = Arc::new(Int64Array::from(results));
-    PyArray::from_array_ref(array)
-}
-
-pub fn i32_results_into_arrow(results: Vec<i32>) -> PyArray {
-    let array: ArrayRef = Arc::new(Int32Array::from(results));
-    PyArray::from_array_ref(array)
-}
-
-/// Mirrors [`u64_results_into_arrow`] for `u32` outputs.
-///
-/// @usedBy `fastmob-py/src/preprocessing/segment_traj_py.rs::segment_trajectory_arrow`
-/// (segment ids restart at `0` per user, so `u32` is comfortably wide enough).
-pub fn u32_results_into_arrow(results: Vec<u32>) -> PyArray {
-    let array: ArrayRef = Arc::new(UInt32Array::from(results));
-    PyArray::from_array_ref(array)
-}
-
-/// Same as [`u64_results_into_arrow`], but maps `sentinel` values to a real
-/// Arrow null slot instead of a valid-looking sentinel integer -- for kernels
-/// (e.g. H3 cell conversion) that use a reserved value to mean "invalid".
-pub fn u64_results_into_arrow_nullable(results: Vec<u64>, sentinel: u64) -> PyArray {
-    let array: ArrayRef = Arc::new(UInt64Array::from_iter(
-        results
-            .into_iter()
-            .map(|v| if v == sentinel { None } else { Some(v) }),
-    ));
-    PyArray::from_array_ref(array)
-}
-
-pub fn bool_results_into_arrow(results: Vec<bool>) -> PyArray {
-    let array: ArrayRef = Arc::new(BooleanArray::from(results));
-    PyArray::from_array_ref(array)
-}
-
-pub fn as_f64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<Float64Type>> {
+/// Downcast to the array type `A`, keeping nulls. `dtype` only names it in the error.
+fn downcast_array<A: Array + Clone + 'static>(
+    arr: ArrowPyArray,
+    name: &str,
+    dtype: &str,
+) -> PyResult<A> {
     let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
+    array_ref
         .as_any()
-        .downcast_ref::<Float64Array>()
+        .downcast_ref::<A>()
         .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected float64 Arrow array for {name}")))?;
+        .ok_or_else(|| PyValueError::new_err(format!("expected {dtype} Arrow array for {name}")))
+}
+
+/// [`downcast_array`] that also rejects nulls.
+fn downcast_non_null<A: Array + Clone + 'static>(
+    arr: ArrowPyArray,
+    name: &str,
+    dtype: &str,
+) -> PyResult<A> {
+    let array: A = downcast_array(arr, name, dtype)?;
     if array.null_count() > 0 {
         return Err(PyValueError::new_err(format!(
             "Arrow array for {name} must not contain nulls"
@@ -89,26 +75,18 @@ pub fn as_f64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<Float64
     Ok(array)
 }
 
-pub fn as_nullable_f64_array(arr: PyArray, name: &str) -> PyResult<Float64Array> {
-    let (array_ref, _field) = arr.into_inner();
-    array_ref
-        .as_any()
-        .downcast_ref::<Float64Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected float64 Arrow array for {name}")))
+// `as_*` rejects nulls; `as_nullable_*` keeps them for the caller to handle.
+
+pub fn as_f64_array(arr: ArrowPyArray, name: &str) -> PyResult<Float64Array> {
+    downcast_non_null(arr, name, "float64")
 }
 
-pub fn as_nullable_u64_array(arr: PyArray, name: &str) -> PyResult<UInt64Array> {
-    let (array_ref, _field) = arr.into_inner();
-    array_ref
-        .as_any()
-        .downcast_ref::<UInt64Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint64 Arrow array for {name}")))
+pub fn as_nullable_f64_array(arr: ArrowPyArray, name: &str) -> PyResult<Float64Array> {
+    downcast_array(arr, name, "float64")
 }
 
-/// `as_f64_array` for kernels that have no rule for a missing value: NaN is refused like null.
-pub fn as_complete_f64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<Float64Type>> {
+/// [`as_f64_array`] for kernels with no rule for a missing value: NaN is refused like null.
+pub fn as_complete_f64_array(arr: ArrowPyArray, name: &str) -> PyResult<Float64Array> {
     let array = as_f64_array(arr, name)?;
     if arrow_values(&array).iter().any(|value| value.is_nan()) {
         return Err(PyValueError::new_err(format!(
@@ -118,42 +96,108 @@ pub fn as_complete_f64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArra
     Ok(array)
 }
 
-pub fn arrow_valid_rows(arrays: &[&Float64Array]) -> Option<Vec<bool>> {
+pub fn as_u8_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt8Array> {
+    downcast_non_null(arr, name, "uint8")
+}
+
+pub fn as_u16_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt16Array> {
+    downcast_non_null(arr, name, "uint16")
+}
+
+pub fn as_u32_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt32Array> {
+    downcast_non_null(arr, name, "uint32")
+}
+
+pub fn as_nullable_u32_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt32Array> {
+    downcast_array(arr, name, "uint32")
+}
+
+pub fn as_u64_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt64Array> {
+    downcast_non_null(arr, name, "uint64")
+}
+
+pub fn as_nullable_u64_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt64Array> {
+    downcast_array(arr, name, "uint64")
+}
+
+pub fn as_i32_array(arr: ArrowPyArray, name: &str) -> PyResult<Int32Array> {
+    downcast_non_null(arr, name, "int32")
+}
+
+pub fn as_i64_array(arr: ArrowPyArray, name: &str) -> PyResult<Int64Array> {
+    downcast_non_null(arr, name, "int64")
+}
+
+pub fn as_nullable_i64_array(arr: ArrowPyArray, name: &str) -> PyResult<Int64Array> {
+    downcast_array(arr, name, "int64")
+}
+
+pub fn as_bool_array(arr: ArrowPyArray, name: &str) -> PyResult<BooleanArray> {
+    downcast_non_null(arr, name, "bool")
+}
+
+pub fn as_timestamp_us_array(arr: ArrowPyArray, name: &str) -> PyResult<TimestampMicrosecondArray> {
+    downcast_non_null(arr, name, "timestamp[us]")
+}
+
+pub fn as_nullable_timestamp_us_array(
+    arr: ArrowPyArray,
+    name: &str,
+) -> PyResult<TimestampMicrosecondArray> {
+    downcast_array(arr, name, "timestamp[us]")
+}
+
+// ---------------------------------------------------------------------------
+// Input: reading values
+// ---------------------------------------------------------------------------
+
+/// The value buffer of a primitive array, without copying. Null slots hold arbitrary values.
+pub fn arrow_values<T: ArrowPrimitiveType>(array: &PrimitiveArray<T>) -> &[T::Native] {
+    array.values()
+}
+
+/// A `uint64` array read as `usize`, without copying.
+#[cfg(target_pointer_width = "64")]
+pub fn arrow_usize_values(array: &PrimitiveArray<UInt64Type>) -> &[usize] {
+    let values = arrow_values(array);
+    // SAFETY: `u64` and `usize` have the same layout on 64-bit targets.
+    unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<usize>(), values.len()) }
+}
+
+pub fn arrow_bool_values(array: &BooleanArray) -> Vec<bool> {
+    (0..array.len()).map(|i| array.value(i)).collect()
+}
+
+/// Signed ids or offsets as `usize`; negative values become 0.
+pub fn clamped_usize_values(values: &[i64]) -> Vec<usize> {
+    values.iter().map(|&v| v.max(0) as usize).collect()
+}
+
+/// One flag per row, true where no column is null. `None` when there are no nulls at all.
+pub fn arrow_valid_rows(arrays: &[&dyn Array]) -> Option<Vec<bool>> {
     if arrays.iter().all(|a| a.null_count() == 0) {
         return None;
     }
-    let n = arrays[0].len();
+    let nulls: Vec<_> = arrays.iter().filter_map(|a| a.nulls()).collect();
     Some(
-        (0..n)
-            .map(|idx| arrays.iter().all(|a| a.is_valid(idx)))
+        (0..arrays[0].len())
+            .map(|idx| nulls.iter().all(|n| n.is_valid(idx)))
             .collect(),
     )
 }
 
-pub fn arrow_values(array: &PrimitiveArray<Float64Type>) -> &[f64] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
-}
-
-/// `fastmob.utils._common._extract_timestamps`'s null-datetime-row sentinel, matched
-/// exactly: pandas/NumPy int64 has no null representation, so a null datetime row is
-/// filled with this value (i64::MIN, never a real Unix-ms timestamp) rather than
-/// carrying a genuine Arrow null.
-pub const NULL_TIMESTAMP_SENTINEL_MS: i64 = i64::MIN;
-
-/// Converts `i64` millisecond timestamps to `f64` seconds, mapping the null sentinel to
-/// `f64::NAN` so downstream `is_finite()` null-row exclusion (already present in every
-/// timed core kernel) keeps working unchanged.
+/// Millisecond timestamps as `f64` seconds, the unit the timed kernels take.
+///
+/// [`NULL_TIMESTAMP_SENTINEL_MS`] becomes NaN, which the kernels skip as a missing row.
 pub fn ms_to_seconds(values: &[i64]) -> Vec<f64> {
-    // A serial pass over a 25M-row column costs ~60 ms, so large inputs are split across the rayon pool.
-    // Each element is converted independently, so the result is the same as the serial loop's.
+    // A serial pass over a 25M-row column costs ~60 ms, so large inputs are split across the
+    // rayon pool.
     const PARALLEL_MIN_LEN: usize = 1 << 16;
     let convert = |&t: &i64| {
         if t == NULL_TIMESTAMP_SENTINEL_MS {
             f64::NAN
         } else {
-            t as f64 / 1000.0
+            t as f64 / MILLISECONDS_PER_SECOND
         }
     };
     if values.len() < PARALLEL_MIN_LEN {
@@ -163,161 +207,64 @@ pub fn ms_to_seconds(values: &[i64]) -> Vec<f64> {
     }
 }
 
-pub fn as_u64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<UInt64Type>> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
+/// H3 resolution from a Python integer. `name` is the argument named in the error.
+pub fn h3_resolution(resolution: u8, name: &str) -> PyResult<Resolution> {
+    Resolution::try_from(resolution).map_err(|_| {
+        PyValueError::new_err(format!("{name} must be between 0 and 15, got {resolution}"))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Input: per-user group offsets
+// ---------------------------------------------------------------------------
+
+/// Read a `uint64` Arrow array of row indices or cumulative group ends.
+pub trait ArrowIndexArrayExt {
+    /// Borrow the values.
+    fn as_u64_slice(&self) -> PyResult<&[u64]>;
+    /// Copy the values into a `Vec<usize>`, the type most kernels take.
+    fn as_slice(&self) -> PyResult<Vec<usize>>;
+}
+
+fn index_array(array: &ArrowPyArray) -> PyResult<&UInt64Array> {
+    let array = array
+        .array()
         .as_any()
         .downcast_ref::<UInt64Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint64 Arrow array for {name}")))?;
+        .ok_or_else(|| PyValueError::new_err("expected uint64 Arrow index array"))?;
     if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
+        return Err(PyValueError::new_err(
+            "Arrow index arrays must not contain nulls",
+        ));
     }
     Ok(array)
-}
-
-pub fn as_u32_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<UInt32Type>> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<UInt32Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint32 Arrow array for {name}")))?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
-
-pub fn as_nullable_u32_array(arr: PyArray, name: &str) -> PyResult<UInt32Array> {
-    let (array_ref, _field) = arr.into_inner();
-    array_ref
-        .as_any()
-        .downcast_ref::<UInt32Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint32 Arrow array for {name}")))
-}
-
-pub fn as_i64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<Int64Type>> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<Int64Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected int64 Arrow array for {name}")))?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
-
-pub fn as_i32_array(arr: PyArray, name: &str) -> PyResult<Int32Array> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<Int32Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected int32 Arrow array for {name}")))?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
-
-pub fn as_nullable_i64_array(arr: PyArray, name: &str) -> PyResult<Int64Array> {
-    let (array_ref, _field) = arr.into_inner();
-    array_ref
-        .as_any()
-        .downcast_ref::<Int64Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected int64 Arrow array for {name}")))
-}
-
-/// Like [`arrow_valid_rows`], but for the common case of `f64` coordinate arrays
-/// paired with one `i64` millisecond-timestamp array (the timed-adapter shape).
-pub fn arrow_valid_rows_f64_i64(
-    f64_arrays: &[&Float64Array],
-    i64_array: &Int64Array,
-) -> Option<Vec<bool>> {
-    if f64_arrays.iter().all(|a| a.null_count() == 0) && i64_array.null_count() == 0 {
-        return None;
-    }
-    let n = i64_array.len();
-    Some(
-        (0..n)
-            .map(|idx| f64_arrays.iter().all(|a| a.is_valid(idx)) && i64_array.is_valid(idx))
-            .collect(),
-    )
-}
-
-pub fn as_u8_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<UInt8Type>> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<UInt8Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint8 Arrow array for {name}")))?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
-
-pub fn as_bool_array(arr: PyArray, name: &str) -> PyResult<BooleanArray> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<BooleanArray>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected bool Arrow array for {name}")))?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
-
-pub fn arrow_u64_values(array: &PrimitiveArray<UInt64Type>) -> &[u64] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
-}
-
-pub fn arrow_u32_values(array: &PrimitiveArray<UInt32Type>) -> &[u32] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
-}
-
-pub fn arrow_i32_values(array: &Int32Array) -> &[i32] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
 }
 
 #[cfg(target_pointer_width = "64")]
-pub fn arrow_usize_values(array: &PrimitiveArray<UInt64Type>) -> &[usize] {
-    let values = arrow_u64_values(array);
-    // UInt64 and usize have identical layouts on supported 64-bit Python targets.
-    unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<usize>(), values.len()) }
+impl ArrowIndexArrayExt for ArrowPyArray {
+    fn as_u64_slice(&self) -> PyResult<&[u64]> {
+        Ok(arrow_values(index_array(self)?))
+    }
+
+    fn as_slice(&self) -> PyResult<Vec<usize>> {
+        Ok(arrow_usize_values(index_array(self)?).to_vec())
+    }
 }
 
-/// Decode Arrow cumulative group ends at the last possible legacy boundary.
-///
-/// Python callers keep group metadata in Arrow; older core algorithms still
-/// accept half-open ranges internally.
-pub fn ranges_from_ends(ends: PyArray, value_len: usize) -> PyResult<Vec<(usize, usize)>> {
+/// Turn cumulative group ends into `(start, end)` pairs, unchecked.
+pub fn ranges_from_cumulative_ends(ends: &[usize]) -> Vec<(usize, usize)> {
+    let mut start = 0usize;
+    ends.iter()
+        .map(|&end| {
+            let range = (start, end);
+            start = end;
+            range
+        })
+        .collect()
+}
+
+/// Turn cumulative group ends into `(start, end)` pairs that cover `0..value_len`.
+pub fn ranges_from_ends(ends: ArrowPyArray, value_len: usize) -> PyResult<Vec<(usize, usize)>> {
     let ends = ends.as_u64_slice()?;
     let mut start = 0usize;
     let mut ranges = Vec::with_capacity(ends.len());
@@ -340,117 +287,67 @@ pub fn ranges_from_ends(ends: PyArray, value_len: usize) -> PyResult<Vec<(usize,
     Ok(ranges)
 }
 
-pub trait ArrowU64ArrayExt {
-    fn as_u64_slice(&self) -> PyResult<&[u64]>;
+// ---------------------------------------------------------------------------
+// Output
+// ---------------------------------------------------------------------------
+
+/// Wrap any Arrow array for return to Python.
+pub fn into_arrow(array: impl Array + 'static) -> ArrowPyArray {
+    ArrowPyArray::from_array_ref(Arc::new(array) as ArrayRef)
 }
 
-/// Adapter for non-indexed callers that use native Rust ranges internally.
-pub trait ArrowUsizeArrayExt {
-    fn as_slice(&self) -> PyResult<Vec<usize>>;
+pub fn f64_results_into_arrow(results: Vec<f64>) -> ArrowPyArray {
+    into_arrow(Float64Array::from(results))
 }
 
-#[cfg(target_pointer_width = "64")]
-impl ArrowUsizeArrayExt for PyArray {
-    fn as_slice(&self) -> PyResult<Vec<usize>> {
-        let array = self.array();
-        let array = array
-            .as_any()
-            .downcast_ref::<UInt64Array>()
-            .ok_or_else(|| PyValueError::new_err("expected uint64 Arrow index array"))?;
-        if array.null_count() > 0 {
-            return Err(PyValueError::new_err(
-                "Arrow index arrays must not contain nulls",
-            ));
-        }
-        Ok(arrow_usize_values(array).to_vec())
-    }
+/// [`f64_results_into_arrow`] with NaN and infinities stored as nulls.
+pub fn f64_results_into_arrow_nullable(results: Vec<f64>) -> ArrowPyArray {
+    into_arrow(Float64Array::from_iter(
+        results
+            .into_iter()
+            .map(|value| value.is_finite().then_some(value)),
+    ))
 }
 
-#[cfg(target_pointer_width = "64")]
-impl ArrowU64ArrayExt for PyArray {
-    fn as_u64_slice(&self) -> PyResult<&[u64]> {
-        let array = self.array();
-        let array = array
-            .as_any()
-            .downcast_ref::<UInt64Array>()
-            .ok_or_else(|| PyValueError::new_err("expected uint64 Arrow index array"))?;
-        if array.null_count() > 0 {
-            return Err(PyValueError::new_err(
-                "Arrow index arrays must not contain nulls",
-            ));
-        }
-        Ok(arrow_u64_values(array))
-    }
+pub fn u32_results_into_arrow(results: Vec<u32>) -> ArrowPyArray {
+    into_arrow(UInt32Array::from(results))
 }
 
-pub fn arrow_i64_values(array: &PrimitiveArray<Int64Type>) -> &[i64] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
+pub fn u64_results_into_arrow(results: Vec<u64>) -> ArrowPyArray {
+    into_arrow(UInt64Array::from(results))
 }
 
-pub fn arrow_u8_values(array: &PrimitiveArray<UInt8Type>) -> &[u8] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
+/// [`u64_results_into_arrow`] with `sentinel` stored as null, for kernels (such as H3
+/// cell conversion) that use a reserved value to mean "invalid".
+pub fn u64_results_into_arrow_nullable(results: Vec<u64>, sentinel: u64) -> ArrowPyArray {
+    into_arrow(UInt64Array::from_iter(
+        results.into_iter().map(|v| (v != sentinel).then_some(v)),
+    ))
 }
 
-pub fn arrow_bool_values(array: &BooleanArray) -> Vec<bool> {
-    (0..array.len()).map(|i| array.value(i)).collect()
+pub fn i32_results_into_arrow(results: Vec<i32>) -> ArrowPyArray {
+    into_arrow(Int32Array::from(results))
 }
 
-pub fn validate_indexed_ends(value_len: usize, indices: &[usize], ends: &[usize]) -> PyResult<()> {
-    let mut previous = 0usize;
-    for &end in ends {
-        if end < previous {
-            return Err(PyValueError::new_err(
-                "range ends must be monotonically non-decreasing",
-            ));
-        }
-        if end > indices.len() {
-            return Err(PyValueError::new_err(
-                "range end must be within index array bounds",
-            ));
-        }
-        previous = end;
-    }
-
-    for &idx in indices {
-        if idx >= value_len {
-            return Err(PyValueError::new_err(
-                "index must be within coordinate array bounds",
-            ));
-        }
-    }
-
-    Ok(())
+pub fn i64_results_into_arrow(results: Vec<i64>) -> ArrowPyArray {
+    into_arrow(Int64Array::from(results))
 }
 
-pub fn validate_indexed_ends_u64(value_len: usize, indices: &[u64], ends: &[u64]) -> PyResult<()> {
-    let mut previous = 0u64;
-    for &end in ends {
-        if end < previous {
-            return Err(PyValueError::new_err(
-                "range ends must be monotonically non-decreasing",
-            ));
-        }
-        if usize::try_from(end)
-            .map_err(|_| PyValueError::new_err("range end exceeds platform index range"))?
-            > indices.len()
-        {
-            return Err(PyValueError::new_err(
-                "range end must be within index array bounds",
-            ));
-        }
-        previous = end;
-    }
-    if indices
-        .iter()
-        .any(|&idx| usize::try_from(idx).map_or(true, |idx| idx >= value_len))
-    {
-        return Err(PyValueError::new_err(
-            "index must be within coordinate array bounds",
-        ));
-    }
-    Ok(())
+pub fn bool_results_into_arrow(results: Vec<bool>) -> ArrowPyArray {
+    into_arrow(BooleanArray::from(results))
+}
+
+/// Widen kernel indices or offsets to the `u64` that Python receives.
+pub fn u64_from_usize(values: Vec<usize>) -> Vec<u64> {
+    values.into_iter().map(|value| value as u64).collect()
+}
+
+/// Kernel seconds as an `int64` Arrow array of milliseconds, the unit Python passes in.
+pub fn seconds_into_ms_arrow(seconds: Vec<f64>) -> ArrowPyArray {
+    i64_results_into_arrow(
+        seconds
+            .into_iter()
+            .map(|s| (s * MILLISECONDS_PER_SECOND).round() as i64)
+            .collect(),
+    )
 }

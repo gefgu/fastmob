@@ -1,9 +1,4 @@
-use std::sync::Arc;
-
-use arrow_array::{
-    Array, ArrayRef, Float64Array, LargeStringArray, StringArray, StringViewArray,
-    TimestampMicrosecondArray, UInt16Array, UInt32Array,
-};
+use arrow_array::{Array, ArrayRef, LargeStringArray, StringArray, StringViewArray, UInt16Array};
 use fastmob_core::measures::individual::motifs::{
     canonical_adjacency_form as core_canonical_adjacency_form,
     compute_daily_motifs_indexed as core_compute_daily_motifs_indexed,
@@ -18,21 +13,51 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::utils::{
-    arrow_u32_values, arrow_usize_values, arrow_values, as_f64_array, as_u64_array,
-    i32_results_into_arrow, i64_results_into_arrow, u64_results_into_arrow,
+    arrow_usize_values, arrow_values, as_f64_array, as_timestamp_us_array, as_u16_array,
+    as_u32_array, as_u64_array, i32_results_into_arrow, i64_results_into_arrow, into_arrow,
+    u64_from_usize, u64_results_into_arrow,
 };
 
+/// Canonical integer id of a small directed graph, equal for isomorphic graphs.
 #[pyfunction]
 pub fn canonical_adjacency_form(n_nodes: u32, edges: Vec<(u32, u32)>) -> PyResult<i64> {
     core_canonical_adjacency_form(n_nodes, edges).map_err(PyValueError::new_err)
 }
 
+/// `(user_indices, dates, motifs)`, one row per user and day.
 type DailyMotifsPy = (ArrowPyArray, ArrowPyArray, ArrowPyArray);
 
+fn motif_result(
+    result: Result<(Vec<usize>, Vec<i32>, Vec<i64>), String>,
+) -> PyResult<DailyMotifsPy> {
+    let (users, dates, motifs) = result.map_err(PyValueError::new_err)?;
+    Ok((
+        u64_results_into_arrow(u64_from_usize(users)),
+        i32_results_into_arrow(dates),
+        i64_results_into_arrow(motifs),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Purpose labels to `u16` codes
+// ---------------------------------------------------------------------------
+
+/// One chunk of the purpose column, in any of Arrow's three string layouts.
 enum PurposeChunk {
     Utf8(StringArray),
     LargeUtf8(LargeStringArray),
     Utf8View(StringViewArray),
+}
+
+/// Run `$body` with `$values` bound to the concrete array inside a [`PurposeChunk`].
+macro_rules! with_strings {
+    ($chunk:expr, $values:ident => $body:expr) => {
+        match $chunk {
+            PurposeChunk::Utf8($values) => $body,
+            PurposeChunk::LargeUtf8($values) => $body,
+            PurposeChunk::Utf8View($values) => $body,
+        }
+    };
 }
 
 impl PurposeChunk {
@@ -53,91 +78,67 @@ impl PurposeChunk {
     }
 
     fn len(&self) -> usize {
-        match self {
-            Self::Utf8(values) => values.len(),
-            Self::LargeUtf8(values) => values.len(),
-            Self::Utf8View(values) => values.len(),
-        }
+        with_strings!(self, values => values.len())
     }
 
-    fn discover(&self, offset: usize) -> (FxHashMap<String, usize>, Option<usize>) {
-        match self {
-            Self::Utf8(values) => discover_purposes(values.len(), offset, |index| {
-                values.is_valid(index).then(|| values.value(index))
-            }),
-            Self::LargeUtf8(values) => discover_purposes(values.len(), offset, |index| {
-                values.is_valid(index).then(|| values.value(index))
-            }),
-            Self::Utf8View(values) => discover_purposes(values.len(), offset, |index| {
-                values.is_valid(index).then(|| values.value(index))
-            }),
-        }
+    /// Each distinct label (and null) with the first row it appears on.
+    fn discover(&self, offset: usize) -> FirstSeen {
+        with_strings!(self, values => discover_purposes(values.len(), offset, |index| {
+            values.is_valid(index).then(|| values.value(index))
+        }))
     }
 
     fn encode(&self, mapping: &FxHashMap<String, u16>, null_code: Option<u16>) -> Vec<u16> {
-        match self {
-            Self::Utf8(values) => encode_purpose_chunk(values.len(), mapping, null_code, |index| {
-                values.is_valid(index).then(|| values.value(index))
-            }),
-            Self::LargeUtf8(values) => {
-                encode_purpose_chunk(values.len(), mapping, null_code, |index| {
-                    values.is_valid(index).then(|| values.value(index))
-                })
-            }
-            Self::Utf8View(values) => {
-                encode_purpose_chunk(values.len(), mapping, null_code, |index| {
-                    values.is_valid(index).then(|| values.value(index))
-                })
-            }
-        }
+        with_strings!(self, values => encode_purpose_chunk(values.len(), mapping, null_code, |index| {
+            values.is_valid(index).then(|| values.value(index))
+        }))
     }
 }
 
-fn discover_purposes<'a, F>(
-    len: usize,
-    offset: usize,
-    value_at: F,
-) -> (FxHashMap<String, usize>, Option<usize>)
+/// The first row of each distinct label, and of the first null if there is one.
+#[derive(Default)]
+struct FirstSeen {
+    labels: FxHashMap<String, usize>,
+    null: Option<usize>,
+}
+
+impl FirstSeen {
+    fn see_label(&mut self, label: String, row: usize) {
+        self.labels
+            .entry(label)
+            .and_modify(|first| *first = (*first).min(row))
+            .or_insert(row);
+    }
+
+    fn see_null(&mut self, row: usize) {
+        self.null = Some(self.null.map_or(row, |first| first.min(row)));
+    }
+
+    fn merge(mut self, other: Self) -> Self {
+        for (label, row) in other.labels {
+            self.see_label(label, row);
+        }
+        if let Some(row) = other.null {
+            self.see_null(row);
+        }
+        self
+    }
+}
+
+fn discover_purposes<'a, F>(len: usize, offset: usize, value_at: F) -> FirstSeen
 where
     F: Fn(usize) -> Option<&'a str> + Sync,
 {
     (0..len)
         .into_par_iter()
-        .fold(
-            || (FxHashMap::default(), None),
-            |(mut values, null_index), index| {
-                if let Some(value) = value_at(index) {
-                    values
-                        .entry(value.to_owned())
-                        .and_modify(|first: &mut usize| *first = (*first).min(offset + index))
-                        .or_insert(offset + index);
-                    (values, null_index)
-                } else {
-                    (
-                        values,
-                        Some(
-                            null_index
-                                .map_or(offset + index, |first: usize| first.min(offset + index)),
-                        ),
-                    )
-                }
-            },
-        )
-        .reduce(
-            || (FxHashMap::default(), None),
-            |(mut left, left_null), (right, right_null)| {
-                for (value, index) in right {
-                    left.entry(value)
-                        .and_modify(|first| *first = (*first).min(index))
-                        .or_insert(index);
-                }
-                let null_index = match (left_null, right_null) {
-                    (Some(left), Some(right)) => Some(left.min(right)),
-                    (left, right) => left.or(right),
-                };
-                (left, null_index)
-            },
-        )
+        .fold(FirstSeen::default, |mut seen, index| {
+            match value_at(index) {
+                Some(label) => seen.see_label(label.to_owned(), offset + index),
+                None => seen.see_null(offset + index),
+            }
+            seen
+        })
+        .reduce(FirstSeen::default, FirstSeen::merge)
 }
 
 fn encode_purpose_chunk<'a, F>(
@@ -158,6 +159,13 @@ where
         .collect()
 }
 
+/// Encode purpose labels as `u16` codes in first-seen order (null gets its own code).
+///
+/// Returns `(codes, home_code, unmatched_code)`:
+///
+/// - `home_code` is the code of `"HOME"`, or `u16::MAX` when no row has it.
+/// - `unmatched_code` is one past the last assigned code, for the joined kernels to use
+///   when a location has no purpose.
 #[pyfunction]
 pub fn encode_motif_purposes(values: PyChunkedArray) -> PyResult<(ArrowPyArray, u16, u16)> {
     let chunks: Vec<PurposeChunk> = values
@@ -165,42 +173,28 @@ pub fn encode_motif_purposes(values: PyChunkedArray) -> PyResult<(ArrowPyArray, 
         .iter()
         .map(PurposeChunk::try_new)
         .collect::<PyResult<_>>()?;
-    let mut unique_values: FxHashMap<String, usize> = FxHashMap::default();
-    let mut null_index: Option<usize> = None;
+    let mut seen = FirstSeen::default();
     let mut offset = 0;
     for chunk in &chunks {
-        let (chunk_values, chunk_null) = chunk.discover(offset);
-        for (value, index) in chunk_values {
-            unique_values
-                .entry(value)
-                .and_modify(|first| *first = (*first).min(index))
-                .or_insert(index);
-        }
-        null_index = match (null_index, chunk_null) {
-            (Some(left), Some(right)) => Some(left.min(right)),
-            (left, right) => left.or(right),
-        };
+        seen = seen.merge(chunk.discover(offset));
         offset += chunk.len();
     }
 
-    let mut groups: Vec<(Option<String>, usize)> = unique_values
+    let mut groups: Vec<(Option<String>, usize)> = seen
+        .labels
         .into_iter()
-        .map(|(value, index)| (Some(value), index))
+        .map(|(label, row)| (Some(label), row))
         .collect();
-    if let Some(index) = null_index {
-        groups.push((None, index));
+    if let Some(row) = seen.null {
+        groups.push((None, row));
     }
-    groups.sort_unstable_by_key(|(_, index)| *index);
+    groups.sort_unstable_by_key(|(_, row)| *row);
     if groups.len() >= u16::MAX as usize {
         return Err(PyValueError::new_err(
             "motif purpose encoding supports at most 65,534 distinct values",
         ));
     }
-    // One past the highest real/null code ever assigned (0..groups.len()) --
-    // used by the Staypoints/Locations hierarchy lookup to mark a
-    // (user_idx, location_code) miss, distinct from both real codes and
-    // from home_code's u16::MAX "HOME not found" sentinel
-    // (groups.len() <= 65533 < 65535).
+    // At most 65,534, so it never collides with `home_code`'s `u16::MAX` "not found".
     let unmatched_code = groups.len() as u16;
 
     let mut mapping = FxHashMap::default();
@@ -218,96 +212,20 @@ pub fn encode_motif_purposes(values: PyChunkedArray) -> PyResult<(ArrowPyArray, 
         codes.extend(chunk.encode(&mapping, null_code));
     }
     Ok((
-        ArrowPyArray::from_array_ref(Arc::new(UInt16Array::from(codes))),
+        into_arrow(UInt16Array::from(codes)),
         home_code,
         unmatched_code,
     ))
 }
 
-fn as_u16_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt16Array> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<UInt16Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint16 Arrow array for {name}")))?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
+// ---------------------------------------------------------------------------
+// Daily motifs
+// ---------------------------------------------------------------------------
 
-fn u16_values(array: &UInt16Array) -> &[u16] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
-}
-
-fn as_u32_array(arr: ArrowPyArray, name: &str) -> PyResult<UInt32Array> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<UInt32Array>()
-        .cloned()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint32 Arrow array for {name}")))?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
-
-fn u32_values(array: &UInt32Array) -> &[u32] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
-}
-
-fn as_timestamp_us_array(arr: ArrowPyArray, name: &str) -> PyResult<TimestampMicrosecondArray> {
-    let (array_ref, _field) = arr.into_inner();
-    let array = array_ref
-        .as_any()
-        .downcast_ref::<TimestampMicrosecondArray>()
-        .cloned()
-        .ok_or_else(|| {
-            PyValueError::new_err(format!("expected timestamp[us] Arrow array for {name}"))
-        })?;
-    if array.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(array)
-}
-
-fn optional_duration_array(arr: Option<ArrowPyArray>) -> PyResult<Option<Float64Array>> {
-    arr.map(|arr| as_f64_array(arr, "durations")).transpose()
-}
-
-fn timestamp_values(array: &TimestampMicrosecondArray) -> &[i64] {
-    let start = array.offset();
-    let end = start + array.len();
-    &array.values()[start..end]
-}
-
-fn motif_result(
-    result: Result<(Vec<usize>, Vec<i32>, Vec<i64>), String>,
-) -> PyResult<DailyMotifsPy> {
-    let (users, dates, motifs) = result.map_err(PyValueError::new_err)?;
-    Ok((
-        u64_results_into_arrow(users.into_iter().map(|value| value as u64).collect()),
-        i32_results_into_arrow(dates),
-        i64_results_into_arrow(motifs),
-    ))
-}
-
+/// Daily mobility motif of every user and day, rows reached through `indices`.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn daily_motifs_indexed<'py>(
-    py: Python<'py>,
+pub fn daily_motifs_indexed(
+    py: Python<'_>,
     location_codes: ArrowPyArray,
     purpose_codes: ArrowPyArray,
     start_timestamps: ArrowPyArray,
@@ -321,7 +239,9 @@ pub fn daily_motifs_indexed<'py>(
     let purpose_codes = as_u16_array(purpose_codes, "purpose_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
     let ends_ts = as_timestamp_us_array(end_timestamps, "end_timestamps")?;
-    let durations = optional_duration_array(durations)?;
+    let durations = durations
+        .map(|d| as_f64_array(d, "durations"))
+        .transpose()?;
     let duration_values = durations.as_ref().map(arrow_values);
     let indices = as_u64_array(indices, "indices")?;
     let ends = as_u64_array(ends, "ends")?;
@@ -329,10 +249,10 @@ pub fn daily_motifs_indexed<'py>(
     let end_values = arrow_usize_values(&ends);
     let result = py.detach(|| {
         core_compute_daily_motifs_indexed(
-            arrow_u32_values(&location_codes),
-            u16_values(&purpose_codes),
-            timestamp_values(&starts),
-            timestamp_values(&ends_ts),
+            arrow_values(&location_codes),
+            arrow_values(&purpose_codes),
+            arrow_values(&starts),
+            arrow_values(&ends_ts),
             duration_values,
             index_values,
             end_values,
@@ -342,10 +262,10 @@ pub fn daily_motifs_indexed<'py>(
     motif_result(result)
 }
 
+/// [`daily_motifs_indexed`] when each user's rows are contiguous.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn daily_motifs_presorted<'py>(
-    py: Python<'py>,
+pub fn daily_motifs_presorted(
+    py: Python<'_>,
     location_codes: ArrowPyArray,
     purpose_codes: ArrowPyArray,
     start_timestamps: ArrowPyArray,
@@ -358,16 +278,18 @@ pub fn daily_motifs_presorted<'py>(
     let purpose_codes = as_u16_array(purpose_codes, "purpose_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
     let ends_ts = as_timestamp_us_array(end_timestamps, "end_timestamps")?;
-    let durations = optional_duration_array(durations)?;
+    let durations = durations
+        .map(|d| as_f64_array(d, "durations"))
+        .transpose()?;
     let duration_values = durations.as_ref().map(arrow_values);
     let ends = as_u64_array(ends, "ends")?;
     let end_values = arrow_usize_values(&ends);
     let result = py.detach(|| {
         core_compute_daily_motifs_presorted(
-            arrow_u32_values(&location_codes),
-            u16_values(&purpose_codes),
-            timestamp_values(&starts),
-            timestamp_values(&ends_ts),
+            arrow_values(&location_codes),
+            arrow_values(&purpose_codes),
+            arrow_values(&starts),
+            arrow_values(&ends_ts),
             duration_values,
             end_values,
             home_purpose_code,
@@ -376,14 +298,14 @@ pub fn daily_motifs_presorted<'py>(
     motif_result(result)
 }
 
-/// Build the `(user_idx, location_code) -> purpose_code` lookup used by the
-/// Staypoints/Locations hierarchy integration, from three small
-/// Locations-grain arrays. Sequential, not parallel: this table is one row
-/// per `(uid, location_id)`, dramatically smaller than the visits table it
-/// serves, so a parallel fold/reduce (as `discover_purposes` uses elsewhere
-/// in this file) buys nothing here. Duplicate `(user_idx, location_code)`
-/// keys (shouldn't happen -- Locations is one row per `(uid, location_id)`
-/// by construction) silently keep the last-inserted value.
+// ---------------------------------------------------------------------------
+// Daily motifs, joining purposes from a Locations table
+// ---------------------------------------------------------------------------
+
+/// Build the `(user_idx, location_code) -> purpose_code` lookup from three columns with one
+/// row per `(uid, location_id)`. A repeated key keeps its last value.
+///
+/// Sequential on purpose: this table is far smaller than the visits table it serves.
 fn build_purpose_lookup(
     user_idx: ArrowPyArray,
     location_code: ArrowPyArray,
@@ -392,9 +314,9 @@ fn build_purpose_lookup(
     let user_idx = as_u32_array(user_idx, "user_idx")?;
     let location_code = as_u32_array(location_code, "location_code")?;
     let purpose_code = as_u16_array(purpose_code, "purpose_code")?;
-    let user_idx_values = u32_values(&user_idx);
-    let location_code_values = arrow_u32_values(&location_code);
-    let purpose_code_values = u16_values(&purpose_code);
+    let user_idx_values = arrow_values(&user_idx);
+    let location_code_values = arrow_values(&location_code);
+    let purpose_code_values = arrow_values(&purpose_code);
     let mut lookup: FxHashMap<(u32, u32), u16> =
         FxHashMap::with_capacity_and_hasher(user_idx_values.len(), Default::default());
     for i in 0..user_idx_values.len() {
@@ -406,15 +328,11 @@ fn build_purpose_lookup(
     Ok(lookup)
 }
 
-/// Rust-join sibling of [`daily_motifs_indexed`]: takes
-/// `location_codes`/`start_timestamps`/`end_timestamps`/optional
-/// `durations` (no `purpose_codes`), plus `lookup_user_idx`/
-/// `lookup_location_code`/`lookup_purpose_code` -- one row per
-/// `(uid, location_id)`, resolved from a `Locations` table.
+/// [`daily_motifs_indexed`] without a `purpose_codes` column: each row's purpose is looked up
+/// by `(user, location_code)` in the three `lookup_*` columns.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn daily_motifs_indexed_joined<'py>(
-    py: Python<'py>,
+pub fn daily_motifs_indexed_joined(
+    py: Python<'_>,
     location_codes: ArrowPyArray,
     start_timestamps: ArrowPyArray,
     end_timestamps: ArrowPyArray,
@@ -430,7 +348,9 @@ pub fn daily_motifs_indexed_joined<'py>(
     let location_codes = as_u32_array(location_codes, "location_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
     let ends_ts = as_timestamp_us_array(end_timestamps, "end_timestamps")?;
-    let durations = optional_duration_array(durations)?;
+    let durations = durations
+        .map(|d| as_f64_array(d, "durations"))
+        .transpose()?;
     let duration_values = durations.as_ref().map(arrow_values);
     let indices = as_u64_array(indices, "indices")?;
     let ends = as_u64_array(ends, "ends")?;
@@ -439,9 +359,9 @@ pub fn daily_motifs_indexed_joined<'py>(
     let lookup = build_purpose_lookup(lookup_user_idx, lookup_location_code, lookup_purpose_code)?;
     let result = py.detach(|| {
         core_compute_daily_motifs_indexed_joined(
-            arrow_u32_values(&location_codes),
-            timestamp_values(&starts),
-            timestamp_values(&ends_ts),
+            arrow_values(&location_codes),
+            arrow_values(&starts),
+            arrow_values(&ends_ts),
             duration_values,
             index_values,
             end_values,
@@ -453,12 +373,10 @@ pub fn daily_motifs_indexed_joined<'py>(
     motif_result(result)
 }
 
-/// Rust-join sibling of [`daily_motifs_presorted`]. See
-/// [`daily_motifs_indexed_joined`].
+/// [`daily_motifs_indexed_joined`] when each user's rows are contiguous.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn daily_motifs_presorted_joined<'py>(
-    py: Python<'py>,
+pub fn daily_motifs_presorted_joined(
+    py: Python<'_>,
     location_codes: ArrowPyArray,
     start_timestamps: ArrowPyArray,
     end_timestamps: ArrowPyArray,
@@ -473,16 +391,18 @@ pub fn daily_motifs_presorted_joined<'py>(
     let location_codes = as_u32_array(location_codes, "location_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
     let ends_ts = as_timestamp_us_array(end_timestamps, "end_timestamps")?;
-    let durations = optional_duration_array(durations)?;
+    let durations = durations
+        .map(|d| as_f64_array(d, "durations"))
+        .transpose()?;
     let duration_values = durations.as_ref().map(arrow_values);
     let ends = as_u64_array(ends, "ends")?;
     let end_values = arrow_usize_values(&ends);
     let lookup = build_purpose_lookup(lookup_user_idx, lookup_location_code, lookup_purpose_code)?;
     let result = py.detach(|| {
         core_compute_daily_motifs_presorted_joined(
-            arrow_u32_values(&location_codes),
-            timestamp_values(&starts),
-            timestamp_values(&ends_ts),
+            arrow_values(&location_codes),
+            arrow_values(&starts),
+            arrow_values(&ends_ts),
             duration_values,
             end_values,
             home_purpose_code,

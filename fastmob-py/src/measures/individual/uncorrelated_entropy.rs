@@ -6,19 +6,16 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use crate::adapters::trajectory::run_indexed_coordinate_arrow;
 use crate::utils::f64_results_into_arrow;
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
-
+/// Entropy of each user's location visit frequencies, ignoring visit order.
 #[pyfunction]
-pub fn uncorrelated_entropy_indexed<'py>(
-    py: Python<'py>,
+pub fn uncorrelated_entropy_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
     normalize: bool,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<ArrowPyArray> {
     let values = run_indexed_coordinate_arrow(py, latitudes, longitudes, indices, ends, |view| {
         uncorrelated_entropy_indexed_impl(
             view.coordinates.latitudes,
@@ -30,5 +27,5 @@ pub fn uncorrelated_entropy_indexed<'py>(
         )
     })?
     .map_err(PyValueError::new_err)?;
-    arrow_f64_output(py, values)
+    Ok(f64_results_into_arrow(values))
 }

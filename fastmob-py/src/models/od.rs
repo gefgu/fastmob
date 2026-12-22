@@ -9,8 +9,8 @@ use crate::utils::{
     u64_results_into_arrow,
 };
 
+/// Gravity-model matrix for every pair of locations, flattened row by row.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (latitudes, longitudes, relevances, tot_outflows, deterrence_type, deterrence_arg, origin_exp, destination_exp, gravity_type, out_format))]
 pub fn model_gravity_matrix_numpy<'py>(
     py: Python<'py>,
@@ -45,8 +45,8 @@ pub fn model_gravity_matrix_numpy<'py>(
     Ok(matrix.into_pyarray(py))
 }
 
+/// The gravity-model row of one origin.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn model_gravity_od_row_numpy<'py>(
     py: Python<'py>,
     origin: usize,
@@ -72,8 +72,9 @@ pub fn model_gravity_od_row_numpy<'py>(
     Ok(row.into_pyarray(py))
 }
 
+/// [`model_gravity_matrix_numpy`] for Arrow columns, as sparse
+/// `(origins, destinations, values)` with only positive values.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn model_gravity_flows_arrow<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
@@ -86,7 +87,7 @@ pub fn model_gravity_flows_arrow<'py>(
     destination_exp: f64,
     gravity_type: &str,
     out_format: &str,
-) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
+) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
     let latitudes = as_f64_array(latitudes, "latitudes")?;
     let longitudes = as_f64_array(longitudes, "longitudes")?;
     let relevances = as_complete_f64_array(relevances, "relevances")?;
@@ -119,8 +120,8 @@ pub fn model_gravity_flows_arrow<'py>(
         }
     }
     Ok((
-        Py::new(py, u64_results_into_arrow(origins))?.into_any(),
-        Py::new(py, u64_results_into_arrow(destinations))?.into_any(),
-        Py::new(py, f64_results_into_arrow(values))?.into_any(),
+        u64_results_into_arrow(origins),
+        u64_results_into_arrow(destinations),
+        f64_results_into_arrow(values),
     ))
 }

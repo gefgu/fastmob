@@ -5,6 +5,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{arrow_values, as_f64_array};
 
+/// First Wasserstein distance between two 1-D samples.
 #[pyfunction]
 pub fn wasserstein(a: ArrowPyArray, b: ArrowPyArray) -> PyResult<f64> {
     let a = as_f64_array(a, "a")?;

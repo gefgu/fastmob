@@ -10,21 +10,20 @@ use crate::adapters::trajectory::{
 };
 use crate::utils::f64_results_into_arrow;
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
-
+/// Most visited night-time location of each user, as `(lats, lngs)`.
+///
+/// `hours` is the hour of day of each row; night is `hour >= start_night` or
+/// `hour < end_night`. A user with no night-time row falls back to all their rows.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn home_location_presorted<'py>(
-    py: Python<'py>,
+pub fn home_location_presorted(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     hours: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
     start_night: f64,
     end_night: f64,
-) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let (lats, lngs) = run_presorted_timed_coordinate_arrow(
         py,
         latitudes,
@@ -43,21 +42,21 @@ pub fn home_location_presorted<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    Ok((arrow_f64_output(py, lats)?, arrow_f64_output(py, lngs)?))
+    Ok((f64_results_into_arrow(lats), f64_results_into_arrow(lngs)))
 }
 
+/// [`home_location_presorted`] for rows reached through `indices`.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn home_location_indexed<'py>(
-    py: Python<'py>,
+pub fn home_location_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     hours: ArrowPyArray,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
     start_night: f64,
     end_night: f64,
-) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let (lats, lngs) = run_indexed_timed_coordinate_arrow(
         py,
         latitudes,
@@ -79,5 +78,5 @@ pub fn home_location_indexed<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    Ok((arrow_f64_output(py, lats)?, arrow_f64_output(py, lngs)?))
+    Ok((f64_results_into_arrow(lats), f64_results_into_arrow(lngs)))
 }

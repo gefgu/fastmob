@@ -5,9 +5,9 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{arrow_values, as_complete_f64_array};
 
+/// Earth mover's distance (Sinkhorn) between two spatio-temporal volume distributions.
 #[pyfunction]
 #[pyo3(signature = (lats_a, lngs_a, times_a, weights_a, lats_b, lngs_b, times_b, weights_b, alpha=10.0, cyclical_period=1440.0, reg=0.01, max_iter=200, tol=None))]
-#[allow(clippy::too_many_arguments)]
 pub fn stvd_emd(
     py: Python<'_>,
     lats_a: ArrowPyArray,

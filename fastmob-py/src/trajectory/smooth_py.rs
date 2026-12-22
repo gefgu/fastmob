@@ -13,6 +13,7 @@ use crate::adapters::trajectory::{
 };
 use crate::utils::f64_results_into_arrow;
 
+/// Settings of trajectory smoothing.
 #[pyclass(name = "SmoothConfig", from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PySmoothConfig(pub CoreSmoothConfig);
@@ -35,23 +36,21 @@ impl PySmoothConfig {
     }
 }
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
+/// `(latitudes, longitudes)`.
+type SmoothOutput = (ArrowPyArray, ArrowPyArray);
 
-type SmoothOutput = (Py<PyAny>, Py<PyAny>);
-
+/// Smooth every user's trajectory.
 #[pyfunction]
-pub fn smooth_trajectory_indexed<'py>(
-    py: Python<'py>,
+pub fn smooth_trajectory_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    sorted_indices: ArrowPyArray,
+    ends: ArrowPyArray,
     config: PySmoothConfig,
 ) -> PyResult<SmoothOutput> {
-    let (out_lats, out_lngs) = run_indexed_timed_coordinate_arrow_ms(
+    let (lats, lngs) = run_indexed_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -71,22 +70,20 @@ pub fn smooth_trajectory_indexed<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    Ok((
-        arrow_f64_output(py, out_lats)?,
-        arrow_f64_output(py, out_lngs)?,
-    ))
+    Ok((f64_results_into_arrow(lats), f64_results_into_arrow(lngs)))
 }
 
+/// [`smooth_trajectory_indexed`] when rows are grouped by user and time-ordered.
 #[pyfunction]
-pub fn smooth_trajectory_presorted<'py>(
-    py: Python<'py>,
+pub fn smooth_trajectory_presorted(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
     config: PySmoothConfig,
 ) -> PyResult<SmoothOutput> {
-    let (out_lats, out_lngs) = run_presorted_timed_coordinate_arrow_ms(
+    let (lats, lngs) = run_presorted_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -103,8 +100,5 @@ pub fn smooth_trajectory_presorted<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    Ok((
-        arrow_f64_output(py, out_lats)?,
-        arrow_f64_output(py, out_lngs)?,
-    ))
+    Ok((f64_results_into_arrow(lats), f64_results_into_arrow(lngs)))
 }

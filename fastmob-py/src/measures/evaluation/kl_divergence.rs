@@ -5,7 +5,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{arrow_values, as_f64_array};
 
-/// Compute KL divergence from paired Arrow float64 arrays in Rust.
+/// Kullback-Leibler divergence `D(a || b)`; counts are normalized first.
 #[pyfunction]
 pub fn kullback_leibler_divergence(a: ArrowPyArray, b: ArrowPyArray) -> PyResult<f64> {
     let a = as_f64_array(a, "true")?;

@@ -10,20 +10,18 @@ use crate::adapters::trajectory::{
 };
 use crate::utils::f64_results_into_arrow;
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
-
+/// Farthest distance of each user's points from that user's reference point (usually home).
+///
+/// `home_lats`/`home_lngs` hold one point per user; each user's rows are contiguous.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn max_distance_from_point_presorted<'py>(
-    py: Python<'py>,
+pub fn max_distance_from_point_presorted(
+    py: Python<'_>,
     home_lats: ArrowPyArray,
     home_lngs: ArrowPyArray,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
+    ends: ArrowPyArray,
+) -> PyResult<ArrowPyArray> {
     let values = run_presorted_group_coordinate_arrow(
         py,
         home_lats,
@@ -43,20 +41,20 @@ pub fn max_distance_from_point_presorted<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    arrow_f64_output(py, values)
+    Ok(f64_results_into_arrow(values))
 }
 
+/// [`max_distance_from_point_presorted`] for rows reached through `indices`.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn max_distance_from_point_indexed<'py>(
-    py: Python<'py>,
+pub fn max_distance_from_point_indexed(
+    py: Python<'_>,
     home_lats: ArrowPyArray,
     home_lngs: ArrowPyArray,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
+) -> PyResult<ArrowPyArray> {
     let values = run_indexed_group_coordinate_arrow(
         py,
         home_lats,
@@ -73,10 +71,10 @@ pub fn max_distance_from_point_indexed<'py>(
                 view.coordinates.row_longitudes,
                 view.indices,
                 view.ends,
-                view.valid_rows,
+                view.coordinates.valid_rows,
             )
         },
     )?
     .map_err(PyValueError::new_err)?;
-    arrow_f64_output(py, values)
+    Ok(f64_results_into_arrow(values))
 }

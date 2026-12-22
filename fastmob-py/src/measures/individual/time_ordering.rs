@@ -16,15 +16,17 @@ use fastmob_core::measures::individual::time_ordering::{
 use fastmob_core::utils::all_finite;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::PyArray;
+use pyo3_arrow::PyArray as ArrowPyArray;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use crate::utils::{
-    NULL_TIMESTAMP_SENTINEL_MS, arrow_u32_values, arrow_u64_values, as_nullable_f64_array,
-    as_nullable_i64_array, as_u32_array, as_u64_array, extract_arrow_array, u64_results_into_arrow,
+    NULL_TIMESTAMP_SENTINEL_MS, arrow_values, as_nullable_f64_array, as_nullable_i64_array,
+    as_u32_array, as_u64_array, extract_arrow_array, u64_results_into_arrow,
 };
 
+/// The `i64` values of a timestamp column of any unit, with nulls written as
+/// [`NULL_TIMESTAMP_SENTINEL_MS`]. Borrows the Arrow buffer when there are no nulls.
 enum TimestampValues {
     Second(TimestampSecondArray),
     Millisecond(TimestampMillisecondArray),
@@ -45,7 +47,7 @@ impl TimestampValues {
     }
 }
 
-fn timestamp_values(array: PyArray, name: &str) -> PyResult<TimestampValues> {
+fn timestamp_values(array: ArrowPyArray, name: &str) -> PyResult<TimestampValues> {
     let (array_ref, _field) = array.into_inner();
     macro_rules! timestamp_array {
         ($ty:ty, $variant:ident) => {{
@@ -60,7 +62,7 @@ fn timestamp_values(array: PyArray, name: &str) -> PyResult<TimestampValues> {
                 let mut values = array.values().to_vec();
                 for (idx, value) in values.iter_mut().enumerate() {
                     if array.is_null(idx) {
-                        *value = i64::MIN;
+                        *value = NULL_TIMESTAMP_SENTINEL_MS;
                     }
                 }
                 Ok(TimestampValues::Normalized(values))
@@ -85,18 +87,15 @@ fn timestamp_values(array: PyArray, name: &str) -> PyResult<TimestampValues> {
     }
 }
 
-fn index_results(values: Vec<u64>) -> PyArray {
-    u64_results_into_arrow(values)
-}
-
+/// `(starts, ends)` of each user's run in a uid column that is already grouped.
 #[pyfunction]
 pub fn presorted_user_starts_ends(
     py: Python<'_>,
     uids: &Bound<'_, PyAny>,
-) -> PyResult<(PyArray, PyArray)> {
+) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let uids = as_u32_array(extract_arrow_array(uids, "uids")?, "uids")?;
-    let (starts, ends) = py.detach(|| presorted_ranges_for_u32_codes(arrow_u32_values(&uids)));
-    Ok((index_results(starts), index_results(ends)))
+    let (starts, ends) = py.detach(|| presorted_ranges_for_u32_codes(arrow_values(&uids)));
+    Ok((u64_results_into_arrow(starts), u64_results_into_arrow(ends)))
 }
 
 /// Are timestamps non-decreasing across the whole column?
@@ -110,8 +109,10 @@ pub fn validate_timestamps_sorted(py: Python<'_>, timestamps: &Bound<'_, PyAny>)
     Ok(py.detach(|| validate_non_decreasing_timestamps(timestamps.values())))
 }
 
+/// `(starts, ends, grouped)`; `grouped` is `None` when grouping was not checked.
 type RunScan = (Vec<u64>, Vec<u64>, Option<bool>);
 
+/// Find runs batch by batch, stopping at the first value that starts a second run.
 fn grouped_boundaries<T: Eq + std::hash::Hash>(
     values: &[T],
     scan: impl Fn(&[T]) -> (Vec<u64>, Vec<u64>),
@@ -180,35 +181,32 @@ fn scan_runs(py: Python<'_>, array: &dyn Array, check_grouped: bool) -> Option<R
     None
 }
 
-/// Start/end offsets of each maximal run of equal uid values, or `None` when
-/// the column's type is not one this can scan directly.
+/// `(starts, ends)` of each maximal run of equal adjacent values.
 ///
-/// Only fixed-width primitive columns with no nulls are handled: those are a
-/// flat buffer whose runs are found by comparing adjacent elements, which is
-/// what makes this an order of magnitude cheaper than `run_end_encode`.
-/// Anything else (strings, dictionaries, a column with nulls) returns `None`
+/// Only fixed-width primitive columns without nulls are handled: their runs are
+/// found by comparing adjacent elements, an order of magnitude cheaper than
+/// `run_end_encode`. Anything else (strings, dictionaries, nulls) returns `None`
 /// so the caller can fall back rather than get a subtly different grouping.
 #[pyfunction]
 pub fn value_run_boundaries(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-) -> PyResult<Option<(PyArray, PyArray)>> {
+) -> PyResult<Option<(ArrowPyArray, ArrowPyArray)>> {
     let (array, _field) = extract_arrow_array(values, "values")?.into_inner();
     if array.null_count() != 0 {
         return Ok(None);
     }
     Ok(scan_runs(py, array.as_ref(), false)
-        .map(|(starts, ends, _)| (index_results(starts), index_results(ends))))
+        .map(|(starts, ends, _)| (u64_results_into_arrow(starts), u64_results_into_arrow(ends))))
 }
 
-/// Like `value_run_boundaries`, but also reports whether the runs are grouped
-/// (no value starts two runs). Returns empty offsets when a repeated run is found.
-/// Returns `None` for anything the flat-buffer scan declines.
+/// [`value_run_boundaries`] plus whether the column is grouped (no value starts two
+/// runs). The offsets are empty when it is not.
 #[pyfunction]
 pub fn value_run_boundaries_checked(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-) -> PyResult<Option<(PyArray, PyArray, bool)>> {
+) -> PyResult<Option<(ArrowPyArray, ArrowPyArray, bool)>> {
     let (array, _field) = extract_arrow_array(values, "values")?.into_inner();
     if array.null_count() != 0 {
         return Ok(None);
@@ -216,19 +214,18 @@ pub fn value_run_boundaries_checked(
     Ok(
         scan_runs(py, array.as_ref(), true).map(|(starts, ends, grouped)| {
             (
-                index_results(starts),
-                index_results(ends),
+                u64_results_into_arrow(starts),
+                u64_results_into_arrow(ends),
                 grouped.unwrap_or(false),
             )
         }),
     )
 }
 
-/// Validate that timestamps rise within every run delimited by `ends`.
+/// Are timestamps non-decreasing within every run delimited by `ends`?
 ///
-/// The counterpart to `validate_grouped_user_timestamps` for callers that
-/// already hold run boundaries -- deriving them from a `run_end_encode` scan is
-/// cheaper than dense-coding the uid column when the answer turns out to be yes.
+/// For callers that already hold run boundaries, which are cheaper to get than
+/// dense codes for the uid column.
 #[pyfunction]
 pub fn validate_timestamps_within_ends(
     py: Python<'_>,
@@ -238,9 +235,7 @@ pub fn validate_timestamps_within_ends(
     let timestamps =
         timestamp_values(extract_arrow_array(timestamps, "timestamps")?, "timestamps")?;
     let ends = as_u64_array(extract_arrow_array(ends, "ends")?, "ends")?;
-    Ok(py.detach(|| {
-        validate_non_decreasing_within_ends(timestamps.values(), arrow_u64_values(&ends))
-    }))
+    Ok(py.detach(|| validate_non_decreasing_within_ends(timestamps.values(), arrow_values(&ends))))
 }
 
 /// Do the coordinate columns hold only finite, non-null values?
@@ -266,11 +261,11 @@ pub fn coordinates_all_finite(
 
 /// Do the millisecond timestamps hold only real values?
 ///
-/// Null timestamps reach the kernels as the `NULL_TIMESTAMP_SENTINEL_MS` sentinel (or, for a column
-/// that still carries Arrow nulls, as nulls); the indexed kernels skip those rows, the contiguous
-/// ones cannot. The companion of `coordinates_all_finite` for the timestamp column.
+/// A null timestamp reaches the kernels as [`NULL_TIMESTAMP_SENTINEL_MS`] or as an
+/// Arrow null. The indexed kernels skip such rows; the presorted ones cannot. This is
+/// the timestamp counterpart of [`coordinates_all_finite`].
 #[pyfunction]
-pub fn timestamps_ms_all_valid(py: Python<'_>, timestamps_ms: PyArray) -> PyResult<bool> {
+pub fn timestamps_ms_all_valid(py: Python<'_>, timestamps_ms: ArrowPyArray) -> PyResult<bool> {
     let timestamps = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
     if timestamps.null_count() != 0 {
         return Ok(false);
@@ -279,6 +274,8 @@ pub fn timestamps_ms_all_valid(py: Python<'_>, timestamps_ms: PyArray) -> PyResu
     Ok(py.detach(|| values.par_iter().all(|&t| t != NULL_TIMESTAMP_SENTINEL_MS)))
 }
 
+/// `(indices, ends)` listing each user's rows in time order. Without `uids`, all rows
+/// belong to one user.
 #[pyfunction]
 #[pyo3(signature = (uids, timestamps, num_groups = None))]
 pub fn time_ordered_user_indices(
@@ -286,7 +283,7 @@ pub fn time_ordered_user_indices(
     uids: Option<&Bound<'_, PyAny>>,
     timestamps: &Bound<'_, PyAny>,
     num_groups: Option<usize>,
-) -> PyResult<(PyArray, PyArray)> {
+) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let timestamps =
         timestamp_values(extract_arrow_array(timestamps, "timestamps")?, "timestamps")?;
     let ordered = if let Some(uids) = uids {
@@ -295,16 +292,15 @@ pub fn time_ordered_user_indices(
             PyValueError::new_err("num_groups is required when uids are provided")
         })?;
         py.detach(|| {
-            time_ordered_indices_for_u32_codes(
-                arrow_u32_values(&uids),
-                timestamps.values(),
-                num_groups,
-            )
+            time_ordered_indices_for_u32_codes(arrow_values(&uids), timestamps.values(), num_groups)
         })
         .map_err(PyValueError::new_err)?
     } else {
         py.detach(|| time_ordered_indices_single_user(timestamps.values()))
     };
     let (indices, ends) = split_ordered_index_ranges(ordered);
-    Ok((index_results(indices), index_results(ends)))
+    Ok((
+        u64_results_into_arrow(indices),
+        u64_results_into_arrow(ends),
+    ))
 }

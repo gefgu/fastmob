@@ -9,17 +9,20 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_i64_values, arrow_values, as_f64_array, as_i64_array, f64_results_into_arrow,
-    i32_results_into_arrow, i64_results_into_arrow,
+    SECONDS_PER_DAY, arrow_values, as_f64_array, as_i64_array, f64_results_into_arrow,
+    i32_results_into_arrow, i64_results_into_arrow, u64_from_usize,
 };
 
-const SECONDS_PER_DAY: i64 = 86_400;
+// In every function, the chain has `slots_per_day * 2` states (slot of day, at home or not),
+// and the matrices are square in that number, flattened row by row.
 
 #[inline]
 fn slot_seconds_for(slots_per_day: usize) -> i64 {
     SECONDS_PER_DAY / slots_per_day as i64
 }
 
+/// `counts` plus the transitions of one user's per-slot location ranks, starting at slot
+/// of day `shift`.
 #[pyfunction]
 #[pyo3(signature = (values, shift, counts, slots_per_day=24))]
 pub fn markov_diary_update_chain<'py>(
@@ -36,6 +39,7 @@ pub fn markov_diary_update_chain<'py>(
     Ok(out.into_pyarray(py))
 }
 
+/// Scale each row of `counts` to sum to 1 (all-zero rows stay zero).
 #[pyfunction]
 #[pyo3(signature = (counts, slots_per_day=24))]
 pub fn markov_diary_normalize<'py>(
@@ -48,6 +52,7 @@ pub fn markov_diary_normalize<'py>(
     out.into_pyarray(py)
 }
 
+/// Turn each row of probabilities into cumulative probabilities.
 #[pyfunction]
 #[pyo3(signature = (probs, slots_per_day=24))]
 pub fn markov_diary_build_cdf<'py>(
@@ -59,6 +64,7 @@ pub fn markov_diary_build_cdf<'py>(
     cdf.into_pyarray(py)
 }
 
+/// Fit the diary chain on `(user, timestamp, location)` rows; returns its cumulative matrix.
 #[pyfunction]
 #[pyo3(signature = (uids, timestamps_ns, loc_codes, n_individuals, slots_per_day=24))]
 pub fn markov_diary_fit_from_arrays<'py>(
@@ -80,41 +86,42 @@ pub fn markov_diary_fit_from_arrays<'py>(
     Ok(cdf.into_pyarray(py))
 }
 
+/// [`markov_diary_fit_from_arrays`] for Arrow columns.
 #[pyfunction]
 #[pyo3(signature = (uids, timestamps_ns, loc_codes, n_individuals, slots_per_day=24))]
-pub fn markov_diary_fit_from_arrow<'py>(
-    py: Python<'py>,
+pub fn markov_diary_fit_from_arrow(
     uids: ArrowPyArray,
     timestamps_ns: ArrowPyArray,
     loc_codes: ArrowPyArray,
     n_individuals: usize,
     slots_per_day: usize,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<ArrowPyArray> {
     let uids = as_i64_array(uids, "uids")?;
     let timestamps = as_i64_array(timestamps_ns, "timestamps_ns")?;
     let locations = as_i64_array(loc_codes, "loc_codes")?;
     let cdf = markov_diary_fit_from_arrays_impl(
-        arrow_i64_values(&uids),
-        arrow_i64_values(&timestamps),
-        arrow_i64_values(&locations),
+        arrow_values(&uids),
+        arrow_values(&timestamps),
+        arrow_values(&locations),
         n_individuals,
         slots_per_day,
     )
     .map_err(PyValueError::new_err)?;
-    Ok(Py::new(py, f64_results_into_arrow(cdf))?.into_any())
+    Ok(f64_results_into_arrow(cdf))
 }
 
+/// One diary per agent, as `(timestamps, abstract_locations, starts, ends)`; agent `i` owns
+/// `starts[i]..ends[i]`. Location 0 is home, and without a matrix every agent stays there.
 #[pyfunction]
 #[pyo3(signature = (cdf_matrix, diary_length, start_ts, n_agents, master_seed, slots_per_day=24))]
-pub fn markov_diary_batch_generate_arrow<'py>(
-    py: Python<'py>,
+pub fn markov_diary_batch_generate_arrow(
     cdf_matrix: Option<ArrowPyArray>,
     diary_length: usize,
     start_ts: i64,
     n_agents: usize,
     master_seed: u64,
     slots_per_day: usize,
-) -> PyResult<(Py<PyAny>, Py<PyAny>, Vec<u64>, Vec<u64>)> {
+) -> PyResult<(ArrowPyArray, ArrowPyArray, Vec<u64>, Vec<u64>)> {
     let cdf = cdf_matrix
         .map(|values| as_f64_array(values, "cdf_matrix"))
         .transpose()?;
@@ -128,13 +135,14 @@ pub fn markov_diary_batch_generate_arrow<'py>(
         slot_seconds_for(slots_per_day),
     );
     Ok((
-        Py::new(py, i64_results_into_arrow(timestamps))?.into_any(),
-        Py::new(py, i32_results_into_arrow(locations))?.into_any(),
-        starts.into_iter().map(|value| value as u64).collect(),
-        ends.into_iter().map(|value| value as u64).collect(),
+        i64_results_into_arrow(timestamps),
+        i32_results_into_arrow(locations),
+        u64_from_usize(starts),
+        u64_from_usize(ends),
     ))
 }
 
+/// [`markov_diary_batch_generate_arrow`] with NumPy arrays.
 #[pyfunction]
 #[pyo3(signature = (cdf_matrix, diary_length, start_ts, n_agents, master_seed, slots_per_day=24))]
 pub fn markov_diary_batch_generate<'py>(
@@ -167,11 +175,12 @@ pub fn markov_diary_batch_generate<'py>(
     Ok((
         flat_ts.into_pyarray(py),
         flat_locs.into_pyarray(py),
-        starts.into_iter().map(|value| value as u64).collect(),
-        ends.into_iter().map(|value| value as u64).collect(),
+        u64_from_usize(starts),
+        u64_from_usize(ends),
     ))
 }
 
+/// One diary, as `(timestamps, abstract_locations)`.
 #[pyfunction]
 #[pyo3(signature = (cdf_matrix, diary_length, start_ts, seed, slots_per_day=24))]
 pub fn markov_diary_generate<'py>(
