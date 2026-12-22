@@ -680,3 +680,24 @@ def test_sts_epr_follows_the_slot_length_of_the_diary_generator():
     times = pd.to_datetime(result["datetime"])
     assert (times.dt.minute == 30).any()
     assert times.max() >= end - pd.Timedelta(hours=2)
+
+
+def test_geosim_move_choices_do_not_depend_on_waiting_times():
+    """With two places, half the agents explore on their first move, however long they waited before it."""
+    start = pd.Timestamp("2020-01-01")
+    model = GeoSim(rho=0.5, gamma=0.2, alpha=0.0, tau=5.0, min_wait_time_hours=10.0)
+    n_agents = 4000
+
+    result = model.generate(
+        start, start + pd.Timedelta(hours=1000), _locations(_tessellation(2)), n_agents=n_agents, random_state=42
+    ).df
+
+    moves = result.groupby("uid").cumcount()
+    starts = result[moves == 0].set_index("uid")
+    first = result[moves == 1].set_index("uid")
+    waits_h = (first["datetime"] - starts["datetime"]).dt.total_seconds() / 3600
+    explored = first["lat"] != starts["lat"]
+
+    assert len(first) == n_agents
+    assert 0.45 < explored.mean() < 0.55
+    assert waits_h[explored].mean() == pytest.approx(waits_h[~explored].mean(), abs=0.5)
