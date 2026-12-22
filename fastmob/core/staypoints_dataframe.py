@@ -475,7 +475,7 @@ class Staypoints(BaseDataFrame):
 
         return interest_network(self, locations)
 
-    def generate_daily_motifs(self, locations: Locations) -> IntoDataFrame:
+    def generate_daily_motifs(self, locations: Locations, *, carry_over_previous_night: bool = False) -> IntoDataFrame:
         """Compute one home-anchored mobility motif per user and day.
 
         See `fastmob.measures.individual.motifs.daily_motifs_from_staypoints`.
@@ -484,6 +484,8 @@ class Staypoints(BaseDataFrame):
         ----------
         locations : Locations
             Global catalogue with home-location labels available to the motif method.
+        carry_over_previous_night : bool, optional
+            Start a day where the previous night was spent, instead of at home. Default False.
 
         Returns
         -------
@@ -496,4 +498,4 @@ class Staypoints(BaseDataFrame):
         """
         from ..measures.individual.motifs import daily_motifs_from_staypoints
 
-        return daily_motifs_from_staypoints(self, locations)
+        return daily_motifs_from_staypoints(self, locations, carry_over_previous_night=carry_over_previous_night)

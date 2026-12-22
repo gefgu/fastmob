@@ -218,6 +218,7 @@ def daily_motifs(
     datetime_col: str | None = None,
     end_datetime_col: str | None = None,
     duration_col: str | None = None,
+    carry_over_previous_night: bool = False,
 ) -> IntoDataFrame:
     """Compute one home-anchored mobility motif per user and day.
 
@@ -229,8 +230,9 @@ def daily_motifs(
     3. In Rust (``daily_motifs_presorted`` or ``daily_motifs_indexed``), takes as primary home
        the ``"HOME"`` node with the most duration in visits starting between 22:00 and 06:00, or
        the most visited one. Users without a ``"HOME"`` visit produce no rows.
-    4. For each day (by visit start), builds the node sequence from home, closes it at home when
-       it does not end at one, and gives graphs of the same shape the same id.
+    4. For each day (by visit start), builds the node sequence from home (see
+       ``carry_over_previous_night``), closes it at home when it does not end at one, and gives
+       graphs of the same shape the same id.
 
     Parameters
     ----------
@@ -248,6 +250,10 @@ def daily_motifs(
         Visit end column; auto-detected when None. It is required.
     duration_col : str, optional
         Visit duration column, used to choose the primary home; auto-detected when None.
+    carry_over_previous_night : bool, optional
+        Start a day where the previous night was spent instead of at the primary home: at the
+        place of the previous visit, if that visit ended at 23:00 of the day before or later. A
+        day that ends away from home is still closed at home. Default False.
 
     Returns
     -------
@@ -309,6 +315,7 @@ def daily_motifs(
             durations,
             ends,
             home_purpose_code,
+            carry_over_previous_night,
         )
     else:
         raw_users, raw_dates, raw_motifs = _core.daily_motifs_indexed(
@@ -320,6 +327,7 @@ def daily_motifs(
             indices,
             ends,
             home_purpose_code,
+            carry_over_previous_night,
         )
 
     return _assemble_motif_result(columns.uid, uid_dtype, uid_labels, backend, raw_users, raw_dates, raw_motifs)
@@ -396,6 +404,8 @@ def _assemble_motif_result(
 def daily_motifs_from_staypoints(
     staypoints: Staypoints,
     locations: Locations,
+    *,
+    carry_over_previous_night: bool = False,
 ) -> IntoDataFrame:
     """Compute daily motifs directly from a ``Staypoints``/``Locations`` pair.
 
@@ -415,6 +425,8 @@ def daily_motifs_from_staypoints(
         Staypoints with a user column and a ``location_id`` column.
     locations : Locations
         User-scoped locations with a ``purpose`` column.
+    carry_over_previous_night : bool, optional
+        Start a day where the previous night was spent, as in `daily_motifs`. Default False.
 
     Returns
     -------
@@ -485,6 +497,7 @@ def daily_motifs_from_staypoints(
             ends,
             home_purpose_code,
             unmatched_purpose_code,
+            carry_over_previous_night,
         )
     else:
         raw_users, raw_dates, raw_motifs = _core.daily_motifs_indexed_joined(
@@ -499,6 +512,7 @@ def daily_motifs_from_staypoints(
             ends,
             home_purpose_code,
             unmatched_purpose_code,
+            carry_over_previous_night,
         )
 
     return _assemble_motif_result(uid_col, uid_dtype, uid_labels, backend, raw_users, raw_dates, raw_motifs)

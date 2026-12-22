@@ -1,10 +1,10 @@
 use arrow_array::{Array, ArrayRef, LargeStringArray, StringArray, StringViewArray, UInt16Array};
 use fastmob_core::measures::individual::motifs::{
-    canonical_adjacency_form as core_canonical_adjacency_form,
-    compute_daily_motifs_indexed as core_compute_daily_motifs_indexed,
-    compute_daily_motifs_indexed_joined as core_compute_daily_motifs_indexed_joined,
-    compute_daily_motifs_presorted as core_compute_daily_motifs_presorted,
-    compute_daily_motifs_presorted_joined as core_compute_daily_motifs_presorted_joined,
+    DailyMotifOptions, canonical_adjacency_form as core_canonical_adjacency_form,
+    compute_daily_motifs_indexed_joined_with_options as core_compute_daily_motifs_indexed_joined,
+    compute_daily_motifs_indexed_with_options as core_compute_daily_motifs_indexed,
+    compute_daily_motifs_presorted_joined_with_options as core_compute_daily_motifs_presorted_joined,
+    compute_daily_motifs_presorted_with_options as core_compute_daily_motifs_presorted,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -223,7 +223,11 @@ pub fn encode_motif_purposes(values: PyChunkedArray) -> PyResult<(ArrowPyArray, 
 // ---------------------------------------------------------------------------
 
 /// Daily mobility motif of every user and day, rows reached through `indices`.
+///
+/// With `carry_over_previous_night`, a day starts at the place of the previous visit if that
+/// visit lasted until 23:00 of the day before or later, instead of at the primary home.
 #[pyfunction]
+#[pyo3(signature = (location_codes, purpose_codes, start_timestamps, end_timestamps, durations, indices, ends, home_purpose_code, carry_over_previous_night=false))]
 pub fn daily_motifs_indexed(
     py: Python<'_>,
     location_codes: ArrowPyArray,
@@ -234,7 +238,9 @@ pub fn daily_motifs_indexed(
     indices: ArrowPyArray,
     ends: ArrowPyArray,
     home_purpose_code: u16,
+    carry_over_previous_night: bool,
 ) -> PyResult<DailyMotifsPy> {
+    let options = DailyMotifOptions::default().carry_over_previous_night(carry_over_previous_night);
     let location_codes = as_u32_array(location_codes, "location_codes")?;
     let purpose_codes = as_u16_array(purpose_codes, "purpose_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
@@ -257,6 +263,7 @@ pub fn daily_motifs_indexed(
             index_values,
             end_values,
             home_purpose_code,
+            options,
         )
     });
     motif_result(result)
@@ -264,6 +271,7 @@ pub fn daily_motifs_indexed(
 
 /// [`daily_motifs_indexed`] when each user's rows are contiguous.
 #[pyfunction]
+#[pyo3(signature = (location_codes, purpose_codes, start_timestamps, end_timestamps, durations, ends, home_purpose_code, carry_over_previous_night=false))]
 pub fn daily_motifs_presorted(
     py: Python<'_>,
     location_codes: ArrowPyArray,
@@ -273,7 +281,9 @@ pub fn daily_motifs_presorted(
     durations: Option<ArrowPyArray>,
     ends: ArrowPyArray,
     home_purpose_code: u16,
+    carry_over_previous_night: bool,
 ) -> PyResult<DailyMotifsPy> {
+    let options = DailyMotifOptions::default().carry_over_previous_night(carry_over_previous_night);
     let location_codes = as_u32_array(location_codes, "location_codes")?;
     let purpose_codes = as_u16_array(purpose_codes, "purpose_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
@@ -293,6 +303,7 @@ pub fn daily_motifs_presorted(
             duration_values,
             end_values,
             home_purpose_code,
+            options,
         )
     });
     motif_result(result)
@@ -331,6 +342,7 @@ fn build_purpose_lookup(
 /// [`daily_motifs_indexed`] without a `purpose_codes` column: each row's purpose is looked up
 /// by `(user, location_code)` in the three `lookup_*` columns.
 #[pyfunction]
+#[pyo3(signature = (location_codes, start_timestamps, end_timestamps, durations, lookup_user_idx, lookup_location_code, lookup_purpose_code, indices, ends, home_purpose_code, unmatched_purpose_code, carry_over_previous_night=false))]
 pub fn daily_motifs_indexed_joined(
     py: Python<'_>,
     location_codes: ArrowPyArray,
@@ -344,7 +356,9 @@ pub fn daily_motifs_indexed_joined(
     ends: ArrowPyArray,
     home_purpose_code: u16,
     unmatched_purpose_code: u16,
+    carry_over_previous_night: bool,
 ) -> PyResult<DailyMotifsPy> {
+    let options = DailyMotifOptions::default().carry_over_previous_night(carry_over_previous_night);
     let location_codes = as_u32_array(location_codes, "location_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
     let ends_ts = as_timestamp_us_array(end_timestamps, "end_timestamps")?;
@@ -368,6 +382,7 @@ pub fn daily_motifs_indexed_joined(
             home_purpose_code,
             &lookup,
             unmatched_purpose_code,
+            options,
         )
     });
     motif_result(result)
@@ -375,6 +390,7 @@ pub fn daily_motifs_indexed_joined(
 
 /// [`daily_motifs_indexed_joined`] when each user's rows are contiguous.
 #[pyfunction]
+#[pyo3(signature = (location_codes, start_timestamps, end_timestamps, durations, lookup_user_idx, lookup_location_code, lookup_purpose_code, ends, home_purpose_code, unmatched_purpose_code, carry_over_previous_night=false))]
 pub fn daily_motifs_presorted_joined(
     py: Python<'_>,
     location_codes: ArrowPyArray,
@@ -387,7 +403,9 @@ pub fn daily_motifs_presorted_joined(
     ends: ArrowPyArray,
     home_purpose_code: u16,
     unmatched_purpose_code: u16,
+    carry_over_previous_night: bool,
 ) -> PyResult<DailyMotifsPy> {
+    let options = DailyMotifOptions::default().carry_over_previous_night(carry_over_previous_night);
     let location_codes = as_u32_array(location_codes, "location_codes")?;
     let starts = as_timestamp_us_array(start_timestamps, "start_timestamps")?;
     let ends_ts = as_timestamp_us_array(end_timestamps, "end_timestamps")?;
@@ -408,6 +426,7 @@ pub fn daily_motifs_presorted_joined(
             home_purpose_code,
             &lookup,
             unmatched_purpose_code,
+            options,
         )
     });
     motif_result(result)
