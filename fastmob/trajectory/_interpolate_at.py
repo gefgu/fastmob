@@ -7,9 +7,9 @@ import numpy as np
 
 from fastmob._core import interpolate_at_indexed, interpolate_at_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
+    _backend_values,
     _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
@@ -18,12 +18,6 @@ from fastmob.utils._common import (
     _timestamps_ms_to_datetime_ns,
     _to_native,
 )
-
-# Bare extractor supplies numeric timestamps to the interpolation kernel.
-# Ordering receives the original Arrow timestamp array separately. lat/lng go
-# to Arrow unconditionally.
-# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 _INTERPOLATE_AT_METHODS = ("linear", "nearest")
 
@@ -124,7 +118,7 @@ def interpolate_at(
     lngs_data = df.get_column(lng_col).to_arrow()
     timestamps = _extract_timestamps(df, datetime_col)
     timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
-    times_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
+    times_data = _backend_values(timestamps)
 
     query_times_s = _query_timestamps_s(at)
 

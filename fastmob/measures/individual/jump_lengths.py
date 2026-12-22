@@ -6,18 +6,16 @@ import narwhals as nw
 
 from fastmob._core import jump_lengths_indexed, jump_lengths_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
     _detect_trajectory_columns,
     _float_arrow,
     _grouped_arrow_values,
+    _is_arrow_backed,
     _to_native,
     _with_datetime_column,
 )
-
-_DISPATCHER = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def jump_lengths(
@@ -139,7 +137,7 @@ def jump_lengths(
     flat_values = _as_arrow(flat_values)
 
     if merge:
-        if _DISPATCHER.get_backend_key(df) == "numpy":
+        if not _is_arrow_backed(df):
             return flat_values.to_numpy(zero_copy_only=False)
         return flat_values
 

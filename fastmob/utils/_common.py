@@ -105,6 +105,16 @@ def _strip_time_zone(df: nw.DataFrame, column: str) -> nw.DataFrame:
     return df
 
 
+def _is_arrow_backed(data: nw.DataFrame | nw.Series) -> bool:
+    """True when the data lives in Arrow buffers (Polars or PyArrow), False for pandas-like backends."""
+    return data.implementation.value in ("polars", "pyarrow")
+
+
+def _backend_values(series: nw.Series) -> Any:
+    """Return a column in its backend's own buffers: Arrow for Polars/PyArrow, NumPy for pandas-like."""
+    return series.to_arrow() if _is_arrow_backed(series) else series.to_numpy()
+
+
 def _as_arrow(values: Any) -> pa.Array | pa.ChunkedArray:
     """Return a concrete Arrow array from a Narwhals, pyo3-arrow, or Arrow value.
 

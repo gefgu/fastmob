@@ -89,7 +89,8 @@ Use `scripts/build_release_wheels.sh` to reproduce supported Linux jobs locally.
   when assembling results. Keep pandas and Polars imports in tests and examples.
 - For new trajectory kernels, follow the existing indexed dispatch in
   `fastmob/measures/individual/jump_lengths.py`. Use backend-native column
-  extraction and preserve row validity through the indexed Rust path.
+  extraction (`fastmob.utils._common._backend_values`) and preserve row
+  validity through the indexed Rust path.
 - Prefer Arrow for dense numeric buffers. Reuse existing PyO3 adapters and
   register new extension functions in `fastmob-py/src/lib.rs`.
 - Add Python correctness coverage in the matching subtree under

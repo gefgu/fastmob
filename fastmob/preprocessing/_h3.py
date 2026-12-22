@@ -9,12 +9,13 @@ from fastmob._core import h3_to_latlng_arrow as _h3_to_latlng_arrow
 from fastmob._core import latlng_to_h3_arrow as _latlng_to_h3_arrow
 from fastmob._core import latlng_to_h3_numpy as _latlng_to_h3_numpy
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
-from fastmob.utils._common import LAT_CANDIDATES, LNG_CANDIDATES, _as_arrow, _pick_existing_column
-
-H3_DISPATCHER = TrajectoryDispatcher(
-    arrow_ops={"convert": _latlng_to_h3_arrow},
-    numpy_ops={"convert": _latlng_to_h3_numpy},
+from fastmob.utils._common import (
+    LAT_CANDIDATES,
+    LNG_CANDIDATES,
+    _as_arrow,
+    _backend_values,
+    _is_arrow_backed,
+    _pick_existing_column,
 )
 
 
@@ -62,8 +63,6 @@ def latlng_to_h3(
     '0x89283082e73ffff'
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    ops = H3_DISPATCHER.get_ops(df)
-
     if lat_col is None:
         lat_col = _pick_existing_column(df.columns, LAT_CANDIDATES)
     if lng_col is None:
@@ -74,10 +73,8 @@ def latlng_to_h3(
             f"Available columns: {df.columns}. Pass lat_col/lng_col explicitly."
         )
 
-    lats_data = ops["extract_data"](df.get_column(lat_col))
-    lngs_data = ops["extract_data"](df.get_column(lng_col))
-
-    raw_cells = ops["convert"](lats_data, lngs_data, resolution)
+    convert = _latlng_to_h3_arrow if _is_arrow_backed(df) else _latlng_to_h3_numpy
+    raw_cells = convert(_backend_values(df.get_column(lat_col)), _backend_values(df.get_column(lng_col)), resolution)
     cells = _as_arrow(raw_cells)
 
     # `.alias(...)` is required, not just `new_series(output_col, ...)`: when

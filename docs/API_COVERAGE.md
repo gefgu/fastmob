@@ -676,17 +676,6 @@ Small wrapper around an eager dataframe backend.
 | `to_pandas(self)` |  |  | Return the wrapped data as a native pandas DataFrame. |
 | `to_polars(self)` |  |  | Return the wrapped data as a native Polars DataFrame. |
 
-## Module `fastmob.core.dispatch`
-
-### `fastmob.core.dispatch.TrajectoryDispatcher`
-
-Handles routing Narwhals DataFrames to backend-specific mathematical implementations.
-
-| Method | Input | Output | Description |
-|---|---|---|---|
-| `get_backend_key(self, df: Any) -> str` |  |  | Determines if the backend should route to arrow or numpy paths. |
-| `get_ops(self, df: Any) -> dict` |  |  | Returns the fully merged operations dictionary safely. |
-
 ## Module `fastmob.core.flow_dataframe`
 
 ### `fastmob.core.flow_dataframe.FlowDataFrame` (extends `BaseDataFrame`)

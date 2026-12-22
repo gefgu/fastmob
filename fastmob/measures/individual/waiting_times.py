@@ -11,21 +11,17 @@ from fastmob._core import (
     waiting_times_presorted_flat,
 )
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
+    _backend_values,
     _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
     _extract_timestamps,
     _grouped_arrow_values,
+    _is_arrow_backed,
     _to_native,
 )
-
-# Kept for the elapsed-time kernel input below and the merge=True output
-# contract shim, matching jump_lengths.py's precedent. Ordering receives the
-# original Arrow timestamp array separately.
-_DISPATCHER = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def waiting_times(
@@ -128,11 +124,10 @@ def waiting_times(
         uid_col=uid_col,
     )
 
-    ops = _DISPATCHER.get_ops(df)
     timestamps = _extract_timestamps(df, datetime_col)
     timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
-    timestamps_data = ops["extract_data"](timestamps)
-    is_numpy_backend = _DISPATCHER.get_backend_key(df) == "numpy"
+    timestamps_data = _backend_values(timestamps)
+    is_numpy_backend = not _is_arrow_backed(df)
     uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamp_arrow)
     if indices is None:
         if merge:

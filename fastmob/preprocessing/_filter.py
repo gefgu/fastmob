@@ -11,9 +11,9 @@ from fastmob._core import (
     outlier_trajectory_indexed,
 )
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
     _as_arrow,
+    _backend_values,
     _build_indexed_user_ranges,
     _build_presorted_indices_and_ends,
     _detect_trajectory_columns,
@@ -21,9 +21,6 @@ from fastmob.utils._common import (
     _narwhals_safe_value,
     _with_datetime_column,
 )
-
-# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
 
 
 def _filter_speed(
@@ -66,7 +63,7 @@ def _filter_speed(
     uid_values = df.get_column(uid_col).to_arrow() if uid_col is not None else None
     # The elapsed-time kernel keeps its numeric input; ordering receives the
     # original Arrow timestamp array separately below.
-    times_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
+    times_data = _backend_values(timestamps)
     del timestamps
 
     config = FilterConfig(
@@ -77,7 +74,6 @@ def _filter_speed(
         ratio_max=ratio_max,
     )
 
-    # 3. Build ranges and select the appropriate core function from the dictionary
     if is_sorted:
         _, sorted_indices, ends = _build_presorted_indices_and_ends(df, uid_col, uid_values)
     else:
@@ -302,7 +298,7 @@ def filter(
     timestamp_arrow = None if is_sorted else df.get_column(datetime_col).to_arrow()
     uid_values = df.get_column(uid_col).to_arrow() if uid_col is not None else None
     timestamps = _extract_timestamps(df, datetime_col)
-    times_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
+    times_data = _backend_values(timestamps)
     del timestamps
 
     config = OutlierConfig(method=method_name, **params)
