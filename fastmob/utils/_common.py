@@ -10,6 +10,7 @@ A measure usually goes through this module in the same order:
 from __future__ import annotations
 
 import os
+import re
 import sys
 import warnings
 from collections.abc import Iterable, Sequence
@@ -47,6 +48,31 @@ if TYPE_CHECKING:
 
     # One column of values, as accepted by `_as_arrow`: a series of any backend, an array, a kernel result or a list.
     ColumnLike = Union[nw.Series, IntoSeries, np.ndarray, pa.Array, pa.ChunkedArray, _ArrowExportable, Sequence[Any]]
+
+
+def _read_every_pandas_time_zone() -> None:
+    """Make Narwhals read the dtype of a pandas datetime whatever its time zone is called.
+
+    Narwhals (2.19 at least) takes the zone from the dtype's name and only allows letters and ``/`` there, so
+    ``America/New_York``, ``Etc/GMT+3`` or a fixed offset gave the dtype ``Unknown``, and every ``.dt`` step raised
+    ``TypeError``. This widens that one pattern to any name. It runs when fastmob is imported, because every
+    function reads dtypes through Narwhals; `tests/correctness/test_time_zones.py` covers all zones.
+
+    A Narwhals that no longer has the pattern, or already allows any name, is left alone.
+    """
+    try:
+        from narwhals._pandas_like import utils as pandas_like
+
+        pattern = pandas_like.PATTERN_PD_DATETIME
+        widened = pattern.pattern.replace(r"[a-zA-Z\/]+", r"[^\]]+")
+        if widened != pattern.pattern:
+            pandas_like.PATTERN_PD_DATETIME = re.compile(widened, pattern.flags)
+            pandas_like.non_object_native_to_narwhals_dtype.cache_clear()
+    except (ImportError, AttributeError):  # pragma: no cover - a later Narwhals reorganised its internals
+        pass
+
+
+_read_every_pandas_time_zone()
 
 
 def require_optional(module_name: str, extra: str) -> ModuleType:
