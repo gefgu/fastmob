@@ -20,9 +20,10 @@ from fastmob.constants import (
 )
 from fastmob.utils._common import (
     _as_arrow,
+    _as_naive_microseconds,
+    _detect_visit_columns,
     _joint_factorize_arrow_values,
     _pick_existing_column,
-    _strip_time_zone,
     _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
     from fastmob.core.staypoints_dataframe import Staypoints
 
 
-class _VisitColumns(NamedTuple):
+class _MotifColumns(NamedTuple):
     """Names of the visit columns that `daily_motifs` reads."""
 
     uid: str
@@ -43,7 +44,7 @@ class _VisitColumns(NamedTuple):
     duration: str | None
 
 
-def _detect_visit_columns(
+def _detect_motif_columns(
     df: nw.DataFrame,
     *,
     uid_col: str | None,
@@ -52,7 +53,7 @@ def _detect_visit_columns(
     datetime_col: str | None,
     end_datetime_col: str | None,
     duration_col: str | None,
-) -> _VisitColumns:
+) -> _MotifColumns:
     """Resolve the visit columns that are not named explicitly.
 
     Every column but the duration is required: the result is assembled per user, so there is no
@@ -77,7 +78,7 @@ def _detect_visit_columns(
 
     Returns
     -------
-    _VisitColumns
+    _MotifColumns
         The resolved names; ``duration`` is None when there is no duration column.
 
     Raises
@@ -90,35 +91,39 @@ def _detect_visit_columns(
     >>> import narwhals as nw, pandas as pd
     >>> columns = ["uid", "location_id", "purpose", "start_timestamp", "end_timestamp"]
     >>> df = nw.from_native(pd.DataFrame(columns=columns), eager_only=True)
-    >>> _detect_visit_columns(
+    >>> _detect_motif_columns(
     ...     df, uid_col=None, location_col=None, purpose_col=None,
     ...     datetime_col=None, end_datetime_col=None, duration_col=None,
     ... ).start
     'start_timestamp'
     """
     columns = df.columns
-    uid_col = uid_col or _pick_existing_column(columns, USER_ID_CANDIDATES)
-    location_col = location_col or _pick_existing_column(columns, LOCATION_CANDIDATES)
-    purpose_col = purpose_col or _pick_existing_column(columns, PURPOSE_CANDIDATES)
-    datetime_col = datetime_col or _pick_existing_column(columns, TIMESTAMP_CANDIDATES)
-    end_datetime_col = end_datetime_col or _pick_existing_column(columns, END_TIMESTAMP_CANDIDATES)
+    names = _detect_visit_columns(
+        columns,
+        uid_col=uid_col,
+        location_col=location_col,
+        start_col=datetime_col,
+        end_col=end_datetime_col,
+        purpose_col=purpose_col,
+        purpose_candidates=PURPOSE_CANDIDATES,
+    )
 
-    if uid_col is None:
+    if names.uid is None:
         raise ValueError(f"Could not find a user-ID column; checked {USER_ID_CANDIDATES}")
-    if location_col is None:
+    if names.location is None:
         raise ValueError(f"Could not find a location column; checked {LOCATION_CANDIDATES}")
-    if purpose_col is None:
+    if names.purpose is None:
         raise ValueError(f"Could not find a purpose column; checked {PURPOSE_CANDIDATES}")
-    if datetime_col is None:
+    if names.start is None:
         raise ValueError(f"Could not find a start-timestamp column; checked {TIMESTAMP_CANDIDATES}")
-    if end_datetime_col is None:
+    if names.end is None:
         raise ValueError(f"Could not find an end-timestamp column; checked {END_TIMESTAMP_CANDIDATES}")
 
     if duration_col is None:
         duration_col = _pick_existing_column(columns, DURATION_CANDIDATES)
     elif duration_col not in columns:
         raise ValueError(f"Duration column {duration_col!r} does not exist.")
-    return _VisitColumns(uid_col, location_col, purpose_col, datetime_col, end_datetime_col, duration_col)
+    return _MotifColumns(names.uid, names.location, names.purpose, names.start, names.end, duration_col)
 
 
 def _encode_locations(*columns: nw.Series) -> tuple[pa.Array, ...]:
@@ -186,13 +191,6 @@ def _encode_purposes(purposes: nw.Series) -> tuple[pa.Array, int, int]:
         source = pa.chunked_array([_as_arrow(purposes)])
     codes, home_code, unmatched_code = _core.encode_motif_purposes(source)
     return pa.array(_as_arrow(codes)), home_code, unmatched_code
-
-
-def _as_naive_microseconds(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
-    """Drop time zones, keeping the local clock time, and cast the columns to the kernels' ``datetime[us]``."""
-    for column in columns:
-        df = _strip_time_zone(df, column)
-    return df.with_columns(nw.col(column).cast(nw.Datetime("us")) for column in columns)
 
 
 def _durations_arrow(df: nw.DataFrame, duration_col: str | None) -> pa.Array | None:
@@ -270,7 +268,7 @@ def daily_motifs(
     """
     df = nw.from_native(visits, eager_only=True)
     backend = df.implementation
-    columns = _detect_visit_columns(
+    columns = _detect_motif_columns(
         df,
         uid_col=uid_col,
         location_col=location_col,

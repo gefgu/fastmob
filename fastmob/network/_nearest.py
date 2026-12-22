@@ -1,3 +1,5 @@
+"""Nearest reference point of each query point, shared by graph snapping and the POI joins."""
+
 from __future__ import annotations
 
 import pyarrow as pa
@@ -11,6 +13,7 @@ def nearest_candidate(
     query_lng: pa.Array,
     ref_lat: pa.Array,
     ref_lng: pa.Array,
+    max_distance_m: float = float("inf"),
 ) -> tuple[pa.Array, pa.Array]:
     """Find each query point's nearest reference point by exact Haversine distance.
 
@@ -28,6 +31,8 @@ def nearest_candidate(
         ``float64`` latitudes of the reference points (e.g. POIs), without nulls.
     ref_lng : pyarrow.Array
         ``float64`` longitudes of the reference points, without nulls.
+    max_distance_m : float, optional
+        Longest distance to match over, in metres. Default: no limit.
 
     Returns
     -------
@@ -51,6 +56,6 @@ def nearest_candidate(
     if len(ref_lat) == 0 or n_queries == 0:
         return pa.nulls(n_queries, pa.int64()), pa.repeat(pa.scalar(float("inf")), n_queries)
 
-    rows, distances_m = nearest_nodes_arrow(query_lat, query_lng, ref_lat, ref_lng, float("inf"))
+    rows, distances_m = nearest_nodes_arrow(query_lat, query_lng, ref_lat, ref_lng, max_distance_m)
     rows = _as_arrow(rows)
     return pc.if_else(pc.greater_equal(rows, 0), rows, pa.scalar(None, pa.int64())), _as_arrow(distances_m)

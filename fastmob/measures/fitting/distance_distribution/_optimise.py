@@ -143,7 +143,7 @@ def _fit_counts(
     def objective(u: np.ndarray) -> float:
         return _neg_ll(family, grid, counts, values, _to_params(u, specs))
 
-    best_u, best_f = None, math.inf
+    best_u, best_f = starts[0], math.inf
     for start in starts:
         u, value = _nelder_mead(objective, start, step=step, max_iter=max_iter)
         if value < best_f:

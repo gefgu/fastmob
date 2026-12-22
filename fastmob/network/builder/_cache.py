@@ -55,7 +55,8 @@ def _read_cached_graph(paths: tuple[Path, Path], key: bytes) -> tuple[pa.Table, 
                 and tags.get(_ROAD_CACHE_GENERATION) == generation
                 for expected, schema, tags in zip((_NODES_SCHEMA, _EDGES_SCHEMA), schemas, metadata)
             ):
-                return tuple(file.read().replace_schema_metadata(None) for file in files)
+                nodes, edges = (file.read().replace_schema_metadata(None) for file in files)
+                return nodes, edges
     except (FileNotFoundError, pa.ArrowInvalid):
         pass
     return None

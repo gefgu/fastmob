@@ -529,12 +529,12 @@
   "page": "learn/compare-to-mobility-laws.md",
   "title": "How sure is the fit? Range, uncertainty and alternatives"
  },
- "fastmob.measures.fitting.distribution_tests.likelihood_ratio_test": {
+ "fastmob.measures.fitting.distance_distribution.significance.likelihood_ratio_test": {
   "anchor": "does-the-data-need-a-cutoff-and-does-a-different-family-fit-better",
   "page": "learn/compare-to-mobility-laws.md",
   "title": "Does the data need a cutoff, and does a different family fit better?"
  },
- "fastmob.measures.fitting.distribution_tests.vuong_test": {
+ "fastmob.measures.fitting.distance_distribution.significance.vuong_test": {
   "anchor": "does-the-data-need-a-cutoff-and-does-a-different-family-fit-better",
   "page": "learn/compare-to-mobility-laws.md",
   "title": "Does the data need a cutoff, and does a different family fit better?"
@@ -554,7 +554,7 @@
   "page": "learn/compare-to-mobility-laws.md",
   "title": "Law 2: the universal visitation law"
  },
- "fastmob.measures.fitting.xmin_selection.select_xmin": {
+ "fastmob.measures.fitting.distance_distribution.xmin_selection.select_xmin": {
   "anchor": "does-the-data-need-a-cutoff-and-does-a-different-family-fit-better",
   "page": "learn/compare-to-mobility-laws.md",
   "title": "Does the data need a cutoff, and does a different family fit better?"

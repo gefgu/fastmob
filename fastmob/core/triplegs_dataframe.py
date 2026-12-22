@@ -21,10 +21,10 @@ from typing import TYPE_CHECKING, Any
 import narwhals as nw
 
 from fastmob._core import tripleg_lengths_attributed
-from fastmob.utils._common import _as_arrow, _narwhals_safe_value
+from fastmob.utils._common import _as_arrow, _narwhals_safe_value, _require_columns
 
 from ._hierarchy_common import _UID_CODE_COL, _with_uid_codes
-from .base import BaseDataFrame, _require_columns
+from .base import BaseDataFrame
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -53,6 +53,21 @@ class Triplegs(BaseDataFrame):
         User-ID column name.
     validate : bool, optional
         When True (default), check that required columns are present.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Triplegs
+    >>> legs = Triplegs(pd.DataFrame({
+    ...     "tripleg_id": [0],
+    ...     "started_at": pd.to_datetime(["2020-01-01 08:00"]),
+    ...     "finished_at": pd.to_datetime(["2020-01-01 08:30"]),
+    ...     "length_km": [2.5],
+    ...     "duration_s": [1800.0],
+    ...     "mean_speed_kmh": [5.0],
+    ... }))
+    >>> legs.predict_transport_mode()["mode"].tolist()
+    ['slow_mobility']
     """
 
     def __init__(self, df: IntoDataFrame, uid_col: str | None = None, validate: bool = True) -> None:

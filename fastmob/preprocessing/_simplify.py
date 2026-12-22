@@ -180,17 +180,13 @@ def simplify(
     method_name, params = SIMPLIFY_METHODS[method](**method_kwargs)
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
-    )
-
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
+        cast_float_coordinates=True,
     )
 
     # With is_sorted the datetime column is not fetched for ordering, so each user's rows keep their stored order.

@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import maximum_distance_indexed, maximum_distance_presorted
-from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _detect_trajectory_columns,
-    _timestamp_arrow,
-)
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+from fastmob.core.base import BaseDataFrame
 
-from ._shared import _to_user_frame
+from ._shared import _per_user_distance
 
 
 def maximum_distance(
@@ -88,24 +81,13 @@ def maximum_distance(
     jump_lengths : All jump distances between consecutive points.
     distance_straight_line : Sum of all jump lengths per user.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
+    return _per_user_distance(
+        traj,
+        "maximum_distance",
+        maximum_distance_presorted,
+        maximum_distance_indexed,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
-        cast_float_coordinates=True,
     )
-
-    lats = _as_arrow(df.get_column(lat_col))
-    lngs = _as_arrow(df.get_column(lng_col))
-    uid_values, indices, ends = _build_user_ranges_auto(
-        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col), coordinates=(lats, lngs)
-    )
-    if indices is None:
-        distances = maximum_distance_presorted(lats, lngs, ends)
-    else:
-        distances = maximum_distance_indexed(lats, lngs, indices, ends)
-
-    return _to_user_frame(df, uid_col, uid_values, {"maximum_distance": _as_arrow(distances)})

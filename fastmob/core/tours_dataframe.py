@@ -19,11 +19,12 @@ from fastmob.utils._common import (
     _as_arrow,
     _list_column_from_offsets,
     _narwhals_safe_value,
+    _require_columns,
     _values_to_list,
 )
 
 from ._hierarchy_common import _UID_CODE_COL, _uid_labels_by_code, _with_interval_datetimes, _with_uid_codes
-from .base import BaseDataFrame, _require_columns
+from .base import BaseDataFrame
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -50,6 +51,20 @@ class Tours(BaseDataFrame):
         User-ID column name.
     validate : bool, optional
         When True (default), check that required columns are present.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Tours
+    >>> tours = Tours(pd.DataFrame({
+    ...     "tour_id": [0],
+    ...     "started_at": pd.to_datetime(["2020-01-01 08:00"]),
+    ...     "finished_at": pd.to_datetime(["2020-01-01 18:00"]),
+    ...     "location_id": [3],
+    ...     "journey": [[0, 1]],
+    ... }))
+    >>> len(tours), tours["journey"].tolist()
+    (1, [[0, 1]])
     """
 
     def __init__(self, df: IntoDataFrame, uid_col: str | None = None, validate: bool = True) -> None:

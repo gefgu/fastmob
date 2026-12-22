@@ -665,12 +665,6 @@ def exploration_profiling(
     if clustering_method not in valid_methods:
         raise ValueError(f"Unknown clustering_method {clustering_method!r}. Choose one of {valid_methods}.")
 
-    nw_visits = nw.from_native(visits, eager_only=True)
-    if user_id_col is None:
-        user_id_col = _pick_existing_column(nw_visits.columns, USER_ID_CANDIDATES)
-    if location_id_col is None:
-        location_id_col = _pick_existing_column(nw_visits.columns, LOCATION_CANDIDATES)
-
     stats = intermittance_and_degree_of_return(
         visits,
         user_id_col=user_id_col,

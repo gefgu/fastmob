@@ -27,10 +27,10 @@ For end-to-end examples, see [Compare to mobility laws](../learn/compare-to-mobi
 | [`DistributionFit.profile`](#fastmob.measures.fitting.distance_distribution.DistributionFit.profile) | Profile-likelihood interval of one parameter. | [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better) |
 | [`DistributionFit.summary`](#fastmob.measures.fitting.distance_distribution.DistributionFit.summary) | The estimates as a table. | [How sure is the fit? Range, uncertainty and alternatives](../learn/compare-to-mobility-laws.md#how-sure-is-the-fit-range-uncertainty-and-alternatives) |
 | [`ProfileInterval`](#fastmob.measures.fitting.distance_distribution.ProfileInterval) | Profile-likelihood interval of one parameter, from `DistributionFit.profile`. |  |
-| [`select_xmin`](#fastmob.measures.fitting.xmin_selection.select_xmin) | Pick `xmin` as the lower end of the range that makes the fit closest to the data. | [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better) |
-| [`likelihood_ratio_test`](#fastmob.measures.fitting.distribution_tests.likelihood_ratio_test) | Test a family against the family that extends it. | [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better) |
-| [`vuong_test`](#fastmob.measures.fitting.distribution_tests.vuong_test) | Vuong test of two families that are not nested. | [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better) |
-| [`ModelTest`](#fastmob.measures.fitting.distribution_tests.ModelTest) | Result of `likelihood_ratio_test` or `vuong_test`. |  |
+| [`select_xmin`](#fastmob.measures.fitting.distance_distribution.xmin_selection.select_xmin) | Pick `xmin` as the lower end of the range that makes the fit closest to the data. | [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better) |
+| [`likelihood_ratio_test`](#fastmob.measures.fitting.distance_distribution.significance.likelihood_ratio_test) | Test a family against the family that extends it. | [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better) |
+| [`vuong_test`](#fastmob.measures.fitting.distance_distribution.significance.vuong_test) | Vuong test of two families that are not nested. | [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better) |
+| [`ModelTest`](#fastmob.measures.fitting.distance_distribution.significance.ModelTest) | Result of `likelihood_ratio_test` or `vuong_test`. |  |
 | [`fit_values_to_truncated_powerlaw`](#fastmob.measures.fitting.fit_values_to_truncated_powerlaw) | Fit a truncated power law to positive values using a log histogram. | [Law 1](../learn/compare-to-mobility-laws.md#law-1-jump-lengths-follow-a-truncated-power-law) |
 | [`log_truncated_powerlaw`](#fastmob.measures.fitting.log_truncated_powerlaw) | Evaluate `log(c * (x + r0)**(-beta) * exp(-x / kappa))`. | [Law 1](../learn/compare-to-mobility-laws.md#law-1-jump-lengths-follow-a-truncated-power-law) |
 
@@ -67,25 +67,25 @@ For end-to-end examples, see [Compare to mobility laws](../learn/compare-to-mobi
     options:
       show_source: false
 
-::: fastmob.measures.fitting.xmin_selection.select_xmin
+::: fastmob.measures.fitting.distance_distribution.xmin_selection.select_xmin
     options:
       show_source: false
 
 <!-- example-link -->**Worked example:** [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better)
 
-::: fastmob.measures.fitting.distribution_tests.likelihood_ratio_test
+::: fastmob.measures.fitting.distance_distribution.significance.likelihood_ratio_test
     options:
       show_source: false
 
 <!-- example-link -->**Worked example:** [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better)
 
-::: fastmob.measures.fitting.distribution_tests.vuong_test
+::: fastmob.measures.fitting.distance_distribution.significance.vuong_test
     options:
       show_source: false
 
 <!-- example-link -->**Worked example:** [Does the data need a cutoff, and does a different family fit better?](../learn/compare-to-mobility-laws.md#does-the-data-need-a-cutoff-and-does-a-different-family-fit-better)
 
-::: fastmob.measures.fitting.distribution_tests.ModelTest
+::: fastmob.measures.fitting.distance_distribution.significance.ModelTest
     options:
       show_source: false
 

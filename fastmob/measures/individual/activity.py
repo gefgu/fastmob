@@ -91,7 +91,7 @@ def _select_visit_columns(
     if day_col is None:
         raise ValueError(
             "day_col could not be auto-detected and is required when day_filter is set. "
-            f"Tried: {DAY_CANDIDATES}. Available columns: {selected.columns}"
+            f"Tried: {DAY_CANDIDATES}. Available columns: {df.columns}"
         )
     keep = [str(day).lower() in allowed_days for day in selected.get_column(day_col).to_list()]
     return (

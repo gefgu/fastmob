@@ -106,6 +106,32 @@ class STS_epr:
     See Also
     --------
     GeoSim, Ditras, MarkovDiaryGenerator
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Locations
+    >>> from fastmob.models import STS_epr, MarkovDiaryGenerator
+    >>> places = pd.DataFrame(
+    ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1], "relevance": [5, 3, 2]}
+    ... )
+    >>> visits = pd.DataFrame({
+    ...     "uid": [1] * 4,
+    ...     "datetime": pd.date_range("2020-01-01", periods=4, freq="6h"),
+    ...     "location": ["home", "work", "gym", "home"],
+    ... })
+    >>> diary = MarkovDiaryGenerator()
+    >>> diary.fit(visits, n_individuals=1)
+    >>> trajectory = STS_epr().generate(
+    ...     pd.Timestamp("2020-01-01"),
+    ...     pd.Timestamp("2020-01-08"),
+    ...     Locations.from_tessellation(places),
+    ...     diary,
+    ...     social_graph=[("ann", "bob"), ("bob", "cat")],
+    ...     random_state=0,
+    ... )
+    >>> sorted(set(trajectory["uid"]))
+    ['ann', 'bob', 'cat']
     """
 
     def __init__(self, name: str = "STS-EPR", rho: float = 0.6, gamma: float = 0.21, alpha: float = 0.2) -> None:

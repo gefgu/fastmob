@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, overload
 
 import narwhals as nw
 import numpy as np
@@ -20,6 +20,7 @@ from fastmob.constants import USER_ID_CANDIDATES
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.measures.individual.home_location import home_location
 from fastmob.utils._common import (
+    _arrow_series,
     _as_arrow,
     _detect_required_column,
     _empty_like,
@@ -58,6 +59,15 @@ class VisitationLawFit:
         Prefactor of the law.
     r2 : float
         Coefficient of determination of the fit in log-log space.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.measures.fitting import VisitationLawFit
+    >>> spectrum = pd.DataFrame({"rf": [1.0, 2.0], "rho": [8.0, 4.0]})
+    >>> fit = VisitationLawFit(data=spectrum, spectrum=spectrum, eta=1.0, mu=8.0, r2=1.0)
+    >>> fit.mu * 2.0 ** -fit.eta
+    4.0
     """
 
     data: IntoDataFrame
@@ -65,11 +75,6 @@ class VisitationLawFit:
     eta: float
     mu: float
     r2: float
-
-
-def _arrow_series(df: nw.DataFrame, name: str, values: pa.Array) -> nw.Series:
-    """Build a backend-matching series from an Arrow-compatible result."""
-    return nw.from_arrow(pa.table({name: pa.array(values)}), backend=df.implementation).get_column(name)
 
 
 def _h3_centered_staypoints(
@@ -480,6 +485,30 @@ def _visitation_law_curve(
         rf_fit = np.logspace(np.log10(rf_min), np.log10(rf_max), n_points)
     rho_fit = float(mu) * np.power(rf_fit, -float(eta))
     return rf_fit, rho_fit
+
+
+@overload
+def _fit_visitation_law_spectrum(
+    rf_values: np.ndarray,
+    rho_values: np.ndarray,
+    *,
+    min_rf: float | None = ...,
+    max_rf: float | None = ...,
+    return_curve: Literal[False] = ...,
+    n_curve_points: int = ...,
+) -> tuple[float, float, float]: ...
+
+
+@overload
+def _fit_visitation_law_spectrum(
+    rf_values: np.ndarray,
+    rho_values: np.ndarray,
+    *,
+    min_rf: float | None = ...,
+    max_rf: float | None = ...,
+    return_curve: Literal[True],
+    n_curve_points: int = ...,
+) -> tuple[float, float, float, np.ndarray, np.ndarray]: ...
 
 
 def _fit_visitation_law_spectrum(

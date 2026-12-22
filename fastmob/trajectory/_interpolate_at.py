@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 _INTERPOLATE_AT_METHODS = ("linear", "nearest")
 
 
-# TODO(cleanup): NaT becomes INT64_MIN when cast to int64 and a NaN query time is reported as valid: reject NaN/NaT here.
 def _query_timestamps_s(at: str | datetime | np.datetime64 | Iterable[str | datetime | np.datetime64]) -> np.ndarray:
     """Normalize a scalar or sequence of timestamp-likes into a float64 seconds-since-epoch array.
 
@@ -110,17 +109,13 @@ def interpolate_at(
         raise ValueError(f"unknown interpolate_at method: {method!r}; choose from {sorted(_INTERPOLATE_AT_METHODS)}")
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
-    )
-
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
+        cast_float_coordinates=True,
     )
 
     lats_data = _as_arrow(df.get_column(lat_col))

@@ -28,8 +28,8 @@ const MILLISECONDS_PER_SECOND: f64 = 1000.0;
 
 /// Stands for a null datetime in an `i64` timestamp column.
 ///
-/// Same value as `fastmob.utils._common._extract_timestamps` writes: NumPy `int64`
-/// has no null, and `i64::MIN` is never a real Unix timestamp.
+/// Same value as `fastmob.utils._common._timestamp_arrow(..., as_ms=True)` writes: NumPy
+/// `int64` has no null, and `i64::MIN` is never a real Unix timestamp.
 pub const NULL_TIMESTAMP_SENTINEL_MS: i64 = i64::MIN;
 
 // ---------------------------------------------------------------------------

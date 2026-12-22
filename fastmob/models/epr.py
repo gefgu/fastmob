@@ -260,6 +260,22 @@ class EPR:
             ``gravity_type`` is not ``"singly constrained"``.
         ValueError
             If ``random_state`` is negative or the relevance column is missing.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import EPR
+        >>> places = pd.DataFrame(
+        ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1], "relevance": [5, 3, 2]}
+        ... )
+        >>> locations = Locations.from_tessellation(places)
+
+        >>> trajectory = EPR().generate(
+        ...     pd.Timestamp("2020-01-01"), pd.Timestamp("2020-01-08"), locations, n_agents=2, random_state=0
+        ... )
+        >>> sorted(set(trajectory["uid"].tolist()))
+        [1, 2]
         """
         _require_starting_locations(starting_locations, n_agents)
         self._set_gravity(gravity_singly)
@@ -294,10 +310,10 @@ class EPR:
             self.gravity_singly = Gravity(gravity_type="singly constrained")
             return
         if not isinstance(gravity_singly, Gravity):
-            raise TypeError("Argument `gravity_singly` should be of type skmob.models.gravity.Gravity.")
+            raise TypeError("Argument `gravity_singly` should be of type fastmob.models.Gravity.")
         if gravity_singly.gravity_type != "singly constrained":
             raise AttributeError(
-                "Argument `gravity_singly` should be a skmob.models.gravity.Gravity object with argument "
+                "Argument `gravity_singly` should be a fastmob.models.Gravity object with argument "
                 "`gravity_type` equal to 'singly constrained'."
             )
         self.gravity_singly = gravity_singly
@@ -793,6 +809,31 @@ class Ditras(EPR):
             If ``gravity_singly`` is not singly constrained.
         ValueError
             If ``random_state`` is negative or the relevance column is missing.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import Ditras, MarkovDiaryGenerator
+        >>> places = pd.DataFrame(
+        ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1], "relevance": [5, 3, 2]}
+        ... )
+        >>> visits = pd.DataFrame({
+        ...     "uid": [1] * 4,
+        ...     "datetime": pd.date_range("2020-01-01", periods=4, freq="6h"),
+        ...     "location": ["home", "work", "gym", "home"],
+        ... })
+        >>> diary = MarkovDiaryGenerator()
+        >>> diary.fit(visits, n_individuals=1)
+        >>> trajectory = Ditras(diary).generate(
+        ...     pd.Timestamp("2020-01-01"),
+        ...     pd.Timestamp("2020-01-08"),
+        ...     Locations.from_tessellation(places),
+        ...     n_agents=2,
+        ...     random_state=0,
+        ... )
+        >>> sorted(set(trajectory["uid"].tolist()))
+        [1, 2]
         """
         _require_starting_locations(starting_locations, n_agents)
         _require_non_negative_seed(random_state)

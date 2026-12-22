@@ -73,6 +73,21 @@ class DatasetBuilder(ABC):
         -------
         TrajDataFrame, FlowDataFrame, GeoDataFrame or pyarrow.Table
             The dataset.
+
+        Examples
+        --------
+        A builder is named after its dataset and turns the downloaded files into the returned object.
+
+        >>> import tempfile
+        >>> from pathlib import Path
+        >>> from fastmob.data.datasets.foursquare_nyc.foursquare_nyc import foursquare_nyc
+        >>> row = ["470", "v1", "c1", "Bar", "40.72", "-74.00", "-240", "Tue Apr 03 18:00:09 +0000 2012"]
+        >>> with tempfile.TemporaryDirectory() as folder:
+        ...     path = Path(folder, "dataset_TSMC2014_NYC.txt")
+        ...     _ = path.write_text("\\t".join(row), encoding="ISO-8859-1")
+        ...     checkins = foursquare_nyc().prepare([str(path)])
+        >>> len(checkins), checkins["uid"].to_pylist()
+        (1, [470])
         """
 
 
@@ -259,7 +274,7 @@ def get_dataset_info(name: str) -> DatasetInfo | int:
         return -1
 
 
-def _cache_dir() -> Path:
+def _home_cache_dir() -> Path:
     """Return where `load_dataset` keeps downloads: ``fastmob_data`` under the user's cache directory."""
     root = os.environ.get("XDG_CACHE_HOME")
     if root:
@@ -308,7 +323,7 @@ def _fastmob_downloader(
     >>> paths = _fastmob_downloader("https://example.org/data.zip", None, "zip")  # doctest: +SKIP
     """
     del show_progress
-    cache_dir = _cache_dir()
+    cache_dir = _home_cache_dir()
     cache_dir.mkdir(parents=True, exist_ok=True)
     file_name = _download_file_name(url)
     destination = cache_dir / file_name

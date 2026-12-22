@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 
-def cache_dir(name: str, cache: str | os.PathLike | None = None) -> Path:
+def temp_cache_dir(name: str, cache: str | os.PathLike | None = None) -> Path:
     """Return (and create) the writable directory a dataset loader stores downloads in.
 
     Parameters
@@ -27,7 +27,7 @@ def cache_dir(name: str, cache: str | os.PathLike | None = None) -> Path:
     Examples
     --------
     >>> import tempfile
-    >>> cache_dir("demo", tempfile.mkdtemp()).name
+    >>> temp_cache_dir("demo", tempfile.mkdtemp()).name
     'demo'
     """
     root = Path(cache) if cache is not None else Path(tempfile.gettempdir()) / "fastmob_data"

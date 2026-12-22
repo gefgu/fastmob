@@ -18,14 +18,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob._core import mean_area_volume_arrow as _mean_area_volume_arrow
-from fastmob.constants import END_TIMESTAMP_CANDIDATES, LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.utils._common import (
     _as_arrow,
+    _as_naive_microseconds,
+    _detect_visit_columns,
     _empty_like,
     _factorize_arrow_values,
-    _pick_existing_column,
-    _strip_time_zone,
     _with_datetime_column,
 )
 
@@ -91,12 +90,8 @@ def _aggregate_mean_area_volume(
     >>> _aggregate_mean_area_volume(visits, "area", "uid", "start", "end")["time_bin"].tolist()
     ['08:00']
     """
-    nw_df = _strip_time_zone(_with_datetime_column(nw_df, start_col), start_col)
-    nw_df = _strip_time_zone(_with_datetime_column(nw_df, end_col), end_col)
-    nw_df = nw_df.with_columns(
-        nw.col(start_col).cast(nw.Datetime("us")),
-        nw.col(end_col).cast(nw.Datetime("us")),
-    )
+    nw_df = _with_datetime_column(_with_datetime_column(nw_df, start_col), end_col)
+    nw_df = _as_naive_microseconds(nw_df, start_col, end_col)
 
     area_codes, area_labels = _factorize_arrow_values(_as_arrow(nw_df.get_column(area_col)), sort=False)
     user_codes, _ = _factorize_arrow_values(_as_arrow(nw_df.get_column(user_id_col)), sort=False, labels=False)
@@ -197,14 +192,9 @@ def mean_area_volume(
     nw_df = nw.from_native(visits, eager_only=True)
     cols = nw_df.columns
 
-    if area_col is None:
-        area_col = _pick_existing_column(cols, LOCATION_CANDIDATES)
-    if user_id_col is None:
-        user_id_col = _pick_existing_column(cols, USER_ID_CANDIDATES)
-    if start_col is None:
-        start_col = _pick_existing_column(cols, TIMESTAMP_CANDIDATES)
-    if end_col is None:
-        end_col = _pick_existing_column(cols, END_TIMESTAMP_CANDIDATES)
+    user_id_col, area_col, _, start_col, end_col = _detect_visit_columns(
+        cols, uid_col=user_id_col, location_col=area_col, start_col=start_col, end_col=end_col
+    )
 
     missing = [
         name

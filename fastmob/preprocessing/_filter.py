@@ -17,7 +17,6 @@ from fastmob._core import (
     OutlierConfig,
     filter_trajectory_indexed,
     outlier_trajectory_indexed,
-    single_user_indices,
 )
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
@@ -27,7 +26,12 @@ from fastmob.utils._common import (
     _timestamp_arrow,
     _with_datetime_column,
 )
-from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
+from fastmob.utils._user_ranges import (
+    _build_indexed_user_ranges,
+    _build_presorted_user_ends,
+    _indices_or_identity,
+    _uid_arrow,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -92,7 +96,7 @@ def _filter_rows(
     if is_sorted:
         _, ends = _build_presorted_user_ends(len(df), uid_values)
         # The kernels only take indexed input; rows already in order make the indices 0..n-1.
-        indices = _as_arrow(single_user_indices(len(df))[0])
+        indices = _indices_or_identity(None, len(df))
     else:
         _, indices, ends = _build_indexed_user_ranges(
             len(df), uid_values, timestamps=_as_arrow(df.get_column(datetime_col))
@@ -312,18 +316,15 @@ def filter(
     method_name, params = FILTER_METHODS[method](**method_kwargs)
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
     )
     df = _with_datetime_column(df, datetime_col)
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
     return _filter_rows(
         df,
         outlier_trajectory_indexed,

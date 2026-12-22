@@ -7,7 +7,7 @@ import zipfile
 from collections.abc import Iterable
 
 from fastmob.data._frames import TrajDataFrame
-from fastmob.data._remote import HttpRangeFile, cache_dir
+from fastmob.data._remote import HttpRangeFile, temp_cache_dir
 
 GEOLIFE_URL = "https://download.microsoft.com/download/F/4/8/F4894AA5-FDBC-481E-9285-D5F8C4C4F039/Geolife%20Trajectories%201.3.zip"
 
@@ -61,7 +61,7 @@ def load_geolife(
 
     wanted = None if users is None else {f"{int(u):03d}" if str(u).isdigit() else str(u) for u in users}
     selection = "all" if wanted is None else "-".join(sorted(wanted))
-    root = cache_dir("geolife", cache) / f"{selection}_{max_trips_per_user}"
+    root = temp_cache_dir("geolife", cache) / f"{selection}_{max_trips_per_user}"
     marker = root / ".complete"
     if not marker.exists():
         archive = zipfile.ZipFile(HttpRangeFile(GEOLIFE_URL))

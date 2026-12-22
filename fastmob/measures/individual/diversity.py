@@ -23,15 +23,14 @@ def diversity(
     repetitive movement gives a low value.
 
     1. Resolves the column names and drops visits with a null location.
-    2. Sorts by user (the order within a user is whatever the backend's sort leaves) and replaces
-       the location ids by integer codes.
+    2. Sorts by user id and replaces the location ids by integer codes.
     3. Runs the Rust suffix-array kernel (``diversity_users``). A user with fewer than 2 visits
        gets 0.
 
     Parameters
     ----------
     visits : dataframe
-        Visits in any eager Narwhals backend, in the order they happened.
+        Visits in any eager Narwhals backend, in the order they happened (see Notes).
     user_id_col : str, optional
         User-ID column; auto-detected when None. Without one the whole frame is one individual.
     location_id_col : str, optional
@@ -42,6 +41,12 @@ def diversity(
     dataframe
         One row per user with columns ``[user_id_col, "diversity"]`` (without the user column for
         a single individual), in the input's backend.
+
+    Notes
+    -----
+    The value depends on the order of each user's visits, but the sort by user id does not promise to keep that
+    order, on pandas or Polars. With a user column, the same visits can give different values when the rows are
+    laid out differently.
 
     Examples
     --------

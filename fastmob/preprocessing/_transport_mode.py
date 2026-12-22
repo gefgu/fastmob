@@ -10,7 +10,7 @@ raw GPS fix), so -- like `fastmob.preprocessing.cluster`/`stay_locations`/
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar, overload
 
 import narwhals as nw
 
@@ -33,6 +33,16 @@ DEFAULT_MODE_CATEGORIES: dict[float, str] = {
 
 _FREQ_TRUNCATE_UNITS = {freq: unit for freq, unit in TEMPORAL_TRUNCATE_UNITS.items() if freq != "year"}
 
+_Wrapper = TypeVar("_Wrapper", "Staypoints", "Triplegs")
+
+
+@overload
+def _as_native_and_wrapper(table: _Wrapper) -> tuple[IntoDataFrame, _Wrapper]: ...
+
+
+@overload
+def _as_native_and_wrapper(table: IntoDataFrame) -> tuple[IntoDataFrame, None]: ...
+
 
 def _as_native_and_wrapper(
     table: Staypoints | Triplegs | IntoDataFrame,
@@ -41,6 +51,26 @@ def _as_native_and_wrapper(
     if hasattr(table, "df"):
         return table.df, table
     return table, None
+
+
+@overload
+def predict_transport_mode(
+    triplegs: Triplegs,
+    method: str = ...,
+    categories: dict[float, str] | None = ...,
+    *,
+    speed_col: str = ...,
+) -> Triplegs: ...
+
+
+@overload
+def predict_transport_mode(
+    triplegs: IntoDataFrame,
+    method: str = ...,
+    categories: dict[float, str] | None = ...,
+    *,
+    speed_col: str = ...,
+) -> IntoDataFrame: ...
 
 
 def predict_transport_mode(

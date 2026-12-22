@@ -141,6 +141,19 @@ class Radiation:
         ValueError
             If ``out_format`` is not one of the accepted values, ``random_state`` is negative, or the
             relevance column is missing.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import Radiation
+        >>> places = pd.DataFrame(
+        ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1],
+        ...      "relevance": [5, 3, 2], "tot_outflow": [100, 60, 40]}
+        ... )
+        >>> flows = Radiation().generate(Locations.from_tessellation(places), out_format="probabilities")
+        >>> [round(float(total), 6) for total in flows.to_matrix().sum(axis=1)]
+        [1.0, 1.0, 1.0]
         """
         prepared = require_model_locations(locations)
 

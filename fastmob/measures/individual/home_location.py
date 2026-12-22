@@ -16,7 +16,7 @@ from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 from ._shared import _to_user_frame
 
 
-def _home_coordinates(
+def _modal_coordinates_in_hours(
     latitudes: pa.Array,
     longitudes: pa.Array,
     hours: pa.Array,
@@ -58,7 +58,7 @@ def _home_coordinates(
     Examples
     --------
     >>> import pyarrow as pa
-    >>> lats, lngs = _home_coordinates(
+    >>> lats, lngs = _modal_coordinates_in_hours(
     ...     pa.array([1.0, 2.0, 2.0]), pa.array([1.0, 2.0, 2.0]), pa.array([23.0, 12.0, 13.0]),
     ...     None, pa.array([3], type=pa.uint64()), 22, 7,
     ... )
@@ -167,5 +167,5 @@ def home_location(
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
     uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
-    home_lats, home_lngs = _home_coordinates(lats, lngs, hours, indices, ends, start_night, end_night)
+    home_lats, home_lngs = _modal_coordinates_in_hours(lats, lngs, hours, indices, ends, start_night, end_night)
     return _to_user_frame(df, uid_col, uid_values, {lat_col: home_lats, lng_col: home_lngs})

@@ -32,6 +32,15 @@ class ComparisonResult:
         The metric over all values or, when grouped, its mean over the groups.
     groups : list of (label, float) or None
         The metric of each group, or None when not grouped or no group could be compared.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.measures.evaluation import compare_to
+    >>> observed = pd.DataFrame({"group": ["a", "a", "b"], "value": [1.0, 2.0, 5.0]})
+    >>> generated = pd.DataFrame({"group": ["a", "a", "b"], "value": [2.0, 3.0, 5.0]})
+    >>> compare_to(observed, generated, "value", group_col="group")
+    ComparisonResult(overall=0.5, groups=[('a', 1.0), ('b', 0.0)])
     """
 
     overall: float

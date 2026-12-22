@@ -6,8 +6,11 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from fastmob.utils._common import _as_arrow
+
+from ._nearest import nearest_candidate
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -60,18 +63,13 @@ def snap_locations_to_graph(
     if len(nodes) == 0:
         return pa.array([-1] * len(tess), type=pa.int64())
 
-    from fastmob._core import nearest_nodes_arrow
-
-    nearest_row, _distance_m = nearest_nodes_arrow(
+    rows, _ = nearest_candidate(
         _as_arrow(tess.get_column(lat_col)),
         _as_arrow(tess.get_column(lng_col)),
         _as_arrow(nodes.get_column("lat")),
         _as_arrow(nodes.get_column("lng")),
         max_distance_m,
     )
-    node_ids = _as_arrow(nodes.get_column("node_idx"))
     # The kernel returns row positions in `nodes`, which need not be sorted by node id.
-    return pa.array(
-        [node_ids[row].as_py() if row >= 0 else -1 for row in nearest_row.to_pylist()],
-        type=pa.int64(),
-    )
+    node_ids = pc.take(_as_arrow(nodes.get_column("node_idx")), rows)
+    return pc.fill_null(pc.cast(node_ids, pa.int64()), -1)

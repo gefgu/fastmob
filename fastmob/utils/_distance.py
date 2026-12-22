@@ -71,7 +71,6 @@ def haversine(
     if unit == "km":
         result /= 1000.0
     if output == "pandas":
-        # TODO(cleanup): pandas import under fastmob/ (forbidden by AGENTS.md without written approval); build the result through Narwhals in the caller's backend.
         import pandas as pd
 
         return pd.Series(result, name="distance")

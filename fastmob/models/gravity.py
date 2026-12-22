@@ -481,6 +481,20 @@ class Gravity:
             ``locations``.
         ValueError
             If the relevance column is missing.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import Gravity
+        >>> places = pd.DataFrame(
+        ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1],
+        ...      "relevance": [5, 3, 2], "tot_outflow": [100, 60, 40]}
+        ... )
+        >>> flows = Gravity(gravity_type="singly constrained").generate(Locations.from_tessellation(places))
+        >>> matrix = flows.to_matrix()
+        >>> matrix.shape, [round(float(total)) for total in matrix.sum(axis=1)]
+        ((3, 3), [100, 60, 40])
         """
         prepared = require_model_locations(locations)
         n_locs = len(prepared.frame)
@@ -494,7 +508,7 @@ class Gravity:
 
         if "flows" in out_format:
             if tot_outflows_column not in prepared.frame.columns:
-                raise KeyError("The column 'tot_outflows' must be present in the tessellation.")
+                raise KeyError(f"The column {tot_outflows_column!r} must be present in the tessellation.")
             tot_outflows = prepared.values(tot_outflows_column)
         else:
             tot_outflows = (
@@ -755,7 +769,6 @@ class Gravity:
         rows: list[list[float]] = []
         trips: list[float] = []
         pairs: list[tuple[int, int]] = []
-        # TODO(cleanup): the Rust haversine is called once per observed pair; batch all pairs in one call.
         for flow in flows.iter_rows(named=True):
             observed = self._observed_row(flow[origin_col], flow[destination_col])
             if observed is None:

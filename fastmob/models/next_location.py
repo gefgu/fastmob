@@ -168,6 +168,19 @@ class NextLocationPredictor:
         ------
         ValueError
             If no location column is given or found.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.models import NextLocationPredictor
+        >>> visits = pd.DataFrame({
+        ...     "user_id": ["ann"] * 5,
+        ...     "location_id": ["home", "work", "home", "work", "home"],
+        ... })
+
+        >>> predictor = NextLocationPredictor().fit(visits)
+        >>> predictor.uid_col, predictor.location_col
+        ('user_id', 'location_id')
         """
         native_df = traj.df if hasattr(traj, "df") else traj
         if location_col is None:
@@ -214,14 +227,15 @@ class NextLocationPredictor:
 
         Only `evaluate` needs it; building it in `fit` would cost more than the rest of the fit.
         """
-        if self._sequences_cache is None:
+        cache = self._sequences_cache
+        if cache is None:
             end_values = self._ends.to_pylist()
             starts = [0, *end_values[:-1]]
-            self._sequences_cache = {
+            cache = self._sequences_cache = {
                 uid: pc.take(self._codes, self._indices.slice(start, end - start)).to_pylist()
                 for uid, start, end in zip(self._uid_values, starts, end_values, strict=True)
             }
-        return self._sequences_cache
+        return cache
 
     def _require_fitted(self) -> None:
         if not self._fitted:
@@ -246,6 +260,19 @@ class NextLocationPredictor:
             location_col, "probability"]`` (no ``uid_col`` when the input had none), ``rank`` starting at 1,
             in the same backend `fit` was given. A user with fewer than
             ``top_k`` observed candidates contributes fewer rows.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.models import NextLocationPredictor
+        >>> visits = pd.DataFrame({
+        ...     "user_id": ["ann"] * 5,
+        ...     "location_id": ["home", "work", "home", "work", "home"],
+        ... })
+
+        >>> ranked = NextLocationPredictor().fit(visits).predict_proba(top_k=2)
+        >>> ranked[["rank", "location_id", "probability"]].values.tolist()
+        [[1, 'work', 1.0]]
         """
         self._require_fitted()
         context_codes, context_starts, context_ends = _batched_tail_contexts(
@@ -297,6 +324,18 @@ class NextLocationPredictor:
             the top-ranked prediction, in the same backend `fit` was
             given (use `predict_proba` for ranked
             candidates/probabilities).
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.models import NextLocationPredictor
+        >>> visits = pd.DataFrame({
+        ...     "user_id": ["ann"] * 5,
+        ...     "location_id": ["home", "work", "home", "work", "home"],
+        ... })
+
+        >>> NextLocationPredictor().fit(visits).predict().values.tolist()
+        [['ann', 'work']]
         """
         proba = nw.from_native(self.predict_proba(top_k=max(top_k, 1)), eager_only=True)
         return proba.filter(nw.col("rank") == 1).drop("rank", "probability").to_native()
@@ -337,6 +376,18 @@ class NextLocationPredictor:
             If `fit` has not been called.
         ValueError
             If ``n_holdout`` is less than 1.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.models import NextLocationPredictor
+        >>> visits = pd.DataFrame({
+        ...     "user_id": ["ann"] * 5,
+        ...     "location_id": ["home", "work", "home", "work", "home"],
+        ... })
+
+        >>> NextLocationPredictor().fit(visits).evaluate(n_holdout=2)
+        1.0
         """
         self._require_fitted()
         if n_holdout < 1:

@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 import pyarrow as pa
 from narwhals.typing import IntoDataFrame
 
-from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _to_native
-from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
+from fastmob.core.base import BaseDataFrame, unwrap_native
+from fastmob.utils._common import (
+    _as_arrow,
+    _detect_trajectory_columns,
+    _factorize_arrow_values,
+    _timestamp_arrow,
+    _to_native,
+)
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_ranges_auto, _uid_arrow
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from fastmob.utils._common import ColumnLike
 
 
 def _to_user_frame(
@@ -49,6 +61,79 @@ def _to_user_frame(
     if uid_col is not None:
         columns = {uid_col: uid_values, **columns}
     return _to_native(columns, df)
+
+
+def _per_user_distance(
+    traj: IntoDataFrame | BaseDataFrame,
+    name: str,
+    presorted: Callable[..., ColumnLike],
+    indexed: Callable[..., ColumnLike],
+    *,
+    datetime_col: str | None,
+    lat_col: str | None,
+    lng_col: str | None,
+    uid_col: str | None,
+) -> IntoDataFrame:
+    """Run a kernel that reduces each user's time-ordered jumps to one distance.
+
+    1. Resolves the column names and casts the coordinates to ``Float64``.
+    2. Groups the rows by user in time order. Rows already stored that way, with finite coordinates, are read in
+       place (``presorted``); otherwise they are read through an index (``indexed``).
+
+    Parameters
+    ----------
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    name : str
+        Name of the result column.
+    presorted : callable
+        Kernel taking ``(lats, lngs, ends)``.
+    indexed : callable
+        Kernel taking ``(lats, lngs, indices, ends)``.
+    datetime_col : str or None
+        Datetime column; auto-detected when None.
+    lat_col : str or None
+        Latitude column; auto-detected when None.
+    lng_col : str or None
+        Longitude column; auto-detected when None.
+    uid_col : str or None
+        User-ID column; auto-detected when None.
+
+    Returns
+    -------
+    dataframe
+        ``[uid_col, name]`` (without the uid column for a single user), in the input's backend.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob._core import total_distance_indexed, total_distance_presorted
+    >>> traj = pd.DataFrame({"datetime": pd.to_datetime(["2020-01-01", "2020-01-02"]), "lat": [0, 0], "lng": [0, 1]})
+    >>> result = _per_user_distance(
+    ...     traj, "km", total_distance_presorted, total_distance_indexed,
+    ...     datetime_col=None, lat_col=None, lng_col=None, uid_col=None,
+    ... )
+    >>> result["km"].round().tolist()
+    [111.0]
+    """
+    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+        df,
+        datetime_col=datetime_col,
+        lat_col=lat_col,
+        lng_col=lng_col,
+        uid_col=uid_col,
+        cast_float_coordinates=True,
+    )
+
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col), coordinates=(lats, lngs)
+    )
+    distances = presorted(lats, lngs, ends) if indices is None else indexed(lats, lngs, indices, ends)
+
+    return _to_user_frame(df, uid_col, uid_values, {name: _as_arrow(distances)})
 
 
 def _location_sequences(

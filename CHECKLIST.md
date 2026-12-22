@@ -62,10 +62,10 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/measures/fitting/distance_distribution/_profile.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/distance_distribution/_results.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/distance_distribution/_transforms.py` |   |   |   |   |   |   |   |
-| `fastmob/fastmob/measures/fitting/distribution_tests.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/significance.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/xmin_selection.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/truncated_powerlaw.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/visitation_law.py` |   |   |   |   |   |   |   |
-| `fastmob/fastmob/measures/fitting/xmin_selection.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/_shared.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/activity.py` |   |   |   |   |   |   |   |

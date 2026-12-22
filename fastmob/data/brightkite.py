@@ -11,7 +11,7 @@ import pyarrow.compute as pc
 import pyarrow.csv as pa_csv
 
 from fastmob.data._frames import TrajDataFrame
-from fastmob.data._remote import cache_dir
+from fastmob.data._remote import temp_cache_dir
 
 BRIGHTKITE_URL = "https://snap.stanford.edu/data/loc-brightkite_totalCheckins.txt.gz"
 
@@ -53,7 +53,7 @@ def load_brightkite(max_rows: int | None = 300_000, cache: str | os.PathLike | N
     >>> from fastmob.data import load_brightkite
     >>> tdf = load_brightkite(max_rows=50_000)
     """
-    path = cache_dir("brightkite", cache) / f"checkins_{'all' if max_rows is None else max_rows}.tsv"
+    path = temp_cache_dir("brightkite", cache) / f"checkins_{'all' if max_rows is None else max_rows}.tsv"
     if not path.exists():
         part = path.with_suffix(".part")
         with (

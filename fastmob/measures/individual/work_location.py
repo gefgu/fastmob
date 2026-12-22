@@ -15,7 +15,7 @@ from fastmob.utils._common import (
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 from ._shared import _to_user_frame
-from .home_location import _home_coordinates
+from .home_location import _modal_coordinates_in_hours
 
 
 def work_location(
@@ -106,7 +106,7 @@ def work_location(
     uid_values, indices, ends = _build_user_ranges_auto(len(work), _uid_arrow(work, uid_col), coordinates=(lats, lngs))
     # With start < end the kernel's wrapping window covers every hour, so it takes the mode of
     # all the rows kept above.
-    work_lats, work_lngs = _home_coordinates(lats, lngs, work_hours, indices, ends, start_work, end_work)
+    work_lats, work_lngs = _modal_coordinates_in_hours(lats, lngs, work_hours, indices, ends, start_work, end_work)
     return _to_user_frame(work, uid_col, uid_values, {lat_col: work_lats, lng_col: work_lngs})
 
 

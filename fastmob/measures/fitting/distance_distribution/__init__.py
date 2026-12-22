@@ -18,6 +18,8 @@ The package is split by role:
 - ``_fit``: `fit_distance_distribution` (binning, fit, bootstrap).
 - ``_results`` and ``_profile``: the result dataclasses and profile-likelihood intervals.
 - ``_compare``: `compare_distance_distributions`.
+- ``significance``: the likelihood-ratio and Vuong tests between two fits.
+- ``xmin_selection``: `select_xmin`.
 """
 
 from inspect import isfunction

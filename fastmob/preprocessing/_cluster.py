@@ -12,7 +12,6 @@ from fastmob._core import h3_cluster_labels_arrow as _h3_cluster_labels
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _detect_trajectory_columns,
     _prepare_trajectory,
     _to_arrow_columns,
 )
@@ -119,16 +118,13 @@ def cluster(
         raise ValueError("min_samples must be an integer of at least 1")
     resolution = _resolve_resolution(cluster_radius_km, h3_resolution)
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
+    df, datetime_col, lat_col, lng_col, uid_col = _prepare_trajectory(
+        unwrap_native(traj),
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
-        cast_float_coordinates=True,
     )
-    df, *_ = _prepare_trajectory(df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col)
 
     arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, uid_col))
     uid_values = arrow_columns.get(uid_col) if uid_col is not None else None

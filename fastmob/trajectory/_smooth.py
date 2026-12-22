@@ -138,17 +138,13 @@ def smooth(
     method_name, params = SMOOTH_METHODS[method](**method_kwargs)
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
-    )
-
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
+        cast_float_coordinates=True,
     )
 
     lats_data = _as_arrow(df.get_column(lat_col))

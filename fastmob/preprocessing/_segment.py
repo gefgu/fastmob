@@ -81,6 +81,19 @@ def segment_by_angle_change(
     DataFrame
         ``traj`` in its own backend with an unsigned integer ``segment_id`` column added, restarting at ``0`` for each
         user. The row count and order are unchanged.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.preprocessing import segment_by_angle_change
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1] * 4,
+    ...     "lat": [0.0, 0.0, 0.0, 0.001],
+    ...     "lng": [0.0, 0.001, 0.002, 0.002],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 08:01", "2020-01-01 08:02", "2020-01-01 08:03"]),
+    ... })
+    >>> segment_by_angle_change(traj)["segment_id"].tolist()
+    [0, 0, 0, 1]
     """
     config = SegmentConfig(method="angle_change", min_angle_deg=min_angle, angle_min_speed_kmh=min_speed_kmh)
     return _segment_dataframe(traj, config, datetime_col, lat_col, lng_col, uid_col)
@@ -119,6 +132,19 @@ def segment_by_observation_gap(
     DataFrame
         ``traj`` in its own backend with an unsigned integer ``segment_id`` column added, restarting at ``0`` for each
         user. The row count and order are unchanged.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.preprocessing import segment_by_observation_gap
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1] * 4,
+    ...     "lat": [0.0, 0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 0.001, 0.002, 0.003],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 08:01", "2020-01-01 12:00", "2020-01-01 12:01"]),
+    ... })
+    >>> segment_by_observation_gap(traj, gap_s=3600)["segment_id"].tolist()
+    [0, 0, 1, 1]
     """
     config = SegmentConfig(method="observation_gap", gap_s=gap_s)
     return _segment_dataframe(traj, config, datetime_col, lat_col, lng_col, uid_col)
@@ -165,6 +191,19 @@ def segment_by_speed(
     DataFrame
         ``traj`` in its own backend with an unsigned integer ``segment_id`` column added, restarting at ``0`` for each
         user. The row count and order are unchanged.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.preprocessing import segment_by_speed
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1] * 6,
+    ...     "lat": [0.0] * 6,
+    ...     "lng": [0.0, 0.01, 0.01, 0.01, 0.02, 0.03],
+    ...     "datetime": pd.to_datetime([f"2020-01-01 {time}" for time in ["08:00", "08:01", "08:06", "08:11", "08:12", "08:13"]]),
+    ... })
+    >>> segment_by_speed(traj, speed_kmh=1.0)["segment_id"].tolist()
+    [0, 0, 1, 1, 2, 2]
     """
     config = SegmentConfig(method="speed", speed_min_kmh=speed_kmh, speed_max_kmh=max_speed_kmh, duration_s=duration_s)
     return _segment_dataframe(traj, config, datetime_col, lat_col, lng_col, uid_col)
@@ -213,6 +252,19 @@ def segment_by_stop(
     DataFrame
         ``traj`` in its own backend with an unsigned integer ``segment_id`` column added, restarting at ``0`` for each
         user. The row count and order are unchanged.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.preprocessing import segment_by_stop
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1] * 6,
+    ...     "lat": [0.0] * 6,
+    ...     "lng": [0.0, 0.1, 0.1, 0.1, 0.2, 0.3],
+    ...     "datetime": pd.to_datetime([f"2020-01-01 {time}" for time in ["08:00", "08:10", "08:20", "08:40", "08:50", "09:00"]]),
+    ... })
+    >>> segment_by_stop(traj)["segment_id"].tolist()
+    [0, 1, 1, 1, 1, 2]
     """
     config = SegmentConfig(
         method="stop",
@@ -257,6 +309,20 @@ def segment_by_value_change(
     DataFrame
         ``traj`` in its own backend with an unsigned integer ``segment_id`` column added, restarting at ``0`` for each
         user. The row count and order are unchanged.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.preprocessing import segment_by_value_change
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1] * 4,
+    ...     "lat": [0.0, 0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 0.001, 0.002, 0.003],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 08:01", "2020-01-01 08:02", "2020-01-01 08:03"]),
+    ... })
+    >>> traj["mode"] = ["walk", "walk", "bus", "walk"]
+    >>> segment_by_value_change(traj, "mode")["segment_id"].tolist()
+    [0, 0, 1, 2]
     """
     return _segment_dataframe(
         traj,
@@ -303,6 +369,19 @@ def segment_by_temporal(
     DataFrame
         ``traj`` in its own backend with an unsigned integer ``segment_id`` column added, restarting at ``0`` for each
         user. The row count and order are unchanged.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.preprocessing import segment_by_temporal
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1] * 4,
+    ...     "lat": [0.0, 0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 0.001, 0.002, 0.003],
+    ...     "datetime": pd.to_datetime(["2020-01-01 22:00", "2020-01-01 23:00", "2020-01-02 00:00", "2020-01-02 01:00"]),
+    ... })
+    >>> segment_by_temporal(traj, mode="day")["segment_id"].tolist()
+    [0, 0, 1, 1]
     """
     if mode not in TEMPORAL_TRUNCATE_UNITS:
         raise ValueError(f"unknown temporal mode: {mode!r}; choose from {sorted(TEMPORAL_TRUNCATE_UNITS)}")

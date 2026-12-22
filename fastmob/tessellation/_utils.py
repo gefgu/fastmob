@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from fastmob.constants import DEFAULT_CRS
+from fastmob.utils._common import require_optional
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -19,20 +20,12 @@ if TYPE_CHECKING:
 
 def _require_geopandas() -> ModuleType:
     """Import geopandas, saying how to install it when it is missing."""
-    try:
-        import geopandas as gpd
-    except ImportError as exc:  # pragma: no cover - exercised when optional deps are missing.
-        raise ImportError("geopandas is required for tessellation: pip install fastmob[geo]") from exc
-    return gpd
+    return require_optional("geopandas", "geo")
 
 
 def _require_shapely() -> tuple[ModuleType, ModuleType]:
     """Import ``shapely.geometry`` and ``shapely.ops``, saying how to install shapely when it is missing."""
-    try:
-        from shapely import geometry, ops
-    except ImportError as exc:  # pragma: no cover - exercised when optional deps are missing.
-        raise ImportError("shapely is required for tessellation: pip install fastmob[geo]") from exc
-    return geometry, ops
+    return require_optional("shapely.geometry", "geo"), require_optional("shapely.ops", "geo")
 
 
 def bbox_from_points(

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
 
 import narwhals as nw
 import numpy as np
@@ -20,11 +20,15 @@ import pyarrow.compute as pc
 
 from fastmob.constants import (
     DATETIME_CANDIDATES,
+    END_TIMESTAMP_CANDIDATES,
     LAT_CANDIDATES,
     LNG_CANDIDATES,
+    LOCATION_CANDIDATES,
     NULL_I64,
     ROW_ORDER_COL,
+    TIMESTAMP_CANDIDATES,
     UID_CANDIDATES,
+    USER_ID_CANDIDATES,
 )
 
 if TYPE_CHECKING:
@@ -75,6 +79,83 @@ def _detect_required_column(
     return column
 
 
+class _VisitColumns(NamedTuple):
+    """Column names of a table of visits (stays), None where there is none."""
+
+    uid: str | None
+    location: str | None
+    purpose: str | None
+    start: str | None
+    end: str | None
+
+
+def _detect_visit_columns(
+    columns: Sequence[str],
+    *,
+    uid_col: str | None,
+    location_col: str | None,
+    start_col: str | None,
+    end_col: str | None,
+    purpose_col: str | None = None,
+    purpose_candidates: Sequence[str] = (),
+) -> _VisitColumns:
+    """Resolve the columns of a table of visits that are not named explicitly.
+
+    Nothing is required here: each caller says which columns it needs.
+
+    Parameters
+    ----------
+    columns : sequence of str
+        Column names of the table.
+    uid_col : str or None
+        User-ID column.
+    location_col : str or None
+        Location-ID (or area) column.
+    start_col : str or None
+        Visit start column.
+    end_col : str or None
+        Visit end column.
+    purpose_col : str or None, optional
+        Purpose column.
+    purpose_candidates : sequence of str, optional
+        Names to try for the purpose column; callers differ. None are tried by default.
+
+    Returns
+    -------
+    _VisitColumns
+        The resolved names.
+
+    Examples
+    --------
+    >>> names = _detect_visit_columns(
+    ...     ["uid", "area", "timestamp"], uid_col=None, location_col=None, start_col=None, end_col=None
+    ... )
+    >>> names.uid, names.location, names.start, names.end
+    ('uid', 'area', 'timestamp', None)
+    """
+    return _VisitColumns(
+        uid_col or _pick_existing_column(columns, USER_ID_CANDIDATES),
+        location_col or _pick_existing_column(columns, LOCATION_CANDIDATES),
+        purpose_col or _pick_existing_column(columns, purpose_candidates),
+        start_col or _pick_existing_column(columns, TIMESTAMP_CANDIDATES),
+        end_col or _pick_existing_column(columns, END_TIMESTAMP_CANDIDATES),
+    )
+
+
+def _require_columns(df: nw.DataFrame, required: Sequence[str], level: str | None = None) -> None:
+    """Raise a ValueError naming the ``required`` columns that ``df`` lacks.
+
+    ``level`` names a fastmob table (e.g. ``"Trips"``) in the message; without it the message lists the columns
+    that are there.
+    """
+    missing = [col for col in required if col not in df.columns]
+    if not missing:
+        return
+    if level is None:
+        raise ValueError(f"Missing required column(s): {missing}. Available columns: {df.columns}.")
+    raise ValueError(f"{level} is missing required columns: {missing}")
+
+
 def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> IntoDataFrame:
     """Build an empty native DataFrame using the same backend as ``nw_df``."""
     return nw.from_dict({col: [] for col in columns}, backend=nw_df.implementation).to_native()
@@ -122,6 +203,13 @@ def _strip_time_zone(df: nw.DataFrame, column: str) -> nw.DataFrame:
     return df
 
 
+def _as_naive_microseconds(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
+    """Drop time zones, keeping the local clock time, and cast datetime columns to the kernels' ``datetime[us]``."""
+    for column in columns:
+        df = _strip_time_zone(df, column)
+    return df.with_columns(nw.col(column).cast(nw.Datetime("us")) for column in columns)
+
+
 def _is_arrow_backed(data: nw.DataFrame | nw.Series) -> bool:
     """True when the data lives in Arrow buffers (Polars or PyArrow), False for pandas-like backends."""
     return data.implementation.value in ("polars", "pyarrow")
@@ -130,6 +218,14 @@ def _is_arrow_backed(data: nw.DataFrame | nw.Series) -> bool:
 def _backend_values(series: nw.Series) -> pa.Array | pa.ChunkedArray | np.ndarray:
     """Return a column in its backend's own buffers: Arrow for Polars/PyArrow, NumPy for pandas-like."""
     return series.to_arrow() if _is_arrow_backed(series) else series.to_numpy()
+
+
+@overload
+def _as_arrow(values: pa.ChunkedArray) -> pa.ChunkedArray: ...
+
+
+@overload
+def _as_arrow(values: ColumnLike) -> pa.Array: ...
 
 
 def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
@@ -309,13 +405,6 @@ def _filter_result_values(
     return np.asarray(values, dtype=dtype)[keep]
 
 
-def _result_scalar(values: ColumnLike) -> float:
-    """Extract a Python float from the first element of a NumPy or Arrow result."""
-    if hasattr(values, "to_numpy"):
-        return float(values.to_numpy()[0])
-    return float(np.asarray(values)[0])
-
-
 def _narwhals_safe_value(values: ColumnLike) -> ColumnLike:
     """Convert a flat Arrow array to NumPy, so that ``nw.from_dict`` can use it with any backend.
 
@@ -366,10 +455,20 @@ def _take_uid_values(uid_values: ColumnLike | None, user_indices: ColumnLike) ->
     return pc.take(_as_arrow(uid_values), _as_arrow(user_indices))
 
 
+def _arrow_series(df: nw.DataFrame, name: str, values: ColumnLike) -> nw.Series:
+    """Wrap an Arrow array, or a kernel result, as a series of ``df``'s backend, ready for ``df.with_columns``.
+
+    >>> import narwhals as nw, pandas as pd, pyarrow as pa
+    >>> df = nw.from_native(pd.DataFrame({"a": [1, 2]}), eager_only=True)
+    >>> _arrow_series(df, "name", pa.array(["x", None])).to_list()
+    ['x', None]
+    """
+    return nw.from_arrow(pa.table({name: _as_arrow(values)}), backend=df.implementation).get_column(name)
+
+
 def _uint32_series(df: nw.DataFrame, values: ColumnLike, name: str) -> nw.Series:
     """Wrap an integer array as a ``UInt32`` series of ``df``'s backend, ready for ``df.with_columns``."""
-    table = pa.table({name: pa.array(_as_arrow(values), type=pa.uint32())})
-    return nw.from_arrow(table, backend=df.implementation).get_column(name)
+    return _arrow_series(df, name, pa.array(_as_arrow(values), type=pa.uint32()))
 
 
 def _factorize_arrow_values(values: ColumnLike, *, sort: bool, labels: bool = True) -> tuple[pa.Array, pa.Array | None]:
@@ -627,7 +726,33 @@ def _detect_trajectory_columns(
     uid_col: str | None = ...,
     *,
     cast_float_coordinates: Literal[False] = ...,
-    require_datetime: bool = ...,
+    require_datetime: Literal[True] = ...,
+) -> tuple[str, str, str, str | None]: ...
+
+
+@overload
+def _detect_trajectory_columns(
+    nw_df: nw.DataFrame,
+    datetime_col: str | None = ...,
+    lat_col: str | None = ...,
+    lng_col: str | None = ...,
+    uid_col: str | None = ...,
+    *,
+    cast_float_coordinates: Literal[True],
+    require_datetime: Literal[True] = ...,
+) -> tuple[nw.DataFrame, str, str, str, str | None]: ...
+
+
+@overload
+def _detect_trajectory_columns(
+    nw_df: nw.DataFrame,
+    datetime_col: str | None = ...,
+    lat_col: str | None = ...,
+    lng_col: str | None = ...,
+    uid_col: str | None = ...,
+    *,
+    cast_float_coordinates: Literal[False] = ...,
+    require_datetime: Literal[False],
 ) -> tuple[str | None, str, str, str | None]: ...
 
 
@@ -640,7 +765,7 @@ def _detect_trajectory_columns(
     uid_col: str | None = ...,
     *,
     cast_float_coordinates: Literal[True],
-    require_datetime: bool = ...,
+    require_datetime: Literal[False],
 ) -> tuple[nw.DataFrame, str | None, str, str, str | None]: ...
 
 

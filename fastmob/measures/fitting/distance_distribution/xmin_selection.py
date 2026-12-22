@@ -7,8 +7,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pyarrow as pa
 
-from fastmob.measures.fitting.distance_distribution import fit_distance_distribution
-from fastmob.measures.fitting.distance_distribution._fit import _flat_array
+from ._fit import _flat_array, fit_distance_distribution
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike

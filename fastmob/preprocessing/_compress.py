@@ -7,14 +7,14 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 import numpy as np
 
-from fastmob._core import compress_trajectory_representatives_indexed, single_user_indices
+from fastmob._core import compress_trajectory_representatives_indexed
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _with_datetime_column,
 )
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _indices_or_identity, _uid_arrow
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -109,19 +109,15 @@ def compress(
 
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
     )
     df = _with_datetime_column(df, datetime_col)
-
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
@@ -134,8 +130,7 @@ def compress(
         coordinates=(lats_data, lngs_data),
     )
     del timestamp_arrow, uid_values
-    if indices is None:
-        indices, _ = single_user_indices(len(df))
+    indices = _indices_or_identity(indices, len(df))
     result_raw = compress_trajectory_representatives_indexed(lats_data, lngs_data, indices, ends, spatial_radius_km)
     del lats_data, lngs_data, indices, ends
 

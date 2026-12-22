@@ -44,6 +44,14 @@ class ProfileInterval:
     nuisance_at_bound : tuple of str
         Other parameters of the family that reach the edge of their range at the ends of the interval. When
         there are any, a degenerate shape helps to decide the interval.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> from fastmob.measures.fitting import ProfileInterval
+    >>> interval = ProfileInterval("kappa", 2000.0, 1039.0, 1e5, False, True, 0.95, pa.table({"value": [2000.0]}))
+    >>> print(interval)
+    kappa >= 1039 (95%; no upper limit), estimate 2000
     """
 
     parameter: str

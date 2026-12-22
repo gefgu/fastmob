@@ -48,6 +48,20 @@ class Staypoints(BaseDataFrame):
     validate : bool, optional
         When True (default), check that required columns are present and
         that ``finished_at >= started_at`` for every row.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Staypoints
+    >>> stops = Staypoints(pd.DataFrame({
+    ...     "user_id": ["ann", "ann"],
+    ...     "lat": [45.0, 45.1],
+    ...     "lng": [7.0, 7.4],
+    ...     "started_at": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00"]),
+    ...     "finished_at": pd.to_datetime(["2020-01-01 08:05", "2020-01-01 10:00"]),
+    ... }))
+    >>> stops.uid_col, stops.create_activity_flag()["activity"].tolist()
+    ('user_id', [False, True])
     """
 
     def __init__(

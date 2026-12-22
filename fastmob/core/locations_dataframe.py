@@ -10,9 +10,9 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob.constants import LNG_CANDIDATES
-from fastmob.utils._common import _as_arrow, _pick_existing_column
+from fastmob.utils._common import _as_arrow, _pick_existing_column, _require_columns
 
-from .base import BaseDataFrame, _require_columns
+from .base import BaseDataFrame
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -96,6 +96,15 @@ class Locations(BaseDataFrame):
         column explicitly.
     validate : bool, optional
         When True (default), check that required columns are present.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Locations
+    >>> places = pd.DataFrame({"location_id": [0, 1], "center_lat": [45.0, 45.1], "center_lng": [7.0, 7.4]})
+    >>> locations = Locations(places)
+    >>> locations.scope, len(locations)
+    ('global', 2)
     """
 
     def __init__(

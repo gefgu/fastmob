@@ -9,7 +9,7 @@ import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
-from fastmob._core import detect_stay_locations_batch_indexed, single_user_indices
+from fastmob._core import detect_stay_locations_batch_indexed
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -20,7 +20,7 @@ from fastmob.utils._common import (
     _to_native,
     _with_datetime_column,
 )
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _indices_or_identity, _uid_arrow
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -99,13 +99,11 @@ def _detect_stays(
     uid_values, indices, ends = _build_user_ranges_auto(
         len(df), _uid_arrow(df, uid_col), _as_arrow(df.get_column(datetime_col)), coordinates=(lats, lngs)
     )
-    if indices is None:  # already grouped and in time order: read the rows as they are
-        indices, _ = single_user_indices(len(df))
     stays = detect_stay_locations_batch_indexed(
         lats,
         lngs,
         _timestamp_arrow(df, datetime_col, as_ms=True),
-        indices,
+        _indices_or_identity(indices, len(df)),
         ends,
         spatial_radius_km,
         minutes_for_a_stop,

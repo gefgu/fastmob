@@ -16,22 +16,13 @@ import pyarrow as pa
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import cluster_standardized_kmeans_arrow
-from fastmob.constants import (
-    ACTIVITY_CANDIDATES,
-    END_TIMESTAMP_CANDIDATES,
-    LOCATION_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
-)
-from fastmob.utils._common import _as_arrow, _pick_existing_column
+from fastmob.constants import ACTIVITY_CANDIDATES
+from fastmob.utils._common import _as_arrow, _detect_visit_columns
 
 from .diversity import diversity
 from .entropy import trajectory_entropy
 from .mobility_profiling import _cluster_ids_by_mean, intermittance_and_degree_of_return
 from .regularity import regularity
-
-#: Metrics shown in per-profile summaries/box plots.
-PROFILE_METRICS = ("regularity", "diversity", "stationarity", "entropy")
 
 _CLUSTER_FEATURES = ["intermittency", "degree_of_return"]
 # Given to the clusters in order of decreasing mean degree of return.
@@ -236,16 +227,15 @@ def compute_profiles(
     ['regulars', 'routiners', 'scouters']
     """
     nw_visits = nw.from_native(visits, eager_only=True)
-    if user_id_col is None:
-        user_id_col = _pick_existing_column(nw_visits.columns, USER_ID_CANDIDATES)
-    if location_id_col is None:
-        location_id_col = _pick_existing_column(nw_visits.columns, LOCATION_CANDIDATES)
-    if start_col is None:
-        start_col = _pick_existing_column(nw_visits.columns, TIMESTAMP_CANDIDATES)
-    if end_col is None:
-        end_col = _pick_existing_column(nw_visits.columns, END_TIMESTAMP_CANDIDATES)
-    if purpose_col is None:
-        purpose_col = _pick_existing_column(nw_visits.columns, ACTIVITY_CANDIDATES)
+    user_id_col, location_id_col, purpose_col, start_col, end_col = _detect_visit_columns(
+        nw_visits.columns,
+        uid_col=user_id_col,
+        location_col=location_id_col,
+        start_col=start_col,
+        end_col=end_col,
+        purpose_col=purpose_col,
+        purpose_candidates=ACTIVITY_CANDIDATES,
+    )
 
     missing = [
         name

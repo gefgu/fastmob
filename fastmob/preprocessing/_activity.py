@@ -8,7 +8,7 @@ Locations tables (one row per stop or per user-location, never per GPS fix), so 
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 import narwhals as nw
 
@@ -24,6 +24,16 @@ if TYPE_CHECKING:
 def _duration_minutes(started_at_col: str, finished_at_col: str) -> nw.Expr:
     """Expression for the dwell time of each stop, in minutes."""
     return (nw.col(finished_at_col).dt.timestamp("ms") - nw.col(started_at_col).dt.timestamp("ms")) / 60000.0
+
+
+@overload
+def create_activity_flag(staypoints: Staypoints, method: str = ..., time_threshold_min: float = ...) -> Staypoints: ...
+
+
+@overload
+def create_activity_flag(
+    staypoints: IntoDataFrame, method: str = ..., time_threshold_min: float = ...
+) -> IntoDataFrame: ...
 
 
 def create_activity_flag(

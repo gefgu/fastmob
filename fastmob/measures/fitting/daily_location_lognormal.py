@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
@@ -14,9 +13,9 @@ from fastmob.constants import LOCATION_CANDIDATES
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.utils._common import (
     _as_arrow,
+    _as_naive_microseconds,
     _detect_required_column,
     _present_mask,
-    _strip_time_zone,
     _values_to_list,
     _with_datetime_column,
 )
@@ -99,9 +98,7 @@ def fit_daily_location_lognormal(
             location_id_col=location_id_col,
         )
 
-    df = _strip_time_zone(_with_datetime_column(df, timestamp_col), timestamp_col).with_columns(
-        nw.col(timestamp_col).cast(nw.Datetime("us")).alias(timestamp_col)
-    )
+    df = _as_naive_microseconds(_with_datetime_column(df, timestamp_col), timestamp_col)
     users, places, starts = (_as_arrow(df.get_column(col)) for col in (user_id_col, location_id_col, timestamp_col))
     if pa.types.is_floating(users.type) or pa.types.is_floating(places.type):
         # The kernel skips null rows only, and would count a NaN id as one more user or location.

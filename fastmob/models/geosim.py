@@ -206,6 +206,22 @@ class GeoSim:
         TypeError
             If ``spatial_tessellation`` is not a ``Locations`` catalogue, or ``social_graph`` is neither a
             string nor a list.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import GeoSim
+        >>> places = pd.DataFrame(
+        ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1], "relevance": [5, 3, 2]}
+        ... )
+        >>> locations = Locations.from_tessellation(places)
+
+        >>> trajectory = GeoSim().generate(
+        ...     pd.Timestamp("2020-01-01"), pd.Timestamp("2020-01-08"), locations, n_agents=4, random_state=0
+        ... )
+        >>> trajectory["uid"].nunique()
+        4
         """
         if n_agents <= 0:
             raise ValueError("Argument 'n_agents' must be > 0.")

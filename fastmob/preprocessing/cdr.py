@@ -14,7 +14,7 @@ from fastmob._core import cdr_trip_indices as _cdr_trip_indices
 from fastmob._core import cdr_visitation_stays as _cdr_visitation_stays
 from fastmob.constants import ROW_ORDER_COL
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import _empty_like, _with_datetime_column
+from fastmob.utils._common import _empty_like, _require_columns, _with_datetime_column
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 if TYPE_CHECKING:
@@ -52,13 +52,6 @@ _TRIPS_COLUMNS = [
     "date",
     "day_of_week",
 ]
-
-
-def _require_columns(df: nw.DataFrame, columns: list[str]) -> None:
-    """Raise ``ValueError`` naming the ``columns`` that ``df`` does not have."""
-    missing = [col for col in columns if col not in df.columns]
-    if missing:
-        raise ValueError(f"Missing required column(s): {missing}. Available columns: {df.columns}.")
 
 
 def _timestamp_seconds(df: nw.DataFrame, column: str) -> list[float | None]:

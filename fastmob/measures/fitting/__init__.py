@@ -5,10 +5,10 @@ from .distance_distribution import (
     compare_distance_distributions,
     fit_distance_distribution,
 )
-from .distribution_tests import ModelTest, likelihood_ratio_test, vuong_test
+from .distance_distribution.significance import ModelTest, likelihood_ratio_test, vuong_test
+from .distance_distribution.xmin_selection import select_xmin
 from .truncated_powerlaw import fit_values_to_truncated_powerlaw, log_truncated_powerlaw
 from .visitation_law import VisitationLawFit, fit_visitation_law
-from .xmin_selection import select_xmin
 
 __all__ = [
     "DistributionFit",

@@ -16,7 +16,7 @@ from fastmob.utils._common import (
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 from ._shared import _to_user_frame
-from .home_location import _home_coordinates
+from .home_location import _modal_coordinates_in_hours
 
 
 def max_distance_from_home(
@@ -111,7 +111,7 @@ def max_distance_from_home(
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
     uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
-    home_lats, home_lngs = _home_coordinates(lats, lngs, hours, indices, ends, start_night, end_night)
+    home_lats, home_lngs = _modal_coordinates_in_hours(lats, lngs, hours, indices, ends, start_night, end_night)
     if indices is None:
         distances = max_distance_from_point_presorted(home_lats, home_lngs, lats, lngs, ends)
     else:

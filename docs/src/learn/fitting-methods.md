@@ -92,8 +92,8 @@ All models are scored on the same set of pairs, by default every pair of the obs
 [`fit_distance_distribution`](../reference/fitting.md#fastmob.measures.fitting.distance_distribution.fit_distance_distribution) ·
 [`compare_distance_distributions`](../reference/fitting.md#fastmob.measures.fitting.distance_distribution.compare_distance_distributions) ·
 [`DistributionFit`](../reference/fitting.md#fastmob.measures.fitting.distance_distribution.DistributionFit) ·
-[`select_xmin`](../reference/fitting.md#fastmob.measures.fitting.xmin_selection.select_xmin) ·
-[`likelihood_ratio_test`](../reference/fitting.md#fastmob.measures.fitting.distribution_tests.likelihood_ratio_test) ·
-[`vuong_test`](../reference/fitting.md#fastmob.measures.fitting.distribution_tests.vuong_test) ·
+[`select_xmin`](../reference/fitting.md#fastmob.measures.fitting.distance_distribution.xmin_selection.select_xmin) ·
+[`likelihood_ratio_test`](../reference/fitting.md#fastmob.measures.fitting.distance_distribution.significance.likelihood_ratio_test) ·
+[`vuong_test`](../reference/fitting.md#fastmob.measures.fitting.distance_distribution.significance.vuong_test) ·
 [`Gravity.fit`](../reference/models.md#fastmob.models.gravity.Gravity.fit) ·
 [`compare_flow_models`](../reference/measures/evaluation.md#fastmob.measures.evaluation.compare_flow_models)

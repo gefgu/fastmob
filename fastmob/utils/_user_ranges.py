@@ -55,6 +55,17 @@ def _uid_arrow(df: nw.DataFrame, uid_col: str | None) -> pa.Array | pa.ChunkedAr
     return None if uid_col is None else _as_arrow(df.get_column(uid_col))
 
 
+def _indices_or_identity(indices: pa.Array | None, n_rows: int) -> pa.Array:
+    """Return ``indices``, or ``0..n_rows - 1`` when the rows are read in place, for kernels that only take indices.
+
+    >>> _indices_or_identity(None, 3).to_pylist()
+    [0, 1, 2]
+    """
+    from fastmob._core import single_user_indices
+
+    return _as_arrow(single_user_indices(n_rows)[0]) if indices is None else indices
+
+
 def _build_indexed_user_ranges(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,

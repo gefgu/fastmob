@@ -8,9 +8,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from fastmob.measures.fitting.distance_distribution import DistributionFit
-from fastmob.measures.fitting.distance_distribution._optimise import _fit_counts, _starts
-from fastmob.measures.fitting.distance_distribution._transforms import _to_unconstrained
+from ._optimise import _fit_counts, _starts
+from ._results import DistributionFit
+from ._transforms import _to_unconstrained
 
 # restricted -> general: which parameters of the general family sit on the boundary when it reduces to the restricted one
 _NESTED = {
@@ -40,6 +40,17 @@ class ModelTest:
     asymptotic_p_value : float or None
         For `likelihood_ratio_test` with ``n_bootstrap`` above 0, the p-value of the boundary chi-squared mixture;
         ``p_value`` is then the parametric-bootstrap one. None otherwise.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from fastmob.measures.fitting import fit_distance_distribution, vuong_test
+    >>> values = np.random.default_rng(0).lognormal(1.0, 0.5, 500)
+    >>> lognormal = fit_distance_distribution(values, "lognormal", xmin=1.0)
+    >>> powerlaw = fit_distance_distribution(values, "powerlaw", xmin=1.0)
+    >>> result = vuong_test(lognormal, powerlaw)
+    >>> result.test, result.favours, result.p_value < 0.05
+    ('vuong', 'lognormal', True)
     """
 
     test: str

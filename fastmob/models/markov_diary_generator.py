@@ -114,6 +114,20 @@ class MarkovDiaryGenerator:
         Notes
         -----
         Call before passing this instance to `Ditras` or `STS_epr`.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.models import MarkovDiaryGenerator
+        >>> visits = pd.DataFrame({
+        ...     "uid": [1] * 4,
+        ...     "datetime": pd.date_range("2020-01-01", periods=4, freq="6h"),
+        ...     "location": ["home", "work", "gym", "home"],
+        ... })
+        >>> diary = MarkovDiaryGenerator()
+        >>> diary.fit(visits, n_individuals=1)
+        >>> diary.generate(48, pd.Timestamp("2020-01-01"), random_state=0).column_names
+        ['datetime', 'abstract_location']
         """
         if n_individuals < 0:
             raise ValueError("n_individuals must be greater than or equal to zero")
@@ -172,6 +186,14 @@ class MarkovDiaryGenerator:
         -----
         If `fit` has not been called, a trivial diary is generated where the
         agent stays at home (``abstract_location == 0``) for the entire period.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.models import MarkovDiaryGenerator
+        >>> diary = MarkovDiaryGenerator().generate(24, pd.Timestamp("2020-01-01"), random_state=0)
+        >>> diary["abstract_location"].to_pylist()
+        [0]
         """
         # An unfitted generator passes None, for which Rust builds a stay-at-home chain.
         seed = int(random_state) if random_state is not None else secrets.randbits(31)

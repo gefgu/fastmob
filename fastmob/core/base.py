@@ -60,13 +60,6 @@ def _rename_native_columns(df: IntoDataFrame, mapping: Mapping[Any, str]) -> Int
         return df
 
 
-def _require_columns(df: nw.DataFrame, required: Sequence[str], level: str) -> None:
-    """Raise a ValueError naming the ``required`` columns that a ``level`` table (e.g. ``"Trips"``) lacks."""
-    missing = [col for col in required if col not in df.columns]
-    if missing:
-        raise ValueError(f"{level} is missing required columns: {missing}")
-
-
 class BaseDataFrame:
     """A native eager dataframe in ``.df``, plus the methods every fastmob wrapper has.
 

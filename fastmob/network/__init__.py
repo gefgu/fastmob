@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 def haversine_m_batch(lat1: ArrayLike, lng1: ArrayLike, lat2: ArrayLike, lng2: ArrayLike) -> np.ndarray:
     """Compute straight-line distances in metres; prefer ``fastmob.utils.haversine``.
 
+    Kept only so that code importing this public name from ``fastmob.network`` keeps working.
+
     Parameters
     ----------
     lat1 : array-like of float
