@@ -9,6 +9,7 @@ from fastmob._core import (
     OutlierConfig,
     filter_trajectory_indexed,
     outlier_trajectory_indexed,
+    single_user_indices,
 )
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
@@ -19,7 +20,7 @@ from fastmob.utils._common import (
     _narwhals_safe_value,
     _with_datetime_column,
 )
-from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_indices_and_ends
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends
 
 
 def _filter_speed(
@@ -74,7 +75,9 @@ def _filter_speed(
     )
 
     if is_sorted:
-        _, sorted_indices, ends = _build_presorted_indices_and_ends(len(df), uid_values)
+        _, ends = _build_presorted_user_ends(len(df), uid_values)
+        # The kernel only takes indexed input; rows already in order make the indices 0..n-1.
+        sorted_indices = _as_arrow(single_user_indices(len(df))[0])
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
             len(df),
@@ -302,7 +305,9 @@ def filter(
     config = OutlierConfig(method=method_name, **params)
 
     if is_sorted:
-        _, sorted_indices, ends = _build_presorted_indices_and_ends(len(df), uid_values)
+        _, ends = _build_presorted_user_ends(len(df), uid_values)
+        # The kernel only takes indexed input; rows already in order make the indices 0..n-1.
+        sorted_indices = _as_arrow(single_user_indices(len(df))[0])
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
             len(df),

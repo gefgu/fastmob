@@ -7,7 +7,8 @@ about the rows:
 * `_build_user_ranges_auto` -- nothing is known. It checks the rows and returns ``indices=None`` when they can be
   read in place. This is the one measures use.
 * `_build_indexed_user_ranges` -- you need ``indices`` whatever the row order.
-* `_build_presorted_user_ends` -- rows are already grouped by user (for example, you have just sorted them).
+* `_build_presorted_user_ends` -- you only want ``ends``: either you have already grouped the rows (for example by
+  sorting them), or you ask it to check and handle the None it returns for rows that do not qualify.
 
 All of them take the uid column's values, or None when the whole frame is one user; `_uid_arrow` gets those from
 a dataframe.
@@ -121,6 +122,96 @@ def _build_indexed_user_ranges(
     return labels, indices, ends
 
 
+def _build_presorted_user_ends(
+    n_rows: int,
+    uid_values: pa.Array | pa.ChunkedArray | None,
+    timestamps: Any | None = None,
+    *,
+    coordinates: tuple[Any, Any] | None = None,
+    check_grouped: bool = False,
+) -> tuple[pa.Array | pa.ChunkedArray | None, pa.Array] | None:
+    """Find where each user's run of rows ends, or return None when the rows cannot be read in place.
+
+    1. With no uid column, every row belongs to one range.
+    2. Otherwise find where each run of equal uids ends. With ``check_grouped``, return None if a uid has two runs.
+    3. If ``timestamps`` is given, return None if time goes backwards within a range.
+    4. If ``coordinates`` is given, return None if a latitude or longitude is not finite.
+
+    The checks run cheapest and most likely to fail first: row order is what varies between frames, so a frame that
+    was never going to qualify does not pay for a scan of both coordinate columns.
+
+    Parameters
+    ----------
+    n_rows : int
+        Number of rows.
+    uid_values : pyarrow.Array, pyarrow.ChunkedArray or None
+        Uid of each row, or None for a single user.
+    timestamps : array-like, optional
+        Arrow timestamps of each row. Pass them when the measure depends on row order.
+    coordinates : tuple of array-like, optional
+        ``(latitudes, longitudes)`` the kernel will read. The contiguous kernels sum coordinates without testing each
+        row, so pass them for kernels that read coordinates.
+    check_grouped : bool, optional
+        Whether to check that each uid has a single run. Leave it False when you have already grouped the rows (for
+        example by sorting them): each run is then taken as one user.
+
+    Returns
+    -------
+    tuple or None
+        ``(labels, ends)``: one uid per range (None for a single user) and the exclusive end row of each range.
+        None when a requested check fails; without ``timestamps``, ``coordinates`` or ``check_grouped`` it is never
+        None.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> labels, ends = _build_presorted_user_ends(3, pa.array(["a", "a", "b"]))
+    >>> labels.to_pylist(), ends.to_pylist()
+    (['a', 'b'], [2, 3])
+    >>> _build_presorted_user_ends(3, pa.array(["b", "a", "b"]), check_grouped=True) is None
+    True
+    """
+    from fastmob._core import (
+        coordinates_all_finite,
+        validate_timestamps_sorted,
+        validate_timestamps_within_ends,
+        value_run_boundaries,
+        value_run_boundaries_checked,
+    )
+
+    if uid_values is None:
+        labels, ends = None, pa.array([] if n_rows == 0 else [n_rows], type=pa.uint64())
+    elif n_rows == 0:
+        labels, ends = uid_values.slice(0, 0), pa.array([], type=pa.uint64())
+    else:
+        # Comparing adjacent elements of a flat primitive buffer in Rust measured ~15x cheaper than
+        # `run_end_encode` at 4M rows. The scan returns None for anything whose runs are not simply "adjacent values
+        # compare equal" (strings, dictionaries, nulls), which then takes the Arrow route.
+        scan = value_run_boundaries_checked if check_grouped else value_run_boundaries
+        scanned = scan(uid_values)
+        if scanned is None:
+            encoded = pc.run_end_encode(uid_values)
+            labels, ends = encoded.values, pc.cast(encoded.run_ends, pa.uint64())
+            if check_grouped and len(pc.unique(labels)) != len(labels):
+                return None
+        else:
+            # The checked scan stops at the first repeated uid and adds that verdict as a third element.
+            if check_grouped and not scanned[2]:
+                return None
+            labels, ends = pc.take(uid_values, pa.array(scanned[0])), pa.array(scanned[1])
+
+    if timestamps is not None:
+        if uid_values is None:
+            ordered = validate_timestamps_sorted(timestamps)
+        else:
+            ordered = validate_timestamps_within_ends(timestamps, ends)
+        if not ordered:
+            return None
+    if coordinates is not None and not coordinates_all_finite(*coordinates):
+        return None
+    return labels, ends
+
+
 def _build_user_ranges_auto(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,
@@ -130,14 +221,9 @@ def _build_user_ranges_auto(
 ) -> tuple[pa.Array | pa.ChunkedArray | None, pa.Array | None, pa.Array]:
     """Build user ranges, reading the rows in place when the data allows it.
 
-    1. With a uid column, find where each run of equal uids ends and check that no uid has two runs.
-    2. If ``timestamps`` is given, check that time never goes backwards within a range.
-    3. If ``coordinates`` is given, check that every latitude and longitude is finite.
-    4. When all checks pass, return ``indices=None``: use the contiguous (``*_presorted``) kernel with ``ends``.
-    5. Otherwise return the `_build_indexed_user_ranges` result for the ``*_indexed`` kernel.
-
-    The checks run cheapest and most likely to fail first: row order is what varies between frames, so a frame that
-    was never going to qualify does not pay for a scan of both coordinate columns.
+    1. Ask `_build_presorted_user_ends` whether the rows are grouped by user, in time order and finite.
+    2. If they are, return ``indices=None``: use the contiguous (``*_presorted``) kernel with ``ends``.
+    3. Otherwise return the `_build_indexed_user_ranges` result for the ``*_indexed`` kernel.
 
     Parameters
     ----------
@@ -172,87 +258,8 @@ def _build_user_ranges_auto(
     >>> labels.to_pylist(), indices.to_pylist(), ends.to_pylist()
     (['b', 'a'], [0, 2, 1], [2, 3])
     """
-    from fastmob._core import (
-        coordinates_all_finite,
-        validate_timestamps_sorted,
-        validate_timestamps_within_ends,
-    )
-
-    def _coordinates_usable() -> bool:
-        return coordinates is None or coordinates_all_finite(*coordinates)
-
-    if uid_values is None:
-        ordered = timestamps is None or validate_timestamps_sorted(timestamps)
-        if ordered and _coordinates_usable():
-            return None, None, pa.array([] if n_rows == 0 else [n_rows], type=pa.uint64())
-        return _build_indexed_user_ranges(n_rows, None, timestamps)
-
-    labels, ends, grouped = _presorted_user_ends_and_grouped(n_rows, uid_values, check_grouped=True)
-    if grouped is None:
-        grouped = len(pc.unique(labels)) == len(labels)
-    if grouped and (timestamps is None or validate_timestamps_within_ends(timestamps, ends)) and _coordinates_usable():
+    presorted = _build_presorted_user_ends(n_rows, uid_values, timestamps, coordinates=coordinates, check_grouped=True)
+    if presorted is not None:
+        labels, ends = presorted
         return labels, None, ends
-
     return _build_indexed_user_ranges(n_rows, uid_values, timestamps)
-
-
-def _build_presorted_user_ends(
-    n_rows: int,
-    uid_values: pa.Array | pa.ChunkedArray | None,
-) -> tuple[Any | None, Any]:
-    """Build contiguous user group end indices for data already grouped by user."""
-    labels, ends, _ = _presorted_user_ends_and_grouped(n_rows, uid_values)
-    return labels, ends
-
-
-def _presorted_user_ends_and_grouped(
-    n_rows: int,
-    uid_values: pa.Array | pa.ChunkedArray | None,
-    *,
-    check_grouped: bool = False,
-) -> tuple[Any | None, Any, bool | None]:
-    """`_build_presorted_user_ends` plus, on request, whether the uids are grouped.
-
-    With `check_grouped`, the same Rust scan that finds the run boundaries also
-    checks that no uid leads two runs, which saves a separate uniqueness pass.
-    The third element is ``None`` when that verdict was not produced -- it was
-    not requested, or the scan declined the column (strings, dictionaries,
-    nulls) -- and a caller that needs it must check uniqueness itself.
-    A failed primitive check returns neither labels nor ends.
-    """
-    from fastmob._core import value_run_boundaries, value_run_boundaries_checked
-
-    if uid_values is None:
-        return None, pa.array([] if n_rows == 0 else [n_rows], type=pa.uint64()), None
-    if n_rows == 0:
-        return uid_values.slice(0, 0), pa.array([], type=pa.uint64()), None
-
-    # Comparing adjacent elements of a flat primitive buffer in Rust measured
-    # ~15x cheaper than `run_end_encode` at 4M rows.  It declines anything whose
-    # runs are not simply "adjacent values compare equal" -- strings,
-    # dictionaries, a column with nulls -- which then takes the Arrow route.
-    if check_grouped:
-        scanned = value_run_boundaries_checked(uid_values)
-    else:
-        boundaries = value_run_boundaries(uid_values)
-        scanned = None if boundaries is None else (*boundaries, None)
-    if scanned is not None:
-        starts, ends, grouped = scanned
-        if grouped is False:
-            return None, None, False
-        return pc.take(uid_values, pa.array(starts)), pa.array(ends), grouped
-
-    encoded = pc.run_end_encode(uid_values)
-    return encoded.values, pc.cast(encoded.run_ends, pa.uint64()), None
-
-
-def _build_presorted_indices_and_ends(
-    n_rows: int,
-    uid_values: pa.Array | pa.ChunkedArray | None,
-) -> tuple[Any | None, Any, Any]:
-    """`_build_presorted_user_ends` plus identity indices, for kernels that only take indexed input."""
-    from fastmob._core import single_user_indices
-
-    labels, ends = _build_presorted_user_ends(n_rows, uid_values)
-    identity_indices, _ = single_user_indices(n_rows)
-    return labels, pa.array(_as_arrow(identity_indices)), ends

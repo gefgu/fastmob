@@ -644,26 +644,46 @@ class TestBuildPresortedUserEnds:
             ([1] * 256 + [2, 2], True),
             ([1] * 257 + [2, 2], True),
             ([1] * 255 + [2, 1], False),
-            (["a", "a", "b", "a"], None),
+            (["a", "a", "b", "b"], True),
+            (["a", "a", "b", "a"], False),
         ],
     )
-    def test_reports_whether_uids_are_grouped_only_when_the_scan_can_tell(self, uids, grouped):
+    def test_check_grouped_returns_none_when_a_uid_has_two_runs(self, uids, grouped):
         import narwhals as nw
-        from fastmob.utils._user_ranges import _presorted_user_ends_and_grouped, _uid_arrow
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pd.DataFrame({"uid": uids}), eager_only=True)
 
-        labels, ends, checked = _presorted_user_ends_and_grouped(len(df), _uid_arrow(df, "uid"), check_grouped=True)
-        unchecked_labels, unchecked_ends, unchecked = _presorted_user_ends_and_grouped(len(df), _uid_arrow(df, "uid"))
+        checked = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"), check_grouped=True)
+        unchecked_labels, unchecked_ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
-        assert checked is grouped
-        assert unchecked is None
-        if grouped is False:
-            assert labels is None
-            assert ends is None
-        else:
+        if grouped:
+            labels, ends = checked
             assert labels.equals(unchecked_labels)
             assert ends.equals(unchecked_ends)
+        else:
+            assert checked is None
+
+    @pytest.mark.parametrize(
+        ("seconds", "latitudes", "qualifies"),
+        [
+            ([0, 1, 0, 1], [0.0, 0.0, 0.0, 0.0], True),
+            ([1, 0, 0, 1], [0.0, 0.0, 0.0, 0.0], False),
+            ([0, 1, 0, 1], [0.0, float("nan"), 0.0, 0.0], False),
+        ],
+    )
+    def test_returns_none_for_rows_out_of_time_order_or_without_coordinates(self, seconds, latitudes, qualifies):
+        import pyarrow as pa
+        from fastmob.utils._user_ranges import _build_presorted_user_ends
+
+        result = _build_presorted_user_ends(
+            4,
+            pa.array([1, 1, 2, 2]),
+            pa.array(seconds, type=pa.timestamp("s")),
+            coordinates=(pa.array(latitudes), pa.array([0.0] * 4)),
+        )
+
+        assert (result is not None) is qualifies
 
     def test_builds_empty_ends_for_empty_uid_dataframe(self):
         import narwhals as nw
