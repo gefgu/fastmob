@@ -21,7 +21,6 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from ._common import _as_arrow, _factorize_arrow_values
-from ._profiling import StageTimer
 
 
 def _uid_arrow(df: nw.DataFrame, uid_col: str | None) -> pa.Array | pa.ChunkedArray | None:
@@ -94,8 +93,6 @@ def _build_indexed_user_ranges(
     """
     from fastmob._core import indexed_user_indices, single_user_indices, time_ordered_user_indices
 
-    timer = StageTimer("FASTMOB_PROFILE_JUMP_LENGTHS", "[jump_lengths] user ranges")
-
     if uid_values is None:
         if timestamps is None:
             raw_indices, raw_ends = single_user_indices(n_rows)
@@ -104,17 +101,14 @@ def _build_indexed_user_ranges(
         return None, pa.array(_as_arrow(raw_indices)), pa.array(_as_arrow(raw_ends))
 
     codes, labels = _factorize_arrow_values(uid_values, sort=False)
-    timer.checkpoint("user_id_factorization")
     if timestamps is None:
         raw_indices, raw_ends = indexed_user_indices(codes, len(labels))
     else:
         raw_indices, raw_ends = time_ordered_user_indices(codes, timestamps, len(labels))
-    timer.checkpoint("ordering_and_ranges")
     del codes
     indices = pa.array(_as_arrow(raw_indices))
     ends = pa.array(_as_arrow(raw_ends))
     del raw_indices, raw_ends
-    timer.emit()
     return labels, indices, ends
 
 

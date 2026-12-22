@@ -104,7 +104,18 @@ target-version = "py39"
 line-length = 120
 src = ["fastmob", "scripts", "tests"]
 
+[tool.ruff.lint]
+extend-select = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Both names: banning the module catches `from fastmob.utils import _profiling`, banning the class catches a
+# re-export of it.
+"fastmob.utils._profiling".msg = "StageTimer is for temporary profiling; remove it before committing."
+"fastmob.utils._profiling.StageTimer".msg = "StageTimer is for temporary profiling; remove it before committing."
+
 [tool.ruff.lint.per-file-ignores]
+# The StageTimer ban is for package code only.
+"{docs,scripts,tests}/**" = ["TID251"]
 "tests/correctness/models/test_large_scale_parity.py" = ["E402"]
 "tests/correctness/tessellation/test_tilers.py" = ["E402"]
 "tests/populate_*.py" = ["E402"]

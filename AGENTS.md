@@ -71,6 +71,16 @@ under `licenses/fastmob-core/` in Python distributions. Keep
 `binder/requirements.txt` aligned with the dependencies needed to open the
 published notebooks, including `fastmob[vis]`.
 
+## Profiling with StageTimer
+
+To find where a function spends its time, you may add `fastmob.utils._profiling.StageTimer`
+to it temporarily (usage is in the class docstring): call `checkpoint(name)` after each stage,
+`emit()` at the end, and run with the environment variable you passed set.
+
+Remove it before committing. No committed module under `fastmob/` may import it: ruff's
+`TID251` banned-api rule (in `pyproject.toml`) fails `bash scripts/run_lint.sh`, the
+pre-commit hook and CI if one does. Do not silence the rule with `noqa`.
+
 ## Development and release
 
 Use `uv` for Python environments. See [the development guide](docs/src/about/development.md)
