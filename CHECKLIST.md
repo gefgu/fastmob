@@ -200,6 +200,8 @@ A file is done when every column is ticked.
 | `fastmob/fastmob-py/src/models/radiation.rs` |   |   |   |   |   |   |   |
 | `fastmob/fastmob-py/src/models/social_graph.rs` |   |   |   |   |   |   |   |
 | `fastmob/fastmob-py/src/models/sts_epr.rs` |   |   |   |   |   |   |   |
+| `fastmob/fastmob-py/src/network/map_match.rs` |   |   |   |   |   |   |   |
+| `fastmob/fastmob-py/src/network/map_match_py.rs` |   |   |   |   |   |   |   |
 | `fastmob/fastmob-py/src/network/mod.rs` |   |   |   |   |   |   |   |
 | `fastmob/fastmob-py/src/network/road_graph_py.rs` |   |   |   |   |   |   |   |
 | `fastmob/fastmob-py/src/preprocessing/cdr.rs` |   |   |   |   |   |   |   |
@@ -328,4 +330,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/322 files fully audited.
+Progress: 0/324 files fully audited.

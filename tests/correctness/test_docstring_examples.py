@@ -26,6 +26,7 @@ import pytest
         "fastmob.network.builder._cache",
         "fastmob.network.builder._road",
         "fastmob.network.builder._tables",
+        "fastmob.network.match",
     ],
 )
 def test_docstring_examples_run(module):

@@ -28,7 +28,7 @@ use measures::individual::{
     maximum_distance, motifs, radius_of_gyration, recency_rank, spatial_counts, time_ordering,
     total_distance, uncorrelated_entropy, waiting_times,
 };
-use network::road_graph_py;
+use network::{map_match_py, road_graph_py};
 use preprocessing::{
     cdr, clustering, compress_traj_py, expand_trajectory_py, filter_traj_py, h3_py,
     outliers_traj_py, segment_traj_py, simplify_traj_py, stay_locations_py, trajectory_od_py,
@@ -263,6 +263,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hierarchy_py::tours_from_trips, m)?)?;
     m.add_class::<road_graph_py::RoadNetworkHandle>()?;
     m.add_function(wrap_pyfunction!(road_graph_py::nearest_nodes_arrow, m)?)?;
+    m.add_function(wrap_pyfunction!(map_match_py::match_trajectories, m)?)?;
     m.add_function(wrap_pyfunction!(
         events_py::nearest_event_within_window_arrow,
         m

@@ -35,7 +35,7 @@ fn validate_equal_lengths(left: usize, right: usize, names: &str) -> PyResult<()
 /// for Arrow-native snapping and routing queries.
 #[pyclass]
 pub struct RoadNetworkHandle {
-    graph: RoadGraph,
+    pub(super) graph: RoadGraph,
 }
 
 #[pymethods]
