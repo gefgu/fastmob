@@ -83,8 +83,8 @@ class STS_epr:
     Notes
     -----
     The places are given as a global ``Locations`` catalogue with at least 3 locations and a relevance
-    column. The `MarkovDiaryGenerator` must be fitted before being passed to `generate`, with the default
-    hourly granularity.
+    column. The `MarkovDiaryGenerator` must be fitted before being passed to `generate`; the diaries follow its
+    ``granularity_minutes``.
 
     References
     ----------
@@ -160,7 +160,7 @@ class STS_epr:
 
         1. Take the coordinates and relevances of the locations.
         2. Build the friendship graph (`fastmob.models._social`).
-        3. Draw one mobility diary per agent from ``diary_generator``.
+        3. Draw one mobility diary per agent from ``diary_generator``, in time slots of its granularity.
         4. Simulate all agents in Rust (``fastmob-core/src/models/sts_epr.rs``).
         5. Name the agents after the users of the edge list and sort by user and time.
 
@@ -283,7 +283,8 @@ class STS_epr:
 
         start_ts = int(start_date.timestamp())
         end_ts = int(end_date.timestamp())
-        total_hours = (end_ts - start_ts) // 3600
+        slots_per_day = getattr(diary_generator, "_slots_per_day", 24)
+        total_slots = (end_ts - start_ts) // (86400 // slots_per_day)
         indipendency_window_s = int(indipendency_window * 3600)
         dt_update_s = int(dt_update_mobSim * 3600)
         seed = int(random_state) if random_state is not None else None
@@ -293,10 +294,11 @@ class STS_epr:
         # The diary of agent `i` is the slice `diary_starts[i]:diary_ends[i]` of the two flat arrays.
         diary_timestamps, diary_locations, diary_starts, diary_ends = _core.markov_diary_batch_generate_arrow(
             diary_generator._cdf_matrix_flat,
-            total_hours,
+            total_slots,
             start_ts,
             graph.n_agents,
             diary_seed,
+            slots_per_day,
         )
         agent_ids, lats_out, lngs_out, timestamps = _core.model_sts_epr_simulate_agents_arrow(
             lats,

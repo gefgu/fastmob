@@ -662,3 +662,21 @@ def test_geosim_revalidates_waiting_time_parameters_when_generating():
             n_agents=2,
             random_state=0,
         )
+
+
+def test_sts_epr_follows_the_slot_length_of_the_diary_generator():
+    """A half-hour diary must move the agents on half hours, over the whole period."""
+    start = pd.Timestamp("2020-01-01 00:00:00")
+    end = pd.Timestamp("2020-01-03 00:00:00")
+    slots = pd.date_range(start, periods=48 * 7, freq="30min")
+    visits = pd.DataFrame({"uid": 1, "datetime": slots, "location": np.arange(len(slots)) % 2})
+    diary = MarkovDiaryGenerator(granularity_minutes=30)
+    diary.fit(visits, n_individuals=1)
+
+    result = STS_epr().generate(
+        start, end, _locations(_tessellation(5)), diary, n_agents=1, random_state=0, relevance_column="relevance"
+    )
+
+    times = pd.to_datetime(result["datetime"])
+    assert (times.dt.minute == 30).any()
+    assert times.max() >= end - pd.Timedelta(hours=2)
