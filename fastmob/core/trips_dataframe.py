@@ -22,6 +22,7 @@ from fastmob._core import trips_from_timeline
 from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _as_arrow,
+    _as_naive_utc,
     _drop_null_datetimes,
     _list_column_from_offsets,
     _narwhals_safe_value,
@@ -360,6 +361,8 @@ def _timeline_tables(
     microseconds against a nanosecond column), which ``nw.concat`` rejects as a schema mismatch.
     """
     user = [nw.col(uid_col)] if uid_col else [nw.lit(0, dtype=nw.Int64).alias(group_key)]
+    triplegs_nw = _as_naive_utc(triplegs_nw, "started_at", "finished_at")
+    staypoints_nw = _as_naive_utc(staypoints_nw, started_at_col, finished_at_col)
     triplegs_part = triplegs_nw.select(
         *user,
         nw.col("tripleg_id"),

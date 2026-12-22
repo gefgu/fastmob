@@ -15,7 +15,7 @@ import pyarrow as pa
 
 from fastmob._core import h3_to_latlng_arrow, latlng_to_h3_arrow
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _as_arrow, _detect_required_column, _pick_existing_column
+from fastmob.utils._common import _as_arrow, _detect_required_column, _parsed_datetimes, _pick_existing_column
 
 from ._hierarchy_common import _detect_interval_columns
 from .base import BaseDataFrame
@@ -166,7 +166,9 @@ class Staypoints(BaseDataFrame):
                 raise ValueError(f"Staypoints requires a '{col}' column")
         if finished_at_col is None or len(nw_df) == 0:
             return
-        bad_rows = nw_df.filter(nw.col(finished_at_col) < nw.col(started_at_col))
+        # Parsed, because one column can be a datetime while the other is still a string.
+        intervals = _parsed_datetimes(nw_df.select(columns), *columns)
+        bad_rows = intervals.filter(nw.col(finished_at_col) < nw.col(started_at_col))
         if len(bad_rows) > 0:
             raise ValueError(
                 f"Staypoints requires finished_at >= started_at for every row ({len(bad_rows)} violating row(s))"

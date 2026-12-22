@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Literal, NamedTuple
 
 import narwhals as nw
@@ -22,6 +22,7 @@ from fastmob.utils._common import (
     _factorize_arrow_values,
     _pick_existing_column,
     _plain_ids,
+    _strip_time_zone,
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
@@ -388,11 +389,8 @@ def _minute_of_day_and_validity(df: nw.DataFrame, column: str, default_minute: i
     >>> minutes.tolist(), valid.tolist()
     ([90, 1439], [True, False])
     """
-    parsed = _with_datetime_column(df, column)
-
-    dtype = parsed.schema[column]
-    time_zone = dtype.time_zone if isinstance(dtype, nw.Datetime) else None
-    placeholder = datetime(1970, 1, 1, tzinfo=timezone.utc if time_zone else None)
+    parsed = _strip_time_zone(_with_datetime_column(df, column), column)
+    placeholder = datetime(1970, 1, 1)  # noqa: DTZ001 - the column is naive by now
 
     valid = ~np.asarray(parsed.get_column(column).is_null().to_list(), dtype=bool)
     filled = parsed.with_columns(nw.col(column).fill_null(placeholder)).get_column(column)

@@ -172,8 +172,10 @@ def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> IntoDataFrame:
 def _with_datetime_column(df: nw.DataFrame, column: str) -> nw.DataFrame:
     """Ensure a datetime column has a backend-native datetime dtype.
 
-    1. Cast the column to ``Datetime``.
-    2. If the backend refuses the cast, parse the column as strings.
+    1. Leave a time-zone-aware column as it is: casting it would turn Polars and PyArrow values into naive UTC, while
+       pandas keeps the zone, and local clock times must be the same on every backend.
+    2. Cast any other column to ``Datetime``.
+    3. If the backend refuses the cast, parse the column as strings.
 
     This is done once at the dataframe boundary: some pandas inputs hold datetimes as object or string columns, which
     Narwhals' ``.dt`` namespace and the Arrow export reject.
@@ -197,6 +199,8 @@ def _with_datetime_column(df: nw.DataFrame, column: str) -> nw.DataFrame:
     >>> isinstance(_with_datetime_column(df, "datetime").schema["datetime"], nw.Datetime)
     True
     """
+    if getattr(df.schema[column], "time_zone", None) is not None:
+        return df
     try:
         return df.with_columns(nw.col(column).cast(nw.Datetime).alias(column))
     except Exception:  # noqa: BLE001
@@ -264,6 +268,55 @@ def _drop_null_datetimes(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame
     return kept
 
 
+def _parsed_datetimes(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
+    """Parse the ``columns`` that are not datetimes yet (strings, objects); datetime columns are left untouched.
+
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"t": ["2020-01-01 10:00"]}), eager_only=True)
+    >>> isinstance(_parsed_datetimes(df, "t").schema["t"], nw.Datetime)
+    True
+    """
+    for column in columns:
+        if not isinstance(df.schema[column], (nw.Datetime, nw.Date)):
+            df = _with_datetime_column(df, column)
+    return df
+
+
+def _as_local_time(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
+    """Parse the ``columns`` and drop the time zone of aware ones, keeping the local clock time.
+
+    For computations on calendar days and times of day, which must be the ones where the user is. None is ignored.
+
+    >>> import narwhals as nw, pandas as pd
+    >>> aware = pd.to_datetime(["2020-01-01 09:00"]).tz_localize("Asia/Tokyo")
+    >>> df = nw.from_native(pd.DataFrame({"t": aware}), eager_only=True)
+    >>> str(_as_local_time(df, "t").to_native()["t"].iloc[0])
+    '2020-01-01 09:00:00'
+    """
+    for column in columns:
+        if column is not None:
+            df = _strip_time_zone(_parsed_datetimes(df, column), column)
+    return df
+
+
+def _as_naive_utc(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
+    """Parse the ``columns`` and turn time-zone-aware ones into naive UTC, which is what `stay_locations` returns.
+
+    Naive datetime columns are left untouched.
+
+    >>> import narwhals as nw, pandas as pd
+    >>> aware = pd.to_datetime(["2020-01-01 09:00"]).tz_localize("Asia/Tokyo")
+    >>> df = nw.from_native(pd.DataFrame({"t": aware}), eager_only=True)
+    >>> str(_as_naive_utc(df, "t").to_native()["t"].iloc[0])
+    '2020-01-01 00:00:00'
+    """
+    df = _parsed_datetimes(df, *columns)
+    for column in columns:
+        if getattr(df.schema[column], "time_zone", None) is not None:
+            df = df.with_columns(nw.col(column).dt.convert_time_zone("UTC").dt.replace_time_zone(None))
+    return df
+
+
 def _strip_time_zone(df: nw.DataFrame, column: str) -> nw.DataFrame:
     """Drop timezone metadata while preserving each timestamp's local clock time."""
     dtype = df.schema[column]
@@ -274,6 +327,7 @@ def _strip_time_zone(df: nw.DataFrame, column: str) -> nw.DataFrame:
 
 def _as_naive_microseconds(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
     """Drop time zones, keeping the local clock time, and cast datetime columns to the kernels' ``datetime[us]``."""
+    df = _parsed_datetimes(df, *columns)
     for column in columns:
         df = _strip_time_zone(df, column)
     return df.with_columns(nw.col(column).cast(nw.Datetime("us")) for column in columns)
@@ -823,7 +877,7 @@ def _hour_of_day(df: nw.DataFrame, datetime_col: str) -> nw.Series:
     """Return the local clock hour (0-23) of each datetime, for time-of-day filters.
 
     1. Parses the column when needed and drops its time zone, keeping the clock time.
-    2. Computes ``(ms // 3_600_000) % 24`` from the millisecond epoch.
+    2. Takes the hours since the epoch, ``ms // 3_600_000``, modulo 24.
 
     ``.dt.hour()`` is avoided because pandas localizes a time-zone-aware column value by value there, which measured
     about twice as slow on 4M rows. The time zone has to be dropped first: ``.dt.timestamp()`` reports the UTC
@@ -849,7 +903,9 @@ def _hour_of_day(df: nw.DataFrame, datetime_col: str) -> nw.Series:
     [23.0]
     """
     local = _strip_time_zone(_with_datetime_column(df, datetime_col), datetime_col)
-    hour = (nw.col(datetime_col).dt.timestamp("ms") // 3_600_000 % 24).cast(nw.Float64).alias("__hour__")
+    hours = nw.col(datetime_col).dt.timestamp("ms") // 3_600_000
+    # `hours % 24` written out: pandas has no modulo for its pyarrow-backed integers.
+    hour = (hours - hours // 24 * 24).cast(nw.Float64).alias("__hour__")
     return local.select(hour).get_column("__hour__")
 
 

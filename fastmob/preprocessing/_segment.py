@@ -23,6 +23,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _parsed_datetimes,
     _timestamp_arrow,
     _uint32_series,
 )
@@ -398,6 +399,7 @@ def segment_by_temporal(
 
 def _temporal_bucket_ids(df: nw.DataFrame, datetime_col: str, temporal_unit: str) -> pa.Array | pa.ChunkedArray:
     """Integer ids that change whenever the datetime crosses a ``temporal_unit`` boundary."""
+    df = _parsed_datetimes(df, datetime_col)
     if temporal_unit != "1w":
         truncated = df.with_columns(nw.col(datetime_col).dt.truncate(temporal_unit).alias(datetime_col))
         return _timestamp_arrow(truncated, datetime_col, as_ms=True)

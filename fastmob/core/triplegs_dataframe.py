@@ -21,7 +21,14 @@ from typing import TYPE_CHECKING, Any
 import narwhals as nw
 
 from fastmob._core import tripleg_lengths_attributed
-from fastmob.utils._common import _as_arrow, _narwhals_safe_value, _plain_ids, _require_columns, _restore_ids
+from fastmob.utils._common import (
+    _as_arrow,
+    _as_naive_utc,
+    _narwhals_safe_value,
+    _plain_ids,
+    _require_columns,
+    _restore_ids,
+)
 
 from ._hierarchy_common import _UID_CODE_COL, _with_uid_codes
 from .base import BaseDataFrame
@@ -221,7 +228,7 @@ class Triplegs(BaseDataFrame):
             **_stop_parameters(staypoints, stop_kwargs),
         )
         source = nw.from_native(segmented, eager_only=True)
-        fixes = _plain_ids(source, uid_col)
+        fixes = _as_naive_utc(_plain_ids(source, uid_col), datetime_col)
         fixes = fixes.sort(([uid_col] if uid_col else []) + [datetime_col])
         fixes = _with_uid_codes(fixes, uid_col)
 
@@ -289,8 +296,9 @@ def _add_stop_flags(runs: nw.DataFrame, staypoints: Staypoints, uid_col: str | N
     # Join on integer milliseconds: backends can carry different datetime precisions (e.g. Polars microseconds against
     # a nanosecond column), which a join on the datetime columns rejects as a type mismatch.
     runs = runs.with_columns(nw.col("started_at").dt.timestamp("ms").alias("__started_at_ms__"))
+    stops = nw.from_native(staypoints.df, eager_only=True)
     stop_keys = (
-        _plain_ids(nw.from_native(staypoints.df, eager_only=True), uid_col)
+        _as_naive_utc(_plain_ids(stops, uid_col), staypoints.started_at_col)
         .select(user + [staypoints.started_at_col])
         .with_columns(
             nw.col(staypoints.started_at_col).dt.timestamp("ms").alias("__started_at_ms__"),

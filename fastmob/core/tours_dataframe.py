@@ -19,6 +19,7 @@ from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _arrow_series,
     _as_arrow,
+    _as_naive_utc,
     _drop_null_datetimes,
     _list_column_from_offsets,
     _narwhals_safe_value,
@@ -131,6 +132,7 @@ class Tours(BaseDataFrame):
         source = _drop_null_datetimes(nw.from_native(trips.df, eager_only=True), "started_at")
         tl_nw = _plain_ids(source, uid_col)
         sp_nw = _plain_ids(sp_nw, uid_col)
+        tl_nw = _as_naive_utc(tl_nw, "started_at", "finished_at")
         if not uid_col:
             tl_nw = tl_nw.with_columns(nw.lit(0, dtype=nw.Int64).alias(group_key))
 

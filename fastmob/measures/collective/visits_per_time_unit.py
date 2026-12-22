@@ -129,7 +129,8 @@ def _resample_with_pandas(df: nw.DataFrame, datetime_col: str, freq: str) -> nw.
     """
     backend = df.implementation
     pd_df = df.select(datetime_col).to_pandas()
-    resampled = pd_df.resample(freq, on=datetime_col).size().rename("n_visits").reset_index()
+    # The axis is named here because pandas loses the name of a pyarrow-backed datetime column when it resamples.
+    resampled = pd_df.resample(freq, on=datetime_col).size().rename_axis(datetime_col).reset_index(name="n_visits")
     resampled = resampled[resampled["n_visits"] > 0]
     return nw.from_dict(
         {

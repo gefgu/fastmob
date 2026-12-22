@@ -191,8 +191,7 @@ def simplify(
     )
     df = _drop_null_datetimes(df, datetime_col)
 
-    # With is_sorted the datetime column is not fetched for ordering, so each user's rows keep their stored order.
-    arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, None if is_sorted else datetime_col, uid_col))
+    arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, uid_col))
     lats_data = arrow_columns[lat_col]
     lngs_data = arrow_columns[lng_col]
     uid_values = arrow_columns.get(uid_col) if uid_col is not None else None
@@ -203,7 +202,8 @@ def simplify(
     _, sorted_indices, ends = _build_indexed_user_ranges(
         len(df),
         uid_values,
-        timestamps=arrow_columns.get(datetime_col),
+        # With is_sorted no timestamps are used for ordering, so each user's rows keep their stored order.
+        timestamps=None if is_sorted else _timestamp_arrow(df, datetime_col),
     )
     raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
     del arrow_columns, lats_data, lngs_data, uid_values, times_data, sorted_indices, ends

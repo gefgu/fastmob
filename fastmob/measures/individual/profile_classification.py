@@ -17,7 +17,14 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob._core import cluster_standardized_kmeans_arrow
 from fastmob.constants import ACTIVITY_CANDIDATES
-from fastmob.utils._common import _as_arrow, _detect_visit_columns, _drop_null_datetimes, _plain_ids, _restore_ids
+from fastmob.utils._common import (
+    _as_arrow,
+    _detect_visit_columns,
+    _drop_null_datetimes,
+    _parsed_datetimes,
+    _plain_ids,
+    _restore_ids,
+)
 
 from .diversity import diversity
 from .entropy import trajectory_entropy
@@ -266,7 +273,7 @@ def compute_profiles(
         location_token_col = location_id_col
         df = nw_visits
 
-    df = _drop_null_datetimes(df, start_col).sort([user_id_col, start_col])
+    df = _parsed_datetimes(_drop_null_datetimes(df, start_col), start_col, end_col).sort([user_id_col, start_col])
 
     profiles = intermittance_and_degree_of_return(
         df.to_native(), user_id_col=user_id_col, location_id_col=location_token_col, impute_gaps=True

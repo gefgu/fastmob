@@ -26,6 +26,7 @@ from fastmob.constants import (
 )
 from fastmob.utils._common import (
     _as_arrow,
+    _as_local_time,
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
@@ -542,7 +543,7 @@ def intermittance_and_degree_of_return(
         end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES)
         if datetime_col is not None and end_timestamp_col is not None:
             nw_df = _expand_to_5min_trajectory(
-                nw_df=nw_df,
+                nw_df=_as_local_time(nw_df, datetime_col, end_timestamp_col),
                 user_id_col=user_id_col,
                 location_id_col=location_id_col,
                 start_col=datetime_col,
@@ -550,6 +551,8 @@ def intermittance_and_degree_of_return(
                 impute_gaps=impute_gaps,
             )
             timestamp_col = _TRAJECTORY_TIMESTAMP_COL
+    if timestamp_col != _TRAJECTORY_TIMESTAMP_COL:
+        nw_df = _as_local_time(nw_df, timestamp_col)  # the baseline cold start counts calendar days
 
     if _RUN_LENGTH_COL not in nw_df.columns:
         nw_df = nw_df.with_columns(nw.lit(1).alias(_RUN_LENGTH_COL))
