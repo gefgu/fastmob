@@ -1,4 +1,4 @@
-"""The road graph saved as two Parquet files that remember which request built them.
+"""A road or rail graph saved as two Parquet files that remember which request built them.
 
 Each file stores the request (bounding box, release, mode, ...) and a random generation id in its schema
 metadata. A pair is reused only when both files match the request and come from the same write.

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 from fastmob.constants import DEFAULT_RAIL_CLASSES, DEFAULT_RAIL_SPEED_KMH_BY_CLASS
 
+from ._cache import _read_cached_graph, _write_cached_graph
 from ._overture import _fetch_pieces, _require_duckdb
 from ._tables import _GraphTables
 
 logger = logging.getLogger(__name__)
+
+# Raise it when the graph built from the same request changes, so that saved graphs are rebuilt.
+_RAIL_CACHE_VERSION = 1
 
 
 def fetch_rail_network(
@@ -97,8 +101,9 @@ def build_rail_graph(
 ) -> tuple[pa.Table, pa.Table]:
     """Load a saved rail graph from disk, or fetch it from Overture Maps and save it.
 
-    Arguments are those of ``fetch_rail_network`` plus the two output paths. If both files exist they are read
-    (no download); otherwise the graph is fetched and written there as Parquet.
+    Arguments are those of ``fetch_rail_network`` plus the two output paths. If both files exist and were built
+    by the same request (bounding box, release, classes and speeds) they are read (no download); otherwise, also
+    for files without that record, the graph is fetched and written there as Parquet.
 
     Parameters
     ----------
@@ -116,7 +121,7 @@ def build_rail_graph(
     nodes_output : str
         Parquet file of the graph nodes.
     edges_output : str
-        Parquet file of the graph edges.
+        Parquet file of the graph edges; a different path from ``nodes_output``.
     classes : list of str, optional
         As in ``fetch_rail_network``.
     speed_kmh_by_class : dict of str to float, optional
@@ -129,6 +134,13 @@ def build_rail_graph(
     (nodes, edges) : tuple of pyarrow.Table
         As returned by ``fetch_rail_network``.
 
+    Raises
+    ------
+    ValueError
+        If the two output paths are the same.
+    ImportError
+        If the graph has to be fetched and DuckDB is not installed.
+
     Examples
     --------
     >>> from fastmob.network import build_rail_graph
@@ -136,24 +148,29 @@ def build_rail_graph(
     ...     2.34, 48.85, 2.36, 48.87, "2026-10-21.0", "nodes.parquet", "edges.parquet"
     ... )
     """
-    if Path(nodes_output).exists() and Path(edges_output).exists():
-        logger.info("Loading cached rail graph from %s / %s ...", nodes_output, edges_output)
-        return pq.read_table(nodes_output), pq.read_table(edges_output)
+    paths = (Path(nodes_output), Path(edges_output))
+    if paths[0].resolve() == paths[1].resolve():
+        raise ValueError("nodes_output and edges_output must be different paths")
+    # Spell out every default, so that equivalent requests share a cache key.
+    classes = sorted(set(classes or DEFAULT_RAIL_CLASSES))
+    speeds = {name: float(value) for name, value in (speed_kmh_by_class or DEFAULT_RAIL_SPEED_KMH_BY_CLASS).items()}
+    bbox = [float(value) for value in (min_lon, min_lat, max_lon, max_lat)]
+    config = {
+        "version": _RAIL_CACHE_VERSION,
+        "network": "rail",
+        "bbox": bbox,
+        "overture_release": overture_release,
+        "classes": classes,
+        "speed_kmh_by_class": speeds,
+        "default_speed_kmh": float(default_speed_kmh),
+    }
+    key = json.dumps(config, sort_keys=True).encode()
+    cached = _read_cached_graph(paths, key)
+    if cached is not None:
+        return cached
 
-    nodes_df, edges_df = fetch_rail_network(
-        min_lon,
-        min_lat,
-        max_lon,
-        max_lat,
-        overture_release,
-        classes,
-        speed_kmh_by_class,
-        default_speed_kmh,
-    )
-    Path(nodes_output).parent.mkdir(parents=True, exist_ok=True)
-    Path(edges_output).parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(nodes_df, nodes_output)
-    pq.write_table(edges_df, edges_output)
+    nodes_df, edges_df = fetch_rail_network(*bbox, overture_release, classes, speeds, default_speed_kmh)
+    _write_cached_graph((nodes_df, edges_df), paths, key)
     logger.info(
         "Saved rail graph: %d nodes, %d directed edges -> %s, %s",
         nodes_df.num_rows,
