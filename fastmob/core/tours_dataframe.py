@@ -16,9 +16,10 @@ import narwhals as nw
 from fastmob._core import tours_from_trips
 from fastmob.utils._common import (
     _as_arrow,
-    _factorize_uids_uint32,
+    _factorize_arrow_values,
     _list_column_from_offsets,
     _narwhals_safe_value,
+    _uint32_series,
     _values_to_list,
 )
 
@@ -125,9 +126,9 @@ class Tours(BaseDataFrame):
             nw.col("__destination_location_id__").fill_null(_NULL_I64).cast(nw.Int64),
         )
         if uid_col:
-            uid_codes, _num_groups = _factorize_uids_uint32(tl_nw, group_key, sort=False)
-            tl_nw = tl_nw.with_columns(uid_codes)
             uid_code_col = "__fastmob_uid_codes__"
+            codes, _ = _factorize_arrow_values(tl_nw.get_column(group_key), sort=False)
+            tl_nw = tl_nw.with_columns(_uint32_series(tl_nw, codes, uid_code_col))
             code_to_uid = dict(
                 zip(
                     tl_nw.get_column(uid_code_col).to_list(),

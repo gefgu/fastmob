@@ -21,9 +21,8 @@ from fastmob.utils._common import (
     TEMPORAL_TRUNCATE_UNITS,
     _as_arrow,
     _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
     _factorize_arrow_values,
+    _timestamp_arrow,
     _uint32_series,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_user_ranges_auto, _uid_arrow
@@ -276,10 +275,6 @@ def segment_by_temporal(
     )
 
 
-def _combine_chunks(array: Any) -> Any:
-    return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
-
-
 _MS_PER_DAY = 86_400_000
 
 
@@ -287,14 +282,14 @@ def _temporal_bucket_ids(df: Any, datetime_col: str, temporal_unit: str) -> Any:
     """Integer ids that change whenever the datetime crosses a ``temporal_unit`` boundary."""
     if temporal_unit != "1w":
         truncated = df.with_columns(nw.col(datetime_col).dt.truncate(temporal_unit).alias(datetime_col))
-        return _as_arrow(_extract_timestamps(truncated, datetime_col))
+        return _timestamp_arrow(truncated, datetime_col, as_ms=True)
     # Narwhals cannot truncate to weeks. Truncate to the local calendar day, read it as wall-clock time and count
     # Monday-started weeks (the epoch, 1970-01-01, was a Thursday, hence the three-day shift).
     wall_clock = nw.col(datetime_col)
     if getattr(df.schema[datetime_col], "time_zone", None) is not None:
         wall_clock = wall_clock.dt.replace_time_zone(None)
     days = wall_clock.dt.truncate("1d")
-    day_ms = np.asarray(_as_arrow(_extract_timestamps(df.with_columns(days.alias(datetime_col)), datetime_col)))
+    day_ms = np.asarray(_timestamp_arrow(df.with_columns(days.alias(datetime_col)), datetime_col, as_ms=True))
     return pa.array(np.floor_divide(day_ms + 3 * _MS_PER_DAY, 7 * _MS_PER_DAY).astype(np.int64))
 
 
@@ -325,26 +320,21 @@ def _segment_dataframe(
     )
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
-    timestamps = _combine_chunks(_extract_timestamp_arrow(df, datetime_col))
-    timestamp_array = timestamps
-    if (
-        isinstance(timestamp_array, pa.TimestampArray)
-        and timestamp_array.type.unit == "ms"
-        and timestamp_array.null_count == 0
-    ):
+    timestamps = _timestamp_arrow(df, datetime_col)
+    if isinstance(timestamps, pa.TimestampArray) and timestamps.type.unit == "ms" and timestamps.null_count == 0:
         # Arrow timestamps store epoch ticks in an Int64 buffer.
-        times_ms = timestamp_array.view(pa.int64())
+        times_ms = timestamps.view(pa.int64())
         timestamps_valid = True
     else:
-        times_ms = _combine_chunks(_as_arrow(_extract_timestamps(df, datetime_col)))
+        times_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
         timestamps_valid = timestamps_ms_all_valid(times_ms)
 
     bucket_ids = None
     if bucket_col is not None:
         codes, _ = _factorize_arrow_values(df.get_column(bucket_col), sort=False)
-        bucket_ids = _combine_chunks(codes.cast(pa.int64()))
+        bucket_ids = codes.cast(pa.int64())
     elif temporal_unit is not None:
-        bucket_ids = _combine_chunks(_temporal_bucket_ids(df, datetime_col, temporal_unit))
+        bucket_ids = _temporal_bucket_ids(df, datetime_col, temporal_unit)
 
     # Rows already in time order are read in place; otherwise each user's rows are ordered by time. The contiguous
     # kernel also needs real timestamps (checked here), finite coordinates and grouped users (checked by
@@ -366,7 +356,7 @@ def _segment_dataframe(
     else:
         raw_ids = segment_trajectory_indexed(lats_data, lngs_data, times_ms, indices, ends, config, bucket_ids)
 
-    return df.with_columns(_uint32_series(df, raw_ids).alias("segment_id")).to_native()
+    return df.with_columns(_uint32_series(df, raw_ids, "segment_id")).to_native()
 
 
 def segment(

@@ -38,7 +38,7 @@ from typing import Any
 import narwhals as nw
 
 from fastmob._core import tripleg_lengths_attributed
-from fastmob.utils._common import _as_arrow, _factorize_uids_uint32, _narwhals_safe_value
+from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _narwhals_safe_value, _uint32_series
 
 from .base import BaseDataFrame
 
@@ -187,12 +187,11 @@ class Triplegs(BaseDataFrame):
 
         sort_cols = ([uid_col] if uid_col else []) + [datetime_col]
         seg_nw = seg_nw.sort(sort_cols)
+        uid_code_col = "__fastmob_uid_codes__"
         if uid_col:
-            uid_codes, _num_groups = _factorize_uids_uint32(seg_nw, uid_col, sort=False)
-            seg_nw = seg_nw.with_columns(uid_codes)
-            uid_code_col = "__fastmob_uid_codes__"
+            codes, _ = _factorize_arrow_values(seg_nw.get_column(uid_col), sort=False)
+            seg_nw = seg_nw.with_columns(_uint32_series(seg_nw, codes, uid_code_col))
         else:
-            uid_code_col = "__fastmob_uid_codes__"
             seg_nw = seg_nw.with_columns(nw.lit(0, dtype=nw.UInt32).alias(uid_code_col))
 
         group_cols = ([uid_col] if uid_col else []) + [uid_code_col, "segment_id"]

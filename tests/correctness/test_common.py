@@ -72,16 +72,25 @@ class TestTimestampExtraction:
             [pd.Timestamp("2020-01-01"), "2020-01-01 00:01:00"],
         ],
     )
-    def test_extract_timestamps_normalizes_non_datetime_pandas_columns(self, values):
+    def test_timestamp_arrow_parses_non_datetime_pandas_columns(self, values):
         import narwhals as nw
-        from fastmob.utils._common import _extract_timestamp_arrow, _extract_timestamps
+        from fastmob.utils._common import _timestamp_arrow
 
         df = nw.from_native(pd.DataFrame({"datetime": values}), eager_only=True)
-        timestamps = _extract_timestamps(df, "datetime").to_list()
-        arrow_timestamps = _extract_timestamp_arrow(df, "datetime")
+        timestamps = _timestamp_arrow(df, "datetime", as_ms=True).to_pylist()
+        arrow_timestamps = _timestamp_arrow(df, "datetime")
 
         assert timestamps == [1577836800000, 1577836860000]
         assert str(arrow_timestamps.type).startswith("timestamp[")
+
+    def test_timestamp_arrow_parses_polars_strings(self):
+        import narwhals as nw
+        from fastmob.utils._common import _timestamp_arrow
+
+        pl = pytest.importorskip("polars", reason="Polars not installed")
+        df = nw.from_native(pl.DataFrame({"datetime": ["2020-01-01 00:00:00"]}), eager_only=True)
+
+        assert _timestamp_arrow(df, "datetime", as_ms=True).to_pylist() == [1577836800000]
 
 
 # ---------------------------------------------------------------------------
@@ -488,7 +497,7 @@ class TestPrepareTrajectory:
 class TestBuildTimeOrderedUserRanges:
     def test_pandas_string_uids_use_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _extract_timestamp_arrow
+        from fastmob.measures._common import _timestamp_arrow
         from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(
@@ -507,7 +516,7 @@ class TestBuildTimeOrderedUserRanges:
             }
         )
         nw_df = nw.from_native(df, eager_only=True)
-        timestamps = _extract_timestamp_arrow(nw_df, "datetime")
+        timestamps = _timestamp_arrow(nw_df, "datetime")
 
         uid_values, indices, ends = _build_indexed_user_ranges(
             len(nw_df),
@@ -521,7 +530,7 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_polars_string_uids_use_first_seen_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _extract_timestamp_arrow
+        from fastmob.measures._common import _timestamp_arrow
         from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         pl = pytest.importorskip("polars", reason="Polars not installed")
@@ -539,7 +548,7 @@ class TestBuildTimeOrderedUserRanges:
             }
         ).with_columns(pl.col("datetime").str.to_datetime())
         nw_df = nw.from_native(df, eager_only=True)
-        timestamps = _extract_timestamp_arrow(nw_df, "datetime")
+        timestamps = _timestamp_arrow(nw_df, "datetime")
 
         uid_values, indices, ends = _build_indexed_user_ranges(
             len(nw_df),
@@ -553,7 +562,7 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_equal_timestamps_keep_original_row_order(self):
         import narwhals as nw
-        from fastmob.measures._common import _extract_timestamp_arrow
+        from fastmob.measures._common import _timestamp_arrow
         from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(
@@ -563,7 +572,7 @@ class TestBuildTimeOrderedUserRanges:
             }
         )
         nw_df = nw.from_native(df, eager_only=True)
-        timestamps = _extract_timestamp_arrow(nw_df, "datetime")
+        timestamps = _timestamp_arrow(nw_df, "datetime")
 
         uid_values, indices, ends = _build_indexed_user_ranges(len(nw_df), _uid_arrow(nw_df, "uid"), timestamps)
 

@@ -14,10 +14,9 @@ from fastmob._core import (
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _backend_values,
     _detect_trajectory_columns,
-    _extract_timestamps,
     _narwhals_safe_value,
+    _timestamp_arrow,
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends
@@ -56,15 +55,13 @@ def _filter_speed(
     )
     df = _with_datetime_column(df, datetime_col)
 
-    timestamps = _extract_timestamps(df, datetime_col)
+    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
     timestamp_arrow = None if is_sorted else _as_arrow(df.get_column(datetime_col))
     uid_values = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
     # The elapsed-time kernel keeps its numeric input; ordering receives the
     # original Arrow timestamp array separately below.
-    times_data = _backend_values(timestamps)
-    del timestamps
 
     config = FilterConfig(
         max_speed_kmh=max_speed_kmh,
@@ -298,9 +295,7 @@ def filter(
     lngs_data = _as_arrow(df.get_column(lng_col))
     timestamp_arrow = None if is_sorted else _as_arrow(df.get_column(datetime_col))
     uid_values = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
-    timestamps = _extract_timestamps(df, datetime_col)
-    times_data = _backend_values(timestamps)
-    del timestamps
+    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
 
     config = OutlierConfig(method=method_name, **params)
 

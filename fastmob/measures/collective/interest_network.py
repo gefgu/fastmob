@@ -8,9 +8,8 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob._core import factorize_arrow
 from fastmob._core import interest_network as _interest_network
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._common import _as_arrow, _factorize_arrow_values
 
 if TYPE_CHECKING:
     from fastmob.core.locations_dataframe import Locations
@@ -71,7 +70,7 @@ def interest_network(staypoints: Staypoints | Any, locations: Locations) -> Any:
             backend=frame.implementation,
         ).to_native()
 
-    user_codes, _ = factorize_arrow(_as_arrow(memberships.get_column(assigned.uid_col)), sort=False)
+    user_codes, _ = _factorize_arrow_values(memberships.get_column(assigned.uid_col), sort=False)
     ranks = pc.index_in(pa.array(_as_arrow(memberships.get_column("location_id"))), value_set=catalogue_ids)
     if ranks.null_count:
         raise ValueError("Staypoints contains location IDs absent from the global Locations catalogue")

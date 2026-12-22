@@ -21,10 +21,8 @@ from fastmob._core import (
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _backend_values,
     _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
+    _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -158,9 +156,8 @@ def smooth(
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
-    timestamps = _extract_timestamps(df, datetime_col)
-    timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
-    times_data = _backend_values(timestamps)
+    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
+    timestamp_arrow = _timestamp_arrow(df, datetime_col)
 
     config = SmoothConfig(method=method_name, **params)
 

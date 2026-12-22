@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import narwhals as nw
+import pyarrow as pa
+import pyarrow.compute as pc
 
 from fastmob import _core
 from fastmob.utils._common import (
@@ -14,10 +16,10 @@ from fastmob.utils._common import (
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
     _as_arrow,
-    _extract_timestamp_arrow,
-    _factorize_arrow_values,
+    _joint_factorize_arrow_values,
     _pick_existing_column,
     _strip_time_zone,
+    _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -64,49 +66,36 @@ def _detect_visit_columns(
     return uid_col, location_col, purpose_col, datetime_col, end_datetime_col, duration_col
 
 
-def _encode_locations(df: nw.DataFrame, column: str) -> Any:
-    """Use integer IDs directly; factorize other exact location types."""
-    import pyarrow as pa
-    import pyarrow.compute as pc
+def _encode_locations(*columns: nw.Series) -> tuple[pa.Array, ...]:
+    """Turn location-id columns into ``uint32`` codes that agree across the columns.
 
-    series = df.get_column(column)
-    values = _as_arrow(series)
-    if df.schema[column].is_integer() and series.null_count() == 0:
-        return pc.cast(values, pa.uint32(), safe=False)
-    codes, _ = _factorize_arrow_values(values, sort=False)
-    return codes
+    1. Integer ids without nulls (the usual cluster ids) are cast as they are: raw values already agree between tables.
+    2. Otherwise the columns are factorized with one codebook, after casting to strings if their types differ.
 
+    Parameters
+    ----------
+    *columns : narwhals.Series
+        Location ids, for example of the visits and of the location catalogue. The first one decides whether the ids
+        count as integers.
 
-def _encode_locations_pair(visits_series: nw.Series, locations_series: nw.Series, dtype: Any) -> tuple[Any, Any]:
-    """Encode two location-id columns with one consistent codebook.
+    Returns
+    -------
+    tuple of pyarrow.Array
+        Codes, in the order the columns were given.
 
-    Used by `daily_motifs_from_staypoints` so a location_id value maps
-    to the same code on both the visits (Staypoints) side and the locations
-    (Locations) side. Integer ids (the real trackintel case -- ``location_id`` from
-    ``generate_user_locations`` is always an integer cluster id) are cast
-    independently on each side; raw integer values are inherently
-    consistent between tables, no shared factorization state needed. Other
-    types are concatenated and factorized once so the same raw value maps
-    to the same code on both sides.
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> series = nw.from_native(pd.Series(["b", "a"]), series_only=True)
+    >>> [codes.to_pylist() for codes in _encode_locations(series)]
+    [[0, 1]]
     """
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
-    visits_values = _as_arrow(visits_series)
-    locations_values = _as_arrow(locations_series)
-    if dtype.is_integer() and visits_series.null_count() == 0 and locations_series.null_count() == 0:
-        return (
-            pc.cast(visits_values, pa.uint32(), safe=False),
-            pc.cast(locations_values, pa.uint32(), safe=False),
-        )
-    if visits_values.type != locations_values.type:
-        visits_values = pc.cast(visits_values, pa.string())
-        locations_values = pc.cast(locations_values, pa.string())
-    n_visits = len(visits_values)
-    n_locations = len(locations_values)
-    combined = pa.concat_arrays([visits_values, locations_values])
-    codes, _ = _factorize_arrow_values(combined, sort=False)
-    return codes.slice(0, n_visits), codes.slice(n_visits, n_locations)
+    arrays = [_as_arrow(column) for column in columns]
+    if columns[0].dtype.is_integer() and all(column.null_count() == 0 for column in columns):
+        return tuple(pc.cast(array, pa.uint32(), safe=False) for array in arrays)
+    if len({array.type for array in arrays}) > 1:
+        arrays = [pc.cast(array, pa.string()) for array in arrays]
+    return _joint_factorize_arrow_values(*arrays, mask_missing=False)
 
 
 def daily_motifs(
@@ -125,8 +114,6 @@ def daily_motifs(
     user-ID column, ``date``, and ``motif_id``. Row ordering is detected
     automatically before selecting the native kernel.
     """
-    import pyarrow as pa
-
     df = nw.from_native(visits, eager_only=True)
     backend = df.implementation
     uid_col, location_col, purpose_col, datetime_col, end_datetime_col, duration_col = _detect_visit_columns(
@@ -147,10 +134,10 @@ def daily_motifs(
         nw.col(purpose_col).cast(nw.String).alias(purpose_col),
     )
 
-    timestamps = _extract_timestamp_arrow(df, datetime_col)
+    timestamps = _timestamp_arrow(df, datetime_col)
     uid_labels, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), timestamps)
 
-    location_values = _encode_locations(df, location_col)
+    (location_values,) = _encode_locations(df.get_column(location_col))
 
     purpose_series = df.get_column(purpose_col)
     purpose_source = purpose_series.to_native()
@@ -203,9 +190,6 @@ def _assemble_motif_result(
     """Build the ``[uid_col, "date", "motif_id"]`` result shared by `daily_motifs`
     and `daily_motifs_from_staypoints`.
     """
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
     user_indices = pa.array(_as_arrow(raw_users))
     date_ids = pa.array(_as_arrow(raw_dates))
     motif_ids = pa.array(_as_arrow(raw_motifs))
@@ -249,9 +233,6 @@ def daily_motifs_from_staypoints(
     alongside every staypoint row; see ``fastmob-core``'s
     ``compute_daily_motifs_indexed_joined``.
     """
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
     uid_col = staypoints.uid_col
     if uid_col is None:
         raise ValueError("generate_daily_motifs requires staypoints to have a uid column")
@@ -277,13 +258,12 @@ def daily_motifs_from_staypoints(
     uid_dtype = sp_nw.schema[uid_col]
     backend = sp_nw.implementation
 
-    timestamps = _extract_timestamp_arrow(sp_nw, started_at_col)
+    timestamps = _timestamp_arrow(sp_nw, started_at_col)
     uid_labels, indices, ends = _build_user_ranges_auto(len(sp_nw), _uid_arrow(sp_nw, uid_col), timestamps)
 
-    location_dtype = sp_nw.schema["location_id"]
     location_id_col = locations.location_id_col
-    visit_location_codes, lookup_location_codes = _encode_locations_pair(
-        sp_nw.get_column("location_id"), loc_nw.get_column(location_id_col), location_dtype
+    visit_location_codes, lookup_location_codes = _encode_locations(
+        sp_nw.get_column("location_id"), loc_nw.get_column(location_id_col)
     )
 
     purpose_series = loc_nw.get_column("purpose").cast(nw.String).str.to_uppercase()

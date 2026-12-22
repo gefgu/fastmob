@@ -105,19 +105,17 @@ def _build_indexed_user_ranges(
             raw_indices, raw_ends = time_ordered_user_indices(None, timestamps)
         return None, pa.array(_as_arrow(raw_indices)), pa.array(_as_arrow(raw_ends))
 
-    codes, representatives = _factorize_arrow_values(uid_values, sort=False)
+    codes, labels = _factorize_arrow_values(uid_values, sort=False)
     timer.checkpoint("user_id_factorization")
     if timestamps is None:
-        raw_indices, raw_ends = indexed_user_indices(codes, len(representatives))
+        raw_indices, raw_ends = indexed_user_indices(codes, len(labels))
     else:
-        raw_indices, raw_ends = time_ordered_user_indices(codes, timestamps, len(representatives))
+        raw_indices, raw_ends = time_ordered_user_indices(codes, timestamps, len(labels))
     timer.checkpoint("ordering_and_ranges")
-    labels = pc.take(uid_values, representatives)
     del codes
-    timer.checkpoint("label_extraction")
     indices = pa.array(_as_arrow(raw_indices))
     ends = pa.array(_as_arrow(raw_ends))
-    del raw_indices, raw_ends, representatives
+    del raw_indices, raw_ends
     timer.emit()
     return labels, indices, ends
 

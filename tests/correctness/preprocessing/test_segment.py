@@ -46,10 +46,14 @@ def test_observation_gap_a_two_hour_gap_splits_into_two_segments(segment_tdf):
 def test_observation_gap_reads_arrow_milliseconds_without_narwhals_conversion(monkeypatch, order, backend):
     from fastmob.preprocessing import _segment
 
-    def unexpected_conversion(*args, **kwargs):
-        pytest.fail("contiguous Arrow millisecond timestamps should share their value buffer")
+    timestamp_arrow = _segment._timestamp_arrow
 
-    monkeypatch.setattr(_segment, "_extract_timestamps", unexpected_conversion)
+    def native_only(df, datetime_col, *, as_ms=False):
+        if as_ms:
+            pytest.fail("contiguous Arrow millisecond timestamps should share their value buffer")
+        return timestamp_arrow(df, datetime_col)
+
+    monkeypatch.setattr(_segment, "_timestamp_arrow", native_only)
     times = pa.array([0, 1_000, 3_600_000], type=pa.timestamp("ms", tz="UTC")).take(order)
     df = pd.DataFrame(
         {
@@ -659,8 +663,8 @@ def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend):
 def test_factorize_accepts_empty_and_all_missing_arrow_columns():
     from fastmob.utils._common import _factorize_arrow_values
 
-    codes, representatives = _factorize_arrow_values(pa.array([], pa.null()), sort=False)
-    assert len(codes) == 0 and len(representatives) == 0
+    codes, labels = _factorize_arrow_values(pa.array([], pa.null()), sort=False)
+    assert len(codes) == 0 and len(labels) == 0
     codes, _ = _factorize_arrow_values(pa.array([None, None]), sort=False)
     assert len(set(codes.to_pylist())) == 1
 

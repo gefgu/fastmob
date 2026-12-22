@@ -17,7 +17,7 @@ import numpy as np
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _detect_trajectory_columns,
-    _extract_timestamps,
+    _timestamp_arrow,
 )
 
 
@@ -79,7 +79,7 @@ def join_with_events(
 
     query_lat = df.get_column(lat_col).to_numpy().astype(np.float64)
     query_lng = df.get_column(lng_col).to_numpy().astype(np.float64)
-    query_time_ms = _extract_timestamps(df, datetime_col).to_numpy().astype(np.int64)
+    query_time_ms = _timestamp_arrow(df, datetime_col, as_ms=True).to_numpy().astype(np.int64)
 
     events = nw.from_native(events_df, eager_only=True)
     event_lat = events.get_column(event_lat_col).to_numpy().astype(np.float64)
@@ -93,7 +93,7 @@ def join_with_events(
         nearest_idx = np.full(n_query, -1, dtype=np.int64)
         dist_m = np.full(n_query, np.inf, dtype=np.float64)
     else:
-        event_time_ms = _extract_timestamps(events, event_datetime_col).to_numpy().astype(np.int64)
+        event_time_ms = _timestamp_arrow(events, event_datetime_col, as_ms=True).to_numpy().astype(np.int64)
         sort_order = np.argsort(event_time_ms, kind="stable")
         nearest_idx, dist_m = nearest_event_within_window(
             query_lat,

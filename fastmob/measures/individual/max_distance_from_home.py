@@ -14,7 +14,7 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
-    _extract_hours,
+    _hour_of_day,
     _to_native,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -126,7 +126,7 @@ def max_distance_from_home(
         nw.col(lng_col).cast(nw.Float64),
     )
 
-    df, hours = _extract_hours(df, datetime_col)
+    hours = _hour_of_day(df, datetime_col)
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
     hours_data = _as_arrow(hours)

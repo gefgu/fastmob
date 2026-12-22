@@ -261,40 +261,86 @@ def _take_uid_values(uid_values: Any | None, user_indices: Any) -> Any:
     return pc.take(_as_arrow(uid_values), _as_arrow(user_indices))
 
 
-def _uint32_series(df: nw.DataFrame, values: Any) -> nw.Series:
-    return nw.from_arrow(
-        pa.table({"__fastmob_uid_codes__": pa.array(_as_arrow(values), type=pa.uint32())}),
-        backend=df.implementation,
-    ).get_column("__fastmob_uid_codes__")
+def _uint32_series(df: nw.DataFrame, values: Any, name: str) -> nw.Series:
+    """Wrap an integer array as a ``UInt32`` series of ``df``'s backend, ready for ``df.with_columns``."""
+    table = pa.table({name: pa.array(_as_arrow(values), type=pa.uint32())})
+    return nw.from_arrow(table, backend=df.implementation).get_column(name)
 
 
-def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[Any, Any]:
-    """Dense-code an Arrow array's values.
+def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[pa.Array, pa.Array]:
+    """Replace each value of one column by a dense code, and return the value each code stands for.
 
-    The Rust kernel (``fastmob-py/src/measures/individual/factorization.rs``)
-    automatically dispatches to its parallel implementation once the input
-    clears an internal row-count threshold -- there is no caller-facing
-    parallel switch to set here.
+    1. Converts the input to a single Arrow array.
+    2. Calls the Rust kernel (``fastmob-py/src/measures/individual/factorization.rs``), which switches to its
+       parallel implementation by itself above a row-count threshold.
+    3. Takes the value of each code from the input.
+
+    A null is a value like any other here: all nulls share one code.
+
+    Parameters
+    ----------
+    values : Any
+        A column as accepted by `_as_arrow`: a series or an Arrow array.
+    sort : bool
+        Whether codes follow the values' sort order; otherwise they follow order of first appearance.
+
+    Returns
+    -------
+    codes : pyarrow.Array
+        One ``uint32`` code per row.
+    labels : pyarrow.Array
+        The distinct values, indexed by code. ``len(labels)`` is the number of codes.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> codes, labels = _factorize_arrow_values(pa.array(["b", "a", "b"]), sort=False)
+    >>> codes.to_pylist(), labels.to_pylist()
+    ([0, 1, 0], ['b', 'a'])
     """
     from fastmob._core import factorize_arrow
 
     values = _as_arrow(values)
     if isinstance(values, pa.ChunkedArray):
         values = values.combine_chunks()
-    if pa.types.is_null(values.type):
-        # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it
-        # keeps its meaning (zero rows, or one missing group).
-        values = values.cast(pa.int64())
-    raw_codes, raw_representatives = factorize_arrow(values, sort)
-    del values
-    return _as_arrow(raw_codes), _as_arrow(raw_representatives)
+    # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it keeps its
+    # meaning (zero rows, or one missing group).
+    encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else values
+    raw_codes, raw_representatives = factorize_arrow(encodable, sort)
+    return _as_arrow(raw_codes), pc.take(values, _as_arrow(raw_representatives))
 
 
-def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
-    """Factorize Arrow-compatible columns with one shared codebook.
+def _joint_factorize_arrow_values(*values: Any, mask_missing: bool = True) -> tuple[pa.Array, ...]:
+    """Factorize several columns with one codebook, so equal values get equal codes across them.
 
-    A null or NaN value gets a null code, so callers can pass the resulting codes
-    directly to a kernel that skips missing values.
+    1. Converts each column to a single Arrow array; their types must match.
+    2. Factorizes their concatenation with `_factorize_arrow_values`.
+    3. Splits the codes back, one array per column.
+    4. With ``mask_missing``, gives a null or NaN value a null code, which kernels skip.
+
+    Parameters
+    ----------
+    *values : Any
+        Columns as accepted by `_as_arrow`.
+    mask_missing : bool, optional
+        When False, missing values keep the code of their group.
+
+    Returns
+    -------
+    tuple of pyarrow.Array
+        ``uint32`` codes, in the order the columns were given.
+
+    Raises
+    ------
+    ValueError
+        When the columns have different Arrow types.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> left, right = _joint_factorize_arrow_values(pa.array(["a", "b"]), pa.array(["b", None]))
+    >>> left.to_pylist(), right.to_pylist()
+    ([0, 1], [1, None])
     """
     arrays = []
     for value in values:
@@ -307,7 +353,9 @@ def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
     results = []
     for array in arrays:
         encoded = codes.slice(offset, len(array))
-        results.append(pc.if_else(_present_mask(array), encoded, pa.scalar(None, type=pa.uint32())))
+        if mask_missing:
+            encoded = pc.if_else(_present_mask(array), encoded, pa.scalar(None, type=pa.uint32()))
+        results.append(encoded)
         offset += len(array)
     return tuple(results)
 
@@ -324,67 +372,53 @@ def _all_unsigned_integer_arrow(*values: Any) -> bool:
     return all(pa.types.is_unsigned_integer(_as_arrow(value).type) for value in values)
 
 
-def _factorize_uids_uint32(
-    df: nw.DataFrame,
-    uid_col: str | None,
-    *,
-    sort: bool = False,
-) -> tuple[nw.Series, int] | None:
-    """Return dense UInt32 UID codes and group count while preserving original UID labels separately."""
-    if uid_col is None:
-        return None
-
-    codes, representatives = _factorize_arrow_values(df.get_column(uid_col), sort=sort)
-    return _uint32_series(df, codes), len(representatives)
-
-
 _NULL_TIMESTAMP_SENTINEL_MS = -(2**63)  # i64::MIN; never a real Unix-ms timestamp
 
 
-def _extract_timestamps(df: nw.DataFrame, datetime_col: str) -> nw.Series:
-    """Return Int64 Unix milliseconds from a Narwhals datetime column.
+def _timestamp_arrow(df: nw.DataFrame, datetime_col: str, *, as_ms: bool = False) -> pa.Array | pa.ChunkedArray:
+    """Return a datetime column as an Arrow array, ready for a Rust kernel.
 
-    Rust kernels take millisecond ``i64`` timestamps directly; a kernel that
-    strictly needs elapsed seconds derives them from milliseconds itself
-    rather than Python doing that conversion.
+    1. Parses the column first when it does not have a datetime dtype (for example strings).
+    2. With ``as_ms=False``, returns the Arrow timestamps as they are, keeping their unit and time zone.
+    3. With ``as_ms=True``, returns ``Int64`` Unix milliseconds. A null datetime becomes
+       ``_NULL_TIMESTAMP_SENTINEL_MS`` rather than a null: a NumPy-backed pandas int64 column cannot hold one. The
+       kernels read the sentinel back as NaN.
 
-    A null datetime row becomes ``_NULL_TIMESTAMP_SENTINEL_MS`` rather than a
-    null Int64 cell: plain (non-nullable) pandas/NumPy int64 cannot represent
-    a null at all -- unlike Polars/Arrow's nullable Int64 -- so every backend
-    needs a concrete placeholder here (mirrors ``_build_bucket_ids``'s own
-    ``fill_null(0)``). The Rust ms->seconds conversion
-    (`run_indexed_timed_coordinate_arrow_ms` et al.) maps this sentinel back
-    to ``f64::NAN``, so the existing `is_finite()` null-row exclusion
-    downstream is unaffected.
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe holding the column.
+    datetime_col : str
+        Name of the datetime column.
+    as_ms : bool, optional
+        Whether to convert to milliseconds since the epoch.
+
+    Returns
+    -------
+    pyarrow.Array or pyarrow.ChunkedArray
+        A ``timestamp`` array, or an ``int64`` one with ``as_ms=True``.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"datetime": ["1970-01-01 00:00:01", None]}), eager_only=True)
+    >>> str(_timestamp_arrow(df, "datetime").type).startswith("timestamp[")
+    True
+    >>> _timestamp_arrow(df, "datetime", as_ms=True).to_pylist()
+    [1000, -9223372036854775808]
     """
-    try:
-        values = nw.col(datetime_col).dt.timestamp("ms")
-        return df.with_columns(
-            values.fill_null(_NULL_TIMESTAMP_SENTINEL_MS).cast(nw.Int64).alias("__fastmob_timestamp__")
-        ).get_column("__fastmob_timestamp__")
-    except TypeError:
-        normalized = _with_datetime_column(df, datetime_col)
-        values = nw.col(datetime_col).dt.timestamp("ms")
-        return normalized.with_columns(
-            values.fill_null(_NULL_TIMESTAMP_SENTINEL_MS).cast(nw.Int64).alias("__fastmob_timestamp__")
-        ).get_column("__fastmob_timestamp__")
-
-
-def _extract_timestamp_arrow(df: nw.DataFrame, datetime_col: str) -> pa.Array | pa.ChunkedArray:
-    """Return the native Arrow timestamp column without changing its unit."""
     if not isinstance(df.schema[datetime_col], nw.Datetime):
         df = _with_datetime_column(df, datetime_col)
-    try:
+    if not as_ms:
         return _as_arrow(df.get_column(datetime_col))
-    except (TypeError, pa.ArrowInvalid, pa.ArrowNotImplementedError):
-        normalized = _with_datetime_column(df, datetime_col)
-        return _as_arrow(normalized.get_column(datetime_col))
+    milliseconds = nw.col(datetime_col).dt.timestamp("ms").fill_null(_NULL_TIMESTAMP_SENTINEL_MS).cast(nw.Int64)
+    return _as_arrow(df.select(milliseconds).get_column(datetime_col))
 
 
 def _timestamps_ms_to_datetime_ns(values: Any) -> np.ndarray:
     """Convert flat milliseconds-since-epoch values (NumPy or Arrow) to a naive ``datetime64[ns]`` NumPy array.
 
-    Inverse of `_extract_timestamps`, shared by every measure that reconstructs a
+    Inverse of ``_timestamp_arrow(..., as_ms=True)``, shared by every measure that reconstructs a
     datetime column from Rust kernel output (e.g. ``fastmob/preprocessing/_stay_locations.py``,
     ``fastmob/trajectory/_interpolate.py``).
     """
@@ -397,28 +431,38 @@ def _timestamps_ms_to_datetime_ns(values: Any) -> np.ndarray:
     return (np.asarray(values, dtype="int64") * 1_000_000).astype("int64").view("datetime64[ns]")
 
 
-def _extract_hours(df: nw.DataFrame, datetime_col: str) -> tuple[nw.DataFrame, nw.Series]:
-    """Add and return an ``__hour__`` Float64 column derived from datetime.
+def _hour_of_day(df: nw.DataFrame, datetime_col: str) -> nw.Series:
+    """Return the local clock hour (0-23) of each datetime, for time-of-day filters.
 
-    Computed via a millisecond-epoch cast plus integer arithmetic
-    (``(ms // 3_600_000) % 24``) instead of the ``.dt.hour()`` accessor:
-    pandas' tz-aware ``.dt.hour`` goes through a per-element localization
-    path that is far slower than ``.dt.timestamp("ms")`` on the same
-    column (profiled at ~74ms vs ~38ms combined on a 4M-row tz-aware
-    Brightkite column -- roughly 2x), for an identical wall-clock hour.
-    Timezone metadata must be stripped first (keeping the wall-clock value,
-    via ``_strip_time_zone``): ``.dt.timestamp()`` reports the true UTC
-    instant for tz-aware values, not the localized wall-clock time
-    ``.dt.hour()`` reports, so computing straight from the tz-aware column
-    would silently shift every hour bucket by the zone's UTC offset.
+    1. Parses the column when needed and drops its time zone, keeping the clock time.
+    2. Computes ``(ms // 3_600_000) % 24`` from the millisecond epoch.
+
+    ``.dt.hour()`` is avoided because pandas localizes a time-zone-aware column value by value there, which measured
+    about twice as slow on 4M rows. The time zone has to be dropped first: ``.dt.timestamp()`` reports the UTC
+    instant of an aware value, so every hour would be shifted by the zone's offset.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe holding the column.
+    datetime_col : str
+        Name of the datetime column.
+
+    Returns
+    -------
+    narwhals.Series
+        ``Float64`` hours, null where the datetime is null.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"datetime": ["2020-01-01 23:30:00"]}), eager_only=True)
+    >>> _hour_of_day(df, "datetime").to_list()
+    [23.0]
     """
-    df = _with_datetime_column(df, datetime_col)
-    naive = _strip_time_zone(df, datetime_col)
-    hour_values = naive.with_columns(
-        (nw.col(datetime_col).dt.timestamp("ms") // 3_600_000 % 24).cast(nw.Float64).alias("__hour__")
-    ).get_column("__hour__")
-    df = df.with_columns(hour_values)
-    return df, df.get_column("__hour__")
+    local = _strip_time_zone(_with_datetime_column(df, datetime_col), datetime_col)
+    hour = (nw.col(datetime_col).dt.timestamp("ms") // 3_600_000 % 24).cast(nw.Float64).alias("__hour__")
+    return local.select(hour).get_column("__hour__")
 
 
 def _rechunk_kernel_columns(nw_df: nw.DataFrame, columns: Iterable[str | None]) -> nw.DataFrame:

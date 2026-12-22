@@ -9,10 +9,9 @@ from fastmob._core import detect_stay_locations_batch_indexed, single_user_indic
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _backend_values,
     _detect_trajectory_columns,
-    _extract_timestamps,
     _take_uid_values,
+    _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
     _to_native,
     _with_datetime_column,
@@ -137,13 +136,11 @@ def stay_locations(
     )
     df = _with_datetime_column(df, datetime_col)
 
-    timestamps = _extract_timestamps(df, datetime_col)
+    timestamps_data = _timestamp_arrow(df, datetime_col, as_ms=True)
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
     timestamp_arrow = _as_arrow(df.get_column(datetime_col))
     uid_values_input = _uid_arrow(df, uid_col)
-    timestamps_data = _backend_values(timestamps)
-    del timestamps
 
     effective_min_speed = min_speed_kmh if min_speed_kmh is not None else math.inf
     uid_values, sorted_indices, ends = _build_user_ranges_auto(

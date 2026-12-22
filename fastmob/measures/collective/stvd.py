@@ -34,11 +34,6 @@ from fastmob.utils._common import (
 _END_TIMESTAMP_CANDIDATES: list[str] = ["end_timestamp", "end_time"]
 
 
-def _arrow_array(values: Any) -> pa.Array:
-    values = _as_arrow(values)
-    return values.combine_chunks() if isinstance(values, pa.ChunkedArray) else values
-
-
 def _mean_area_volume_native(
     nw_df: nw.DataFrame,
     area_col: str,
@@ -57,22 +52,21 @@ def _mean_area_volume_native(
         nw.col(end_col).cast(nw.Datetime("us")),
     )
 
-    area_values = _arrow_array(_as_arrow(nw_df.get_column(area_col)))
-    user_values = _arrow_array(_as_arrow(nw_df.get_column(user_id_col)))
-    starts = _arrow_array(_as_arrow(nw_df.get_column(start_col)))
-    ends = _arrow_array(_as_arrow(nw_df.get_column(end_col)))
+    area_values = _as_arrow(nw_df.get_column(area_col))
+    user_values = _as_arrow(nw_df.get_column(user_id_col))
+    starts = _as_arrow(nw_df.get_column(start_col))
+    ends = _as_arrow(nw_df.get_column(end_col))
 
-    area_codes, area_representatives = _factorize_arrow_values(area_values, sort=False)
+    area_codes, area_labels = _factorize_arrow_values(area_values, sort=False)
     user_codes, _ = _factorize_arrow_values(user_values, sort=False)
     raw_areas, raw_minutes, raw_means = _mean_area_volume_arrow(area_codes, user_codes, starts, ends)
-    area_lookup = pc.take(area_values, area_representatives)
-    areas = pc.take(area_lookup, _arrow_array(raw_areas)).to_pylist()
-    means = _arrow_array(raw_means).to_pylist()
+    areas = pc.take(area_labels, _as_arrow(raw_areas)).to_pylist()
+    means = _as_arrow(raw_means).to_pylist()
 
     # Vectorized "HH:MM" formatting: output cardinality (area x time-bin) can
     # reach the millions at scale, and a per-row f-string loop was measured to
     # cost roughly as much as the Rust aggregation kernel itself at that size.
-    minutes_arr = _arrow_array(raw_minutes)
+    minutes_arr = _as_arrow(raw_minutes)
     hours = pc.divide(minutes_arr, 60)
     remainder_minutes = pc.subtract(minutes_arr, pc.multiply(hours, 60))
     time_bins = pc.binary_join_element_wise(

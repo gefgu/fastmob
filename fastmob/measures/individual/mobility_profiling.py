@@ -13,10 +13,10 @@ from fastmob.utils._common import (
     USER_ID_CANDIDATES,
     _as_arrow,
     _empty_like,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
+    _factorize_arrow_values,
     _pick_existing_column,
     _take_uid_values,
+    _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
     _to_native,
 )
@@ -89,38 +89,30 @@ def _expand_to_5min_trajectory(
     """
     import pyarrow.compute as pc
 
-    start_ms = _extract_timestamps(nw_df, start_col)
-    end_ms = _extract_timestamps(nw_df, end_col)
-    start_timestamps = _extract_timestamp_arrow(nw_df, start_col)
+    start_ms = _timestamp_arrow(nw_df, start_col, as_ms=True)
+    end_ms = _timestamp_arrow(nw_df, end_col, as_ms=True)
+    start_timestamps = _timestamp_arrow(nw_df, start_col)
     uid_values, sorted_indices, ends = _build_indexed_user_ranges(
         len(nw_df), _uid_arrow(nw_df, user_id_col), timestamps=start_timestamps
     )
 
     if impute_gaps:
         from fastmob._core import expand_5min_trajectory_with_imputation_batch_indexed
-        from fastmob.utils._common import _factorize_arrow_values
 
-        location_array = _as_arrow(nw_df.get_column(location_id_col))
-        location_codes, representative_indices = _factorize_arrow_values(location_array, sort=False)
-        # `representative_indices` are row indices into `location_array` (one
-        # per unique code), not resolved values -- see `_build_indexed_user_ranges`
-        # for the same `pc.take(original_array, representatives)` pattern.
-        location_representatives = pc.take(location_array, representative_indices)
+        location_codes, location_labels = _factorize_arrow_values(nw_df.get_column(location_id_col), sort=False)
         user_range_idx, timestamps_ms, location_codes_out, run_lengths = (
-            expand_5min_trajectory_with_imputation_batch_indexed(
-                _as_arrow(start_ms), _as_arrow(end_ms), location_codes, sorted_indices, ends
-            )
+            expand_5min_trajectory_with_imputation_batch_indexed(start_ms, end_ms, location_codes, sorted_indices, ends)
         )
         if len(user_range_idx) == 0:
             empty = _empty_like(nw_df, [user_id_col, _TRAJECTORY_TIMESTAMP_COL, location_id_col, _RUN_LENGTH_COL])
             return nw.from_native(empty, eager_only=True)
-        location_values = pc.take(location_representatives, _as_arrow(location_codes_out))
+        location_values = pc.take(location_labels, _as_arrow(location_codes_out))
         run_length_values = _as_arrow(run_lengths)
     else:
         from fastmob._core import expand_5min_trajectory_batch_indexed
 
         user_range_idx, timestamps_ms, source_row_idx = expand_5min_trajectory_batch_indexed(
-            _as_arrow(start_ms), _as_arrow(end_ms), sorted_indices, ends
+            start_ms, end_ms, sorted_indices, ends
         )
         if len(user_range_idx) == 0:
             empty = _empty_like(nw_df, [user_id_col, _TRAJECTORY_TIMESTAMP_COL, location_id_col, _RUN_LENGTH_COL])

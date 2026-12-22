@@ -11,8 +11,9 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
-    _extract_hours,
+    _hour_of_day,
     _to_native,
+    _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -67,7 +68,8 @@ def work_location(
         uid_col=uid_col,
     )
     df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
-    df, hours = _extract_hours(df, datetime_col)
+    df = _with_datetime_column(df, datetime_col)
+    hours = _hour_of_day(df, datetime_col)
     weekday = nw.col(datetime_col).dt.weekday()
     work = df.filter((weekday < 5) & (hours >= start_work) & (hours < end_work))
     if len(work) == 0:
@@ -76,7 +78,7 @@ def work_location(
             values = {uid_col: _as_arrow([]), **values}
         return _to_native(values, df)
 
-    work, work_hours = _extract_hours(work, datetime_col)
+    work_hours = _hour_of_day(work, datetime_col)
     lats = _as_arrow(work.get_column(lat_col))
     lngs = _as_arrow(work.get_column(lng_col))
     hours = _as_arrow(work_hours)

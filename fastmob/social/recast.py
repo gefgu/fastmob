@@ -173,10 +173,10 @@ def _prepare(staypoints: Staypoints, locations: Locations) -> _PreparedStaypoint
             pa.array([], type=pa.int64()),
         )
     uid_input = _as_arrow(work.get_column(uid_col))
-    uid_codes, uid_representatives = _factorize_arrow_values(uid_input, sort=True)
+    uid_codes, uid_labels = _factorize_arrow_values(uid_input, sort=True)
     location_codes, _ = _factorize_arrow_values(_as_arrow(work.get_column("location_id")), sort=True)
     return _PreparedStaypoints(
-        pc.take(pa.array(uid_input), uid_representatives),
+        uid_labels,
         pc.cast(uid_codes, pa.uint32()),
         pc.cast(location_codes, pa.uint32()),
         _as_arrow(work.get_column(start_col).dt.timestamp("ms").cast(nw.Int64)),

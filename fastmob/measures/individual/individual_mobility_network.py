@@ -12,8 +12,8 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
-    _extract_timestamp_arrow,
     _take_uid_values,
+    _timestamp_arrow,
     _to_native,
     _with_datetime_column,
 )
@@ -141,7 +141,7 @@ def individual_mobility_network(
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
 
-    timestamps = _extract_timestamp_arrow(df, datetime_col)
+    timestamps = _timestamp_arrow(df, datetime_col)
     uid_values, indices, ends = _build_user_ranges_auto(
         len(df), _uid_arrow(df, uid_col), timestamps, coordinates=(lats_data, lngs_data)
     )

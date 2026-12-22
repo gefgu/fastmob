@@ -8,6 +8,7 @@ from typing import Any
 
 import narwhals as nw
 import numpy as np
+import pyarrow as pa
 
 from fastmob._core import (
     activity_counts,
@@ -22,7 +23,6 @@ from fastmob.utils._common import (
     _as_arrow,
     _factorize_arrow_values,
     _pick_existing_column,
-    _uint32_series,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
@@ -86,21 +86,12 @@ def _with_activity_fallback(
     return df, activity_col
 
 
-def _factorize_activities(df: nw.DataFrame, activity_col: str) -> tuple[list[Any], nw.Series]:
-    import pyarrow.compute as pc
-
-    values = _as_arrow(df.get_column(activity_col))
-    codes, representatives = _factorize_arrow_values(values, sort=True)
-    categories = pc.take(values, representatives).to_pylist()
-    return categories, _uint32_series(df, codes)
-
-
 def _kernel_result(values: Any) -> np.ndarray:
     return np.asarray(_as_arrow(values))
 
 
-def _activity_counts(codes: nw.Series, n_activities: int) -> np.ndarray:
-    return _kernel_result(activity_counts(_as_arrow(codes), n_activities)).astype(np.uint64, copy=False)
+def _activity_counts(codes: pa.Array, n_activities: int) -> np.ndarray:
+    return _kernel_result(activity_counts(codes, n_activities)).astype(np.uint64, copy=False)
 
 
 def visit_purpose_distribution(
@@ -139,7 +130,8 @@ def visit_purpose_distribution(
     df = _apply_day_filter(df, day_col, day_filter)
     df, resolved_activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
-    categories, codes = _factorize_activities(df, resolved_activity_col)
+    codes, labels = _factorize_arrow_values(df.get_column(resolved_activity_col), sort=True)
+    categories = labels.to_pylist()
     category_counts = _activity_counts(codes, len(categories))
     order = sorted(range(len(categories)), key=lambda index: (-int(category_counts[index]), str(categories[index])))
     labels = [categories[index] for index in order]
@@ -223,7 +215,8 @@ def daily_activity_distribution(
     df = _apply_day_filter(df, day_col, day_filter)
     df, resolved_activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
-    categories, codes = _factorize_activities(df, resolved_activity_col)
+    codes, labels = _factorize_arrow_values(df.get_column(resolved_activity_col), sort=True)
+    categories = labels.to_pylist()
     n_bins = 1440 // bin_size_minutes
     start_minutes, valid_rows = _minute_of_day_and_validity(df, start_time_col, default_minute=0)
     if end_time_col and end_time_col in df.columns:
@@ -236,7 +229,7 @@ def daily_activity_distribution(
     valid_series = nw.new_series("valid_rows", valid_rows, dtype=nw.Boolean, backend=df.implementation)
     flat = _kernel_result(
         daily_activity_percentages(
-            _as_arrow(codes),
+            codes,
             _as_arrow(start_series),
             _as_arrow(end_series),
             _as_arrow(valid_series),
@@ -388,10 +381,11 @@ def activity_transition_matrix(
     if len(df) == 0 or activity_col is None:
         return nw.from_dict({"activity": []}, backend=nw_df.implementation).to_native()
 
-    activities, codes = _factorize_activities(df, activity_col)
+    codes, labels = _factorize_arrow_values(df.get_column(activity_col), sort=True)
+    activities = labels.to_pylist()
     n_activities = len(activities)
     _, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, user_id_col))
-    flat_counts = _kernel_result(activity_transition_counts(_as_arrow(codes), indices, ends, n_activities))
+    flat_counts = _kernel_result(activity_transition_counts(codes, indices, ends, n_activities))
     transition_matrix = np.asarray(flat_counts, dtype=float).reshape(n_activities, n_activities)
     total = transition_matrix.sum()
     if total > 0:

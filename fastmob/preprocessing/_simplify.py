@@ -11,10 +11,9 @@ from fastmob._core import (
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _backend_values,
     _detect_trajectory_columns,
-    _extract_timestamps,
     _narwhals_safe_value,
+    _timestamp_arrow,
     _to_arrow_columns,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges
@@ -209,8 +208,7 @@ def simplify(
     lngs_data = arrow_columns[lng_col]
     timestamp_arrow = arrow_columns.get(datetime_col)
     uid_values = arrow_columns.get(uid_col) if uid_col is not None else None
-    timestamps = _extract_timestamps(df, datetime_col)
-    times_data = _backend_values(timestamps)
+    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
 
     config = SimplifyConfig(method=method_name, **params)
 
@@ -225,7 +223,7 @@ def simplify(
         )
         raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
 
-    del arrow_columns, lats_data, lngs_data, timestamp_arrow, uid_values, timestamps, times_data, sorted_indices, ends
+    del arrow_columns, lats_data, lngs_data, timestamp_arrow, uid_values, times_data, sorted_indices, ends
 
     keep_mask = _narwhals_safe_value(_as_arrow(raw_mask))
     result = df.filter(nw.new_series("__keep__", keep_mask, backend=df.implementation)).to_native()

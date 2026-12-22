@@ -22,9 +22,9 @@ from fastmob.utils._common import (
     USER_ID_CANDIDATES,
     _as_arrow,
     _detect_required_column,
-    _extract_timestamps,
     _factorize_arrow_values,
     _strip_time_zone,
+    _timestamp_arrow,
 )
 
 _VISITATION_YLABEL = r"$\rho_i(r,f)$ (visitors km$^{-2}$)"
@@ -195,16 +195,15 @@ def _prepare_visitation_law_data(
     # narwhals-dev.github.io/narwhals/concepts/improve_group_by_operation).
     # Aggregating in Rust sidesteps that backend-dependent fallback entirely.
     user_id_values = pa.array(_as_arrow(staypoints_by_cell.get_column(user_id_col)))
-    user_codes, user_representatives = _factorize_arrow_values(user_id_values, sort=False)
-    user_labels_by_code = pc.take(user_id_values, user_representatives)
-    timestamps_ms = _extract_timestamps(staypoints_by_cell, timestamp_col)
+    user_codes, user_labels_by_code = _factorize_arrow_values(user_id_values, sort=False)
+    timestamps_ms = _timestamp_arrow(staypoints_by_cell, timestamp_col, as_ms=True)
 
     group_user_codes, group_cells, n_staypoints, f_values, loc_lat, loc_lng = (
         _as_arrow(values)
         for values in aggregate_visitation_cells_arrow(
             user_codes,
             _as_arrow(staypoints_by_cell.get_column(_H3_CELL_COL)),
-            _as_arrow(timestamps_ms),
+            timestamps_ms,
             _as_arrow(staypoints_by_cell.get_column(lat_col)),
             _as_arrow(staypoints_by_cell.get_column(lng_col)),
         )

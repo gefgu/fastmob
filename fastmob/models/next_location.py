@@ -27,11 +27,9 @@ from fastmob._core import NextLocationModels
 from fastmob.utils._common import (
     LOCATION_CANDIDATES,
     UID_CANDIDATES,
-    _as_arrow,
-    _extract_timestamp_arrow,
     _factorize_arrow_values,
     _pick_existing_column,
-    _uint32_series,
+    _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
 
@@ -169,22 +167,17 @@ class NextLocationPredictor:
             uid_col = _pick_existing_column(df.columns, UID_CANDIDATES)
 
         df = df.filter(~nw.col(location_col).is_null())
-        location_values = _as_arrow(df.get_column(location_col))
-        location_codes_arrow, representatives = _factorize_arrow_values(location_values, sort=False)
-        code_to_label = dict(enumerate(pc.take(location_values, representatives).to_pylist()))
-        location_codes = _uint32_series(df, location_codes_arrow)
-        df = df.with_columns(location_codes.alias("__location_code__"))
+        codes_array, labels = _factorize_arrow_values(df.get_column(location_col), sort=False)
+        code_to_label = dict(enumerate(labels.to_pylist()))
 
         if started_at_col is not None:
-            timestamps = _extract_timestamp_arrow(df, started_at_col)
+            timestamps = _timestamp_arrow(df, started_at_col)
             uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamps)
         else:
             uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, uid_col))
             import pyarrow as pa
 
             indices = pa.array(range(len(df)), type=pa.uint64())
-
-        codes_array = _as_arrow(df.get_column("__location_code__"))
 
         self._models = NextLocationModels(codes_array, indices, ends, self.order, self.backoff)
         self._uid_values = uid_values.to_pylist() if uid_values is not None else [None]
