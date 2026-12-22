@@ -12,6 +12,12 @@ import pytest
     "module",
     [
         "fastmob.measures.fitting.distance_distribution",
+        "fastmob.measures.fitting.distance_distribution._families",
+        "fastmob.measures.fitting.distance_distribution._fit",
+        "fastmob.measures.fitting.distance_distribution._likelihood",
+        "fastmob.measures.fitting.distance_distribution._optimise",
+        "fastmob.measures.fitting.distance_distribution._profile",
+        "fastmob.measures.fitting.distance_distribution._transforms",
         "fastmob.measures.fitting.distribution_tests",
         "fastmob.measures.fitting.xmin_selection",
         "fastmob.measures.evaluation.flow_models",

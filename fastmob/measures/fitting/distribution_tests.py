@@ -8,13 +8,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from fastmob.measures.fitting.distance_distribution import (
-    DistributionFit,
-    _fit_counts,
-    _Grid,
-    _starts,
-    _to_unconstrained,
-)
+from fastmob.measures.fitting.distance_distribution import DistributionFit
+from fastmob.measures.fitting.distance_distribution._likelihood import _Grid
+from fastmob.measures.fitting.distance_distribution._optimise import _fit_counts, _starts
+from fastmob.measures.fitting.distance_distribution._transforms import _to_unconstrained
 
 # restricted -> general: which parameters of the general family sit on the boundary when it reduces to the restricted one
 _NESTED = {

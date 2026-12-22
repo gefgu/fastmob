@@ -51,7 +51,15 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/measures/evaluation/spatial.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/daily_location_lognormal.py` |   |   |   |   |   |   |   |
-| `fastmob/fastmob/measures/fitting/distance_distribution.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/__init__.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_compare.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_families.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_fit.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_likelihood.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_optimise.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_profile.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_results.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/fitting/distance_distribution/_transforms.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/distribution_tests.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/truncated_powerlaw.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/visitation_law.py` |   |   |   |   |   |   |   |
@@ -314,4 +322,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/308 files fully audited.
+Progress: 0/316 files fully audited.
