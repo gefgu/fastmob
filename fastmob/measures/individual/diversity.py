@@ -7,7 +7,8 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob._core import diversity_users
 from fastmob.constants import LOCATION_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _pick_existing_column, _plain_ids, _restore_ids
+from fastmob.core.base import unwrap_native
+from fastmob.utils._common import _column_attribute, _pick_existing_column, _plain_ids, _restore_ids
 
 from ._shared import _location_sequences, _visit_user_frame
 
@@ -64,7 +65,8 @@ def diversity(
          u1      0.900
          u2      0.833
     """
-    df = nw.from_native(visits, eager_only=True)
+    df = nw.from_native(unwrap_native(visits), eager_only=True)
+    user_id_col = user_id_col or _column_attribute(visits, "uid_col")
 
     if user_id_col is None:
         user_id_col = _pick_existing_column(df.columns, USER_ID_CANDIDATES)

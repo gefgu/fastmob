@@ -109,6 +109,7 @@ def radius_of_gyration(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
 
     lats = _as_arrow(df.get_column(lat_col))

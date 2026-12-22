@@ -8,7 +8,7 @@ import narwhals as nw
 import numpy as np
 
 from fastmob._core import od_edge_counts_presorted
-from fastmob.core.base import BaseDataFrame, unwrap_native
+from fastmob.core.base import BaseDataFrame
 from fastmob.utils._common import (
     _as_arrow,
     _prepare_trajectory,
@@ -79,7 +79,7 @@ def _trajectory_cells(
     (1, 'datetime', None)
     """
     df, datetime_col, lat_col, lng_col, uid_col = _prepare_trajectory(
-        unwrap_native(traj),
+        traj,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,

@@ -228,6 +228,7 @@ def assess_risk(
         uid_col=uid_col,
         cast_float_coordinates=True,
         require_datetime=require_datetime,
+        source=traj,
     )
     if require_datetime or time_precision is not None or attack == "sequence":
         df = _drop_null_datetimes(df, datetime_col)

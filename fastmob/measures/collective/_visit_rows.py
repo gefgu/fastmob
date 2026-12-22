@@ -73,11 +73,7 @@ def _visit_rows(
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
+        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
     columns = [datetime_col, lat_col, lng_col] + ([uid_col] if keep_uid and uid_col is not None else [])
     df = _with_datetime_column(df.select(columns), datetime_col)

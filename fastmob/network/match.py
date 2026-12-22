@@ -173,7 +173,7 @@ def match_trajectory(
         raise ValueError("gps_sigma_m must be positive")
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
+        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
     table = df.to_arrow()
 

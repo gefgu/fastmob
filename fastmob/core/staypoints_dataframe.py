@@ -17,7 +17,7 @@ from fastmob._core import h3_to_latlng_arrow, latlng_to_h3_arrow
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
 from fastmob.utils._common import _as_arrow, _detect_required_column, _parsed_datetimes, _pick_existing_column
 
-from ._hierarchy_common import _detect_interval_columns
+from ._hierarchy_common import STARTED_AT_CANDIDATES, _detect_interval_columns
 from .base import BaseDataFrame
 
 if TYPE_CHECKING:
@@ -232,7 +232,8 @@ class Staypoints(BaseDataFrame):
 
         df = nw.from_native(staypoints, eager_only=True)
         user_id_col = _detect_required_column(df, user_id_col, USER_ID_CANDIDATES)
-        timestamp_col = _detect_required_column(df, timestamp_col, TIMESTAMP_CANDIDATES)
+        # ``started_at`` is what a `Staypoints` calls it; the others are the names of visit tables.
+        timestamp_col = _detect_required_column(df, timestamp_col, TIMESTAMP_CANDIDATES + STARTED_AT_CANDIDATES)
         if require_coordinates:
             lat_col = _detect_required_column(df, lat_col, LAT_CANDIDATES)
             lng_col = _detect_required_column(df, lng_col, LNG_CANDIDATES)

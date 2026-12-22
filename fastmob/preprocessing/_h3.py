@@ -12,7 +12,7 @@ from fastmob._core import latlng_to_h3_arrow as _latlng_to_h3_arrow
 from fastmob._core import latlng_to_h3_numpy as _latlng_to_h3_numpy
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import _as_arrow, _backend_values, _is_arrow_backed, _pick_existing_column
+from fastmob.utils._common import _as_arrow, _backend_values, _column_attribute, _is_arrow_backed, _pick_existing_column
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -62,6 +62,8 @@ def latlng_to_h3(
     '0x89283082e73ffff'
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
+    lat_col = lat_col or _column_attribute(traj, "lat_col")
+    lng_col = lng_col or _column_attribute(traj, "lng_col")
     if lat_col is None:
         lat_col = _pick_existing_column(df.columns, LAT_CANDIDATES)
     if lng_col is None:
@@ -73,7 +75,9 @@ def latlng_to_h3(
         )
 
     convert = _latlng_to_h3_arrow if _is_arrow_backed(df) else _latlng_to_h3_numpy
-    raw_cells = convert(_backend_values(df.get_column(lat_col)), _backend_values(df.get_column(lng_col)), resolution)
+    # Integer and string coordinates are read as numbers; the returned frame keeps its own columns.
+    lats, lngs = (_backend_values(df.get_column(column).cast(nw.Float64)) for column in (lat_col, lng_col))
+    raw_cells = convert(lats, lngs, resolution)
     cells = _as_arrow(raw_cells)
 
     # `.alias` is needed as well as the name argument: for an Arrow array the backend's series constructor can

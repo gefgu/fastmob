@@ -37,10 +37,10 @@ def bbox_from_points(
     Parameters
     ----------
     points : GeoDataFrame, GeoSeries or sequence of float
-        Geometries, or bounds as ``(min_lng, min_lat, max_lng, max_lat)``. The bounds are read as longitude and
-        latitude (EPSG:4326).
+        Geometries, read in their own CRS, or bounds as ``(min_lng, min_lat, max_lng, max_lat)``, read as longitude
+        and latitude (EPSG:4326), which geometries without a CRS are too.
     crs : str, int or pyproj.CRS, optional
-        Reproject the box to this CRS. By default it stays in EPSG:4326.
+        Reproject the box to this CRS. By default it is in EPSG:4326.
 
     Returns
     -------
@@ -62,10 +62,9 @@ def bbox_from_points(
         coords = points
 
     base = geometry.box(coords[0], coords[1], coords[2], coords[3], ccw=True)
-    base = gpd.GeoDataFrame(geometry=[base], crs=DEFAULT_CRS)
-    if crs is None:
-        return base
-    return base.to_crs(crs)
+    # Geometries say which CRS their bounds are in; plain numbers are longitude and latitude.
+    base = gpd.GeoDataFrame(geometry=[base], crs=getattr(points, "crs", None) or DEFAULT_CRS)
+    return base.to_crs(DEFAULT_CRS if crs is None else crs)
 
 
 def bbox_from_name(
@@ -129,11 +128,15 @@ def bbox_from_name(
             }
         )
 
-    gdf = gpd.GeoDataFrame.from_features(features) if features else gpd.GeoDataFrame()
-    if crs is None:
-        gdf.crs = DEFAULT_CRS
-    else:
+    if not features:
+        return gpd.GeoDataFrame(geometry=[], crs=DEFAULT_CRS if crs is None else crs)
+    gdf = gpd.GeoDataFrame.from_features(features, crs=DEFAULT_CRS)  # the service answers in longitude, latitude
+    if crs is not None:
         gdf = gdf.to_crs(crs)
-    if which_osm_result >= 0 and len(gdf) > 0:
+    if which_osm_result >= 0:
+        if which_osm_result >= len(gdf):
+            raise ValueError(
+                f"which_osm_result={which_osm_result} is out of range: {query!r} has {len(gdf)} search result(s)."
+            )
         gdf = gdf.loc[[which_osm_result]]
     return gdf

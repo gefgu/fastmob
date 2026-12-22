@@ -77,6 +77,7 @@ def number_of_visits(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
 
     uid_values, indices, ends = _build_user_ranges_auto(

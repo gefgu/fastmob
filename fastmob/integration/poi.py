@@ -33,7 +33,9 @@ def _query_points(
 ) -> tuple[nw.DataFrame, pa.Array, pa.Array]:
     """Return the trajectory as a Narwhals dataframe with its latitudes and longitudes (NaN where missing)."""
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    _, lat_col, lng_col, _ = _detect_trajectory_columns(df, lat_col=lat_col, lng_col=lng_col, require_datetime=False)
+    _, lat_col, lng_col, _ = _detect_trajectory_columns(
+        df, lat_col=lat_col, lng_col=lng_col, require_datetime=False, source=traj
+    )
     return df, _coordinate_arrow(df, lat_col), _coordinate_arrow(df, lng_col)
 
 

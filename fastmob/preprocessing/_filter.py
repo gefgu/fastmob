@@ -126,12 +126,14 @@ def _filter_speed(
 ) -> IntoDataFrame:
     """Run ``filter(method="speed")``; see `filter` for the parameters."""
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
     df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
@@ -325,6 +327,7 @@ def filter(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
     df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES
-from fastmob.utils._common import _pick_existing_column
+from fastmob.utils._common import _column_attribute, _pick_existing_column
 
 from ..individual.home_location import home_location
 
@@ -125,8 +125,8 @@ def homes_per_location(
         eager_only=True,
     )
     # `home_location` keeps the input's column names but does not report them, so they are detected again.
-    home_lat = _pick_existing_column(homes.columns, LAT_CANDIDATES)
-    home_lng = _pick_existing_column(homes.columns, LNG_CANDIDATES)
+    home_lat = lat_col or _column_attribute(traj, "lat_col") or _pick_existing_column(homes.columns, LAT_CANDIDATES)
+    home_lng = lng_col or _column_attribute(traj, "lng_col") or _pick_existing_column(homes.columns, LNG_CANDIDATES)
     if home_lat is None or home_lng is None:
         raise ValueError(
             f"Could not detect lat/lng columns in home_location result. "

@@ -11,6 +11,7 @@ from fastmob.constants import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
+    _column_attribute,
     _drop_null_datetimes,
     _factorize_arrow_values,
     _pick_existing_column,
@@ -88,6 +89,8 @@ def real_entropy(
     uncorrelated_entropy : Entropy weighted by visit frequency (ignores temporal order).
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
+    datetime_col = datetime_col or _column_attribute(traj, "datetime_col")
+    uid_col = uid_col or _column_attribute(traj, "uid_col")
     datetime_col = datetime_col or _pick_existing_column(df.columns, TIMESTAMP_CANDIDATES)
     location_id_col = location_id_col or _pick_existing_column(df.columns, LOCATION_CANDIDATES)
     uid_col = uid_col or _pick_existing_column(df.columns, USER_ID_CANDIDATES)

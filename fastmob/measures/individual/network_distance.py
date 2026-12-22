@@ -160,7 +160,7 @@ def jump_lengths_road(
     [1.0]
     """
     df, _, lat_col, lng_col, uid_col = _prepare_trajectory(
-        unwrap_native(traj), datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
+        traj, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
     )
     df = _drop_nan_coordinates(df, lat_col, lng_col)
 
@@ -254,7 +254,7 @@ def radius_of_gyration_road(
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, require_datetime=False
+        df, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, require_datetime=False, source=traj
     )
     if uid_col is None:
         raise ValueError(

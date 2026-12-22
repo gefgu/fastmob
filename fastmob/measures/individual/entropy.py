@@ -8,7 +8,14 @@ from narwhals.typing import IntoDataFrame
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
 from fastmob._core import trajectory_predictability_batch as _trajectory_predictability_batch_rust
 from fastmob.constants import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _drop_null_datetimes, _pick_existing_column, _plain_ids, _restore_ids
+from fastmob.core.base import unwrap_native
+from fastmob.utils._common import (
+    _column_attribute,
+    _drop_null_datetimes,
+    _pick_existing_column,
+    _plain_ids,
+    _restore_ids,
+)
 
 from ._shared import _location_sequences, _visit_user_frame
 
@@ -54,7 +61,9 @@ def _ordered_visits(
     >>> df.get_column(user_id_col).to_list(), location_id_col
     ([2, 1], 'location_id')
     """
-    df = nw.from_native(visits, eager_only=True)
+    df = nw.from_native(unwrap_native(visits), eager_only=True)
+    user_id_col = user_id_col or _column_attribute(visits, "uid_col")
+    timestamp_col = timestamp_col or _column_attribute(visits, "datetime_col")
 
     user_id_col = user_id_col or _pick_existing_column(df.columns, USER_ID_CANDIDATES)
     location_id_col = location_id_col or _pick_existing_column(df.columns, LOCATION_CANDIDATES)
@@ -129,7 +138,7 @@ def trajectory_entropy(
          u1      0.8
          u2      1.0
     """
-    source = nw.from_native(visits, eager_only=True)
+    source = nw.from_native(unwrap_native(visits), eager_only=True)
     df, user_id_col, location_id_col = _ordered_visits(visits, user_id_col, location_id_col, timestamp_col)
     location_codes, user_ids, ends = _location_sequences(df, user_id_col, location_id_col)
     entropies = _real_entropy_users_rust(location_codes, ends, normalized)
@@ -198,7 +207,7 @@ def trajectory_predictability(
          u1         1.600           0.333                   3        4
          u2         1.585           0.500                   2        3
     """
-    source = nw.from_native(visits, eager_only=True)
+    source = nw.from_native(unwrap_native(visits), eager_only=True)
     df, user_id_col, location_id_col = _ordered_visits(visits, user_id_col, location_id_col, timestamp_col)
     location_codes, user_ids, ends = _location_sequences(df, user_id_col, location_id_col)
     real_entropies, predictabilities, n_unique_locations, n_steps = _trajectory_predictability_batch_rust(

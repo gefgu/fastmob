@@ -141,7 +141,9 @@ def _staypoints_at_locations(df: nw.DataFrame, locations: Locations, lat_col: st
             }
         )
     )
-    return df.drop(lat_col, lng_col).join(catalogue, left_on=location_id_col, right_on=_H3_CELL_COL, how="inner")
+    placed = df.drop(lat_col, lng_col).join(catalogue, left_on=location_id_col, right_on=_H3_CELL_COL, how="inner")
+    # Polars and PyArrow keep only the left key of a join.
+    return placed.with_columns(nw.col(location_id_col).alias(_H3_CELL_COL))
 
 
 def _count_cell_visits(
@@ -302,6 +304,7 @@ def _prepare_visitation_law_data(
         require_coordinates=True,
     )
     df = _plain_ids(_strip_time_zone(_drop_null_datetimes(df, timestamp_col), timestamp_col), user_id_col)
+    df = df.with_columns(nw.col(lat_col, lng_col).cast(nw.Float64))  # the kernels read float64
     if locations is None:
         placed = _h3_centered_staypoints(df, lat_col=lat_col, lng_col=lng_col, h3_resolution=h3_resolution)
     else:
@@ -700,7 +703,8 @@ def fit_visitation_law(
     )
     rf_values, rho_values, _label = _bin_visitation_law(
         data,
-        user_id_col=user_id_col,
+        # The user column is the first one, under the name it was resolved to.
+        user_id_col=nw.from_native(data, eager_only=True).columns[0],
         n_bins=n_bins,
         distance_bin_width_km=distance_bin_width_km,
     )

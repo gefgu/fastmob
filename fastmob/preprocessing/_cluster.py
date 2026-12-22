@@ -121,7 +121,7 @@ def cluster(
 
     source = nw.from_native(unwrap_native(traj), eager_only=True)
     df, datetime_col, lat_col, lng_col, uid_col = _prepare_trajectory(
-        unwrap_native(traj),
+        traj,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,

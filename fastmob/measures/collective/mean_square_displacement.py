@@ -118,11 +118,7 @@ def mean_square_displacement(
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
+        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
     df = _drop_null_datetimes(df, datetime_col).with_columns(
         nw.col(lat_col).cast(nw.Float64),

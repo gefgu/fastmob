@@ -141,7 +141,7 @@ def load_geolife_trajectories(
         local path of the directory 'Geolife Trajectories 1.3/'
     user_ids : iterable of str or int, optional
         User IDs to load, matched against the folder names as strings (``"000"``, not ``0``). None loads all users.
-        When no file matches (an empty list included), a ValueError about missing columns is raised.
+        When no file matches (an empty list included), a ValueError is raised.
     **kwargs : dict
         Additional keyword arguments passed to the `TrajDataFrame` constructor.
         ``encoding`` (default ``"utf-8"``) is applied when reading each `.plt`
@@ -170,7 +170,8 @@ def load_geolife_trajectories(
         jobs.append((plt_path, user_id))
 
     if not jobs:
-        return TrajDataFrame(_arrow_io.table_from_pylist([]), **kwargs)
+        wanted = "" if user_filter is None else f" for user ids {sorted(user_filter)}"
+        raise ValueError(f"No GeoLife .plt files found under {str(root)!r}{wanted}.")
 
     max_workers = min(64, (os.cpu_count() or 4) * 4)
     with ThreadPoolExecutor(max_workers=max_workers) as executor:

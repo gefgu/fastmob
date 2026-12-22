@@ -287,15 +287,20 @@ class SquaredTessellationTiler(TessellationTiler):
         return self._build(base_shape=base_shape, meters=meters, crs=crs, tile_id_col=tile_id_col)
 
     def _str_to_first_polygon(self, base_shape: str, which_osm_result: int) -> geopandas.GeoDataFrame:
-        """Look a place name up and return its first search result that is a polygon."""
+        """Look a place name up and return its first search result that is a polygon.
+
+        Raises
+        ------
+        ValueError
+            When no kept search result is a polygon.
+        """
         geometry, _ops = utils._require_shapely()
         base_shapes = utils.bbox_from_name(base_shape, which_osm_result=which_osm_result)
-        i = 0
-        selected = base_shapes.loc[[i]]
-        while not isinstance(selected.geometry.iloc[0], (geometry.Polygon, geometry.MultiPolygon)):
-            i += 1
-            selected = base_shapes.loc[[i]]
-        return selected
+        for i in range(len(base_shapes)):
+            selected = base_shapes.iloc[[i]]
+            if isinstance(selected.geometry.iloc[0], (geometry.Polygon, geometry.MultiPolygon)):
+                return selected
+        raise ValueError(f"No polygon found for place name {base_shape!r} (which_osm_result={which_osm_result}).")
 
     def _build(
         self,
@@ -418,6 +423,8 @@ class H3TessellationTiler(TessellationTiler):
 
     def _find_first_polygon(self, base_shapes: geopandas.GeoDataFrame) -> geopandas.GeoDataFrame:
         """Return the first row that is a (multi)polygon, or the first row when there is none."""
+        if len(base_shapes) == 0:
+            raise ValueError("No search result for the place name.")
         geometry, _ops = utils._require_shapely()
         return_shape = base_shapes.iloc[[0]]
         for i, current_shape in enumerate(base_shapes["geometry"].values):
@@ -446,25 +453,23 @@ class H3TessellationTiler(TessellationTiler):
         """Pick the H3 resolution for cells of about ``meters`` per edge over ``base_shape``.
 
         1. Take the resolution whose average edge length is nearest to ``meters``.
-        2. If an average cell of that resolution is larger than the whole shape, warn and use one level coarser
-           than the finest resolution whose cells are larger than the shape.
+        2. If an average cell of that resolution is larger than the whole shape, warn and use the coarsest
+           resolution whose average cell fits in the shape (15, the finest, when none does).
         """
         resolution = self._meters_to_resolution(meters)
         base_shape_projected = base_shape.to_crs(_UNIVERSAL_CRS)
         minimum_resolution = self._find_min_resolution(base_shape_projected)
         if minimum_resolution is not None and resolution <= minimum_resolution:
-            self._suggest_minimum_resolution_which_still_fits(minimum_resolution)
-            resolution = minimum_resolution - 1
+            resolution = min(minimum_resolution + 1, 15)
+            self._warn_cells_too_large(resolution)
         return int(resolution)
 
-    def _suggest_minimum_resolution_which_still_fits(self, minimum_resolution: int) -> None:
-        """Warn that the requested cells are too large, suggesting a side length."""
-        minimum_resolution_which_still_fits = str(minimum_resolution - 1)
-        hexagon_edges = _H3_UTILS["average_hexagon_edge_length"]
-        suggestion = hexagon_edges[minimum_resolution_which_still_fits] / 100
+    def _warn_cells_too_large(self, resolution: int) -> None:
+        """Warn that the requested cells are larger than the area, naming the resolution used instead."""
+        edge_m = _H3_UTILS["average_hexagon_edge_length"][str(resolution)] * 1000
         warnings.warn(
-            "The cell side-length you provided is too large to cover the input area. "
-            f"Try something smaller, e.g. Side-Length {suggestion} Km",
+            "The requested cell side-length is larger than the input area; using H3 resolution "
+            f"{resolution} (cells with an edge of about {edge_m:.0f} m) instead.",
             UserWarning,
             stacklevel=2,
         )

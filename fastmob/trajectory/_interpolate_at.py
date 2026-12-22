@@ -125,6 +125,7 @@ def interpolate_at(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
     df = _drop_null_datetimes(df, datetime_col)
 

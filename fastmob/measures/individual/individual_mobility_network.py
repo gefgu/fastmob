@@ -119,6 +119,7 @@ def individual_mobility_network(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
     df = _drop_null_datetimes(_with_datetime_column(df, datetime_col), datetime_col)
 

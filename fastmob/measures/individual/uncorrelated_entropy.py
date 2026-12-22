@@ -97,6 +97,7 @@ def uncorrelated_entropy(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
 
     uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col))

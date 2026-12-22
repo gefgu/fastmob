@@ -24,9 +24,11 @@ from fastmob.constants import (
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
 )
+from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _as_local_time,
+    _column_attribute,
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
@@ -527,7 +529,9 @@ def intermittance_and_degree_of_return(
          u1            2.5             0.588          1.0               1.5
          u2            3.0             0.464          1.0               2.0
     """
-    nw_df = nw.from_native(visits, eager_only=True)
+    nw_df = nw.from_native(unwrap_native(visits), eager_only=True)
+    user_id_col = user_id_col or _column_attribute(visits, "uid_col")
+    datetime_col = datetime_col or _column_attribute(visits, "datetime_col")
 
     if user_id_col is None:
         user_id_col = _pick_existing_column(nw_df.columns, USER_ID_CANDIDATES)
@@ -702,4 +706,6 @@ def exploration_profiling(
 
     profiles = [label_to_profile[label] for label in labels]
     table = stats_nw.with_columns(nw.new_series("profile", profiles, backend=stats_nw.implementation)).to_native()
-    return _restore_ids(table, nw.from_native(visits, eager_only=True), user_id_col or stats_nw.columns[0])
+    return _restore_ids(
+        table, nw.from_native(unwrap_native(visits), eager_only=True), user_id_col or stats_nw.columns[0]
+    )

@@ -106,6 +106,7 @@ def max_distance_from_home(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
     df = _drop_null_datetimes(df, datetime_col)
 

@@ -959,6 +959,25 @@ def _rechunk_kernel_columns(nw_df: nw.DataFrame, columns: Iterable[str | None]) 
     )
 
 
+def _column_attribute(source: object, name: str) -> str | None:
+    """Return the column name a fastmob wrapper stores as ``name``, or None for anything else.
+
+    A wrapper forwards unknown attributes to its dataframe, so only what the wrapper itself holds is read.
+
+    >>> from fastmob.core.base import BaseDataFrame
+    >>> wrapper = BaseDataFrame(None)
+    >>> wrapper.lat_col = "y"
+    >>> _column_attribute(wrapper, "lat_col"), _column_attribute(None, "lat_col")
+    ('y', None)
+    """
+    from fastmob.core.base import BaseDataFrame
+
+    if not isinstance(source, BaseDataFrame):
+        return None
+    value = vars(source).get(name)
+    return value if isinstance(value, str) else None
+
+
 @overload
 def _detect_trajectory_columns(
     nw_df: nw.DataFrame,
@@ -968,6 +987,7 @@ def _detect_trajectory_columns(
     uid_col: str | None = ...,
     *,
     cast_float_coordinates: Literal[False] = ...,
+    source: object = ...,
     require_datetime: Literal[True] = ...,
 ) -> tuple[str, str, str, str | None]: ...
 
@@ -981,6 +1001,7 @@ def _detect_trajectory_columns(
     uid_col: str | None = ...,
     *,
     cast_float_coordinates: Literal[True],
+    source: object = ...,
     require_datetime: Literal[True] = ...,
 ) -> tuple[nw.DataFrame, str, str, str, str | None]: ...
 
@@ -994,6 +1015,7 @@ def _detect_trajectory_columns(
     uid_col: str | None = ...,
     *,
     cast_float_coordinates: Literal[False] = ...,
+    source: object = ...,
     require_datetime: Literal[False],
 ) -> tuple[str | None, str, str, str | None]: ...
 
@@ -1007,6 +1029,7 @@ def _detect_trajectory_columns(
     uid_col: str | None = ...,
     *,
     cast_float_coordinates: Literal[True],
+    source: object = ...,
     require_datetime: Literal[False],
 ) -> tuple[nw.DataFrame, str | None, str, str, str | None]: ...
 
@@ -1019,12 +1042,14 @@ def _detect_trajectory_columns(
     uid_col: str | None = None,
     *,
     cast_float_coordinates: bool = False,
+    source: object = None,
     require_datetime: bool = True,
 ) -> tuple[str | None, str, str, str | None] | tuple[nw.DataFrame, str | None, str, str, str | None]:
     """Resolve the datetime, latitude, longitude and user column names of a trajectory.
 
     1. Keep every name passed explicitly.
-    2. Pick the others from the candidate lists in `fastmob.constants`.
+    2. Take the others from ``source`` when it is a fastmob wrapper, which knows its own column names, and pick what
+       is still missing from the candidate lists in `fastmob.constants`.
     3. Raise if latitude or longitude is missing, or datetime when ``require_datetime``.
     4. With ``cast_float_coordinates``, cast the coordinates to ``Float64`` and rechunk the columns kernels read.
 
@@ -1072,6 +1097,10 @@ def _detect_trajectory_columns(
     ('datetime', 'lat', 'lng', 'uid')
     """
     columns = nw_df.columns
+    datetime_col = datetime_col or _column_attribute(source, "datetime_col")
+    lat_col = lat_col or _column_attribute(source, "lat_col")
+    lng_col = lng_col or _column_attribute(source, "lng_col")
+    uid_col = uid_col or _column_attribute(source, "uid_col")
 
     if datetime_col is None:
         datetime_col = _pick_existing_column(columns, DATETIME_CANDIDATES)
@@ -1179,15 +1208,9 @@ def _prepare_trajectory(
     """
     from fastmob.core.base import unwrap_native
 
-    native = unwrap_native(traj)
-    if native is not traj:
-        datetime_col = datetime_col or getattr(traj, "datetime_col", None)
-        lat_col = lat_col or getattr(traj, "lat_col", None)
-        lng_col = lng_col or getattr(traj, "lng_col", None)
-        uid_col = uid_col or getattr(traj, "uid_col", None)
-    df = nw.from_native(native, eager_only=True)
+    df = nw.from_native(unwrap_native(traj), eager_only=True)
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
+        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
 
     if sort:

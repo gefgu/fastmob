@@ -96,7 +96,7 @@ def join_with_events(
     from fastmob._core import nearest_event_within_window_arrow
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, _ = _detect_trajectory_columns(df, datetime_col, lat_col, lng_col)
+    datetime_col, lat_col, lng_col, _ = _detect_trajectory_columns(df, datetime_col, lat_col, lng_col, source=traj)
 
     query_lat = _coordinate_arrow(df, lat_col)
     query_lng = _coordinate_arrow(df, lng_col)

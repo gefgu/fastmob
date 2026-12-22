@@ -267,15 +267,19 @@ def identify_locations(
     )
     work = _longest_dwell_location(not_home, uid_col, "work_min", "work_location_id")
 
+    # The catalogue may call its columns differently from the staypoints.
+    location_col = locations.location_id_col
+    if locations.uid_col != uid_col:
+        home, work = home.rename({uid_col: locations.uid_col}), work.rename({uid_col: locations.uid_col})
     labeled = (
         nw.from_native(locations.df, eager_only=True)
-        .join(home, on=uid_col, how="left")
-        .join(work, on=uid_col, how="left")
+        .join(home, on=locations.uid_col, how="left")
+        .join(work, on=locations.uid_col, how="left")
         .with_columns(
-            nw.when(nw.col("location_id") == nw.col("home_location_id"))
+            nw.when(nw.col(location_col) == nw.col("home_location_id"))
             .then(nw.lit("home"))
             .otherwise(
-                nw.when(nw.col("location_id") == nw.col("work_location_id"))
+                nw.when(nw.col(location_col) == nw.col("work_location_id"))
                 .then(nw.lit("work"))
                 .otherwise(nw.lit("other"))
             )
@@ -284,7 +288,15 @@ def identify_locations(
         .drop("home_location_id", "work_location_id")
     )
 
-    return Locations(labeled.to_native(), uid_col=locations.uid_col, scope="user", scheme=locations.scheme)
+    return Locations(
+        labeled.to_native(),
+        uid_col=locations.uid_col,
+        location_id_col=location_col,
+        center_lat_col=locations.center_lat_col,
+        center_lng_col=locations.center_lng_col,
+        scope="user",
+        scheme=locations.scheme,
+    )
 
 
 identify_locations.__module__ = "fastmob.preprocessing"
