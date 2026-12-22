@@ -12,13 +12,17 @@ from __future__ import annotations
 from typing import Any
 
 import narwhals as nw
-import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _detect_trajectory_columns,
-    _timestamp_arrow,
+from fastmob.integration._columns import (
+    _coordinate_arrow,
+    _object_series,
+    _result_series,
+    _values_arrow,
 )
+from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _timestamp_arrow
 
 
 def join_with_events(
@@ -40,87 +44,95 @@ def join_with_events(
     Mirrors PyMove's ``join_with_events``: among events whose timestamp
     falls within ``[t - time_window_s, t + time_window_s]`` of a
     trajectory point's own timestamp ``t``, picks the *spatially* nearest
-    one (not the temporally nearest one) and adds ``event_id``,
-    ``event_type``, ``dist_event`` columns.
+    one (not the temporally nearest one).
 
-    A trajectory point with no event in its window gets a real null for
-    ``event_id``/``event_type`` and ``inf`` for ``dist_event`` (fastmob's
-    own null-handling convention, unlike PyMove's untyped `NaN`/`inf`
-    sentinel columns).
+    1. Reads the trajectory's coordinates and timestamps as Arrow arrays.
+    2. Sorts the events by time.
+    3. Searches each point's window in Rust.
+    4. Adds ``event_id``, ``event_type`` and ``dist_event`` columns. A point with no event in its window gets null
+       ``event_id``/``event_type`` and an ``inf`` ``dist_event``.
 
     Parameters
     ----------
-    traj:
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend.
-    events_df:
-        Events; any Narwhals-compatible eager backend, with
-        `event_lat_col`/`event_lng_col`/`event_datetime_col` columns and,
-        unless overridden, `event_id_col`/`event_type_col` columns.
-    lat_col
-        Explicit trajectory column overrides; auto-detected when None.
-    lng_col
-        Explicit trajectory column overrides; auto-detected when None.
-    datetime_col
-        Explicit trajectory column overrides; auto-detected when None.
-    time_window_s:
+    events_df : dataframe
+        Events; any Narwhals-compatible eager backend, with coordinate, datetime, id and type columns.
+    lat_col : str or None, optional
+        Trajectory latitude column; auto-detected when None.
+    lng_col : str or None, optional
+        Trajectory longitude column; auto-detected when None.
+    datetime_col : str or None, optional
+        Trajectory datetime column; auto-detected when None.
+    event_lat_col : str, optional
+        Latitude column of ``events_df``.
+    event_lng_col : str, optional
+        Longitude column of ``events_df``.
+    event_datetime_col : str, optional
+        Datetime column of ``events_df``.
+    event_id_col : str, optional
+        Id column of ``events_df``.
+    event_type_col : str, optional
+        Type column of ``events_df``.
+    time_window_s : float, optional
         Symmetric time window (seconds) around each trajectory point's
         timestamp to search for a matching event.
 
     Returns
     -------
     DataFrame
-        `traj`'s columns plus ``event_id``, ``event_type``, ``dist_event``,
-        in the same backend as `traj`.
+        ``traj``'s columns plus ``event_id``, ``event_type``, ``dist_event``,
+        in the same backend as ``traj``.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({"datetime": pd.to_datetime(["2020-01-01 00:00"]), "lat": [0.0], "lng": [0.0]})
+    >>> events = traj.assign(event_id=["e1"], event_type=["show"])
+    >>> join_with_events(traj, events)[["event_id", "event_type", "dist_event"]].values.tolist()
+    [['e1', 'show', 0.0]]
     """
-    from fastmob._core import nearest_event_within_window
+    from fastmob._core import nearest_event_within_window_arrow
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     datetime_col, lat_col, lng_col, _ = _detect_trajectory_columns(df, datetime_col, lat_col, lng_col)
 
-    query_lat = df.get_column(lat_col).to_numpy().astype(np.float64)
-    query_lng = df.get_column(lng_col).to_numpy().astype(np.float64)
-    query_time_ms = _timestamp_arrow(df, datetime_col, as_ms=True).to_numpy().astype(np.int64)
+    query_lat = _coordinate_arrow(df, lat_col)
+    query_lng = _coordinate_arrow(df, lng_col)
+    query_time_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
 
     events = nw.from_native(events_df, eager_only=True)
-    event_lat = events.get_column(event_lat_col).to_numpy().astype(np.float64)
-    event_lng = events.get_column(event_lng_col).to_numpy().astype(np.float64)
-    event_id = events.get_column(event_id_col).to_numpy()
-    event_type = events.get_column(event_type_col).to_numpy()
+    event_lat = _coordinate_arrow(events, event_lat_col)
+    event_lng = _coordinate_arrow(events, event_lng_col)
+    event_ids = _values_arrow(events, event_id_col)
+    event_types = _values_arrow(events, event_type_col)
 
-    n_events = len(event_lat)
-    n_query = len(query_lat)
-    if n_events == 0:
-        nearest_idx = np.full(n_query, -1, dtype=np.int64)
-        dist_m = np.full(n_query, np.inf, dtype=np.float64)
+    n_points = len(df)
+    if len(events) == 0:
+        distances_m = pa.repeat(pa.scalar(float("inf")), n_points)
+        matched_ids = matched_types = pa.nulls(n_points)
     else:
-        event_time_ms = _timestamp_arrow(events, event_datetime_col, as_ms=True).to_numpy().astype(np.int64)
-        sort_order = np.argsort(event_time_ms, kind="stable")
-        nearest_idx, dist_m = nearest_event_within_window(
+        event_time_ms = _timestamp_arrow(events, event_datetime_col, as_ms=True)
+        order = pc.sort_indices(event_time_ms)
+        rows, distances_m = nearest_event_within_window_arrow(
             query_lat,
             query_lng,
             query_time_ms,
-            event_lat[sort_order],
-            event_lng[sort_order],
-            event_time_ms[sort_order],
-            sort_order.astype(np.int64),
+            pc.take(event_lat, order),
+            pc.take(event_lng, order),
+            pc.take(event_time_ms, order),
+            order,
             round(time_window_s * 1000.0),
         )
-        nearest_idx = np.asarray(nearest_idx)
-        dist_m = np.asarray(dist_m, dtype=np.float64)
-
-    matched = nearest_idx >= 0
-    safe_idx = np.clip(nearest_idx, 0, None)
-    if n_events == 0:
-        out_event_id = np.full(n_query, None, dtype=object)
-        out_event_type = np.full(n_query, None, dtype=object)
-    else:
-        out_event_id = np.where(matched, event_id[safe_idx], None)
-        out_event_type = np.where(matched, event_type[safe_idx], None)
+        rows = _as_arrow(rows)
+        rows = pc.if_else(pc.greater_equal(rows, 0), rows, pa.scalar(None, pa.int64()))
+        matched_ids = pc.take(event_ids, rows)
+        matched_types = pc.take(event_types, rows)
 
     result = df.with_columns(
-        nw.new_series("event_id", out_event_id, backend=df.implementation),
-        nw.new_series("event_type", out_event_type, backend=df.implementation),
-        nw.new_series("dist_event", dist_m, backend=df.implementation),
+        _object_series(df, "event_id", matched_ids),
+        _object_series(df, "event_type", matched_types),
+        _result_series(df, "dist_event", _as_arrow(distances_m)),
     )
     return result.to_native()
 

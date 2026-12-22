@@ -264,7 +264,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<road_graph_py::RoadNetworkHandle>()?;
     m.add_function(wrap_pyfunction!(road_graph_py::nearest_nodes_arrow, m)?)?;
     m.add_function(wrap_pyfunction!(
-        events_py::nearest_event_within_window_numpy,
+        events_py::nearest_event_within_window_arrow,
         m
     )?)?;
     m.add_class::<preprocessing::filter_traj_py::PyFilterConfig>()?;

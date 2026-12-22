@@ -25,6 +25,7 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/data/geolife.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/data/load.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/integration/__init__.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/integration/_columns.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/integration/events.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/integration/poi.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/io/__init__.py` |   |   |   |   |   |   |   |
@@ -313,4 +314,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/307 files fully audited.
+Progress: 0/308 files fully audited.
