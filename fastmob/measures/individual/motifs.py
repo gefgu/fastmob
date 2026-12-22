@@ -130,14 +130,15 @@ def _detect_motif_columns(
 def _encode_locations(*columns: nw.Series) -> tuple[pa.Array, ...]:
     """Turn location-id columns into ``uint32`` codes that agree across the columns.
 
-    1. Integer ids without nulls (the usual cluster ids) are cast as they are: raw values already agree between tables.
-    2. Otherwise the columns are factorized with one codebook, after casting to strings if their types differ.
+    1. Integer ids without nulls that all fit in ``uint32`` (the usual cluster ids) are cast as they are: raw values
+       already agree between tables.
+    2. Otherwise (strings, nulls, negative ids, or large ids such as H3 cells) the columns are factorized with one
+       codebook into dense codes, after casting them to one type if their types differ.
 
     Parameters
     ----------
     *columns : narwhals.Series
-        Location ids, for example of the visits and of the location catalogue. The first one decides whether the ids
-        count as integers.
+        Location ids, for example of the visits and of the location catalogue.
 
     Returns
     -------
@@ -147,15 +148,22 @@ def _encode_locations(*columns: nw.Series) -> tuple[pa.Array, ...]:
     Examples
     --------
     >>> import narwhals as nw, pandas as pd
-    >>> series = nw.from_native(pd.Series(["b", "a"]), series_only=True)
+    >>> series = nw.from_native(pd.Series([7, 2**40, 7]), series_only=True)
     >>> [codes.to_pylist() for codes in _encode_locations(series)]
-    [[0, 1]]
+    [[0, 1, 0]]
     """
     arrays = [_as_arrow(column) for column in columns]
-    if columns[0].dtype.is_integer() and all(column.null_count() == 0 for column in columns):
-        return tuple(pc.cast(array, pa.uint32(), safe=False) for array in arrays)
+    integers = all(column.dtype.is_integer() for column in columns)
+    if integers and all(column.null_count() == 0 for column in columns):
+        try:
+            return tuple(pc.cast(array, pa.uint32()) for array in arrays)
+        except pa.ArrowInvalid:
+            pass  # an id outside uint32 would wrap around and collide with another one
     if len({array.type for array in arrays}) > 1:
-        arrays = [pc.cast(array, pa.string()) for array in arrays]
+        try:
+            arrays = [pc.cast(array, pa.int64() if integers else pa.string()) for array in arrays]
+        except pa.ArrowInvalid:  # an unsigned id above the int64 range
+            arrays = [pc.cast(array, pa.string()) for array in arrays]
     return _joint_factorize_arrow_values(*arrays, mask_missing=False)
 
 

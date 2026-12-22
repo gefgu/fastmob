@@ -214,3 +214,52 @@ def test_old_agent_specific_api_is_removed():
     import fastmob
 
     assert not hasattr(fastmob, "discover_daily_motifs_from_agents")
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+@pytest.mark.parametrize("first, second", [(5, 5 + 2**32), (2**62, 2**62 + 2**32), (-1, 2**32 - 1)])
+def test_daily_motifs_keeps_large_location_ids_apart(backend, first, second):
+    from fastmob.measures.individual.motifs import daily_motifs
+
+    visits = _day_through([1, first, second, 1], ["HOME", "OTHER", "OTHER", "HOME"])
+    if backend == "polars":
+        visits = pytest.importorskip("polars").from_pandas(visits)
+    result = daily_motifs(visits)
+    assert [motif_id >> 36 for motif_id in result["motif_id"].to_list()] == [3]
+
+
+def test_daily_motifs_from_staypoints_keeps_large_location_ids_apart():
+    from fastmob.core import Locations, Staypoints
+
+    ids = [1, 5, 5 + 2**32, 1]
+    visits = _day_through(ids, ["HOME", "OTHER", "OTHER", "HOME"])
+    staypoints = Staypoints(
+        visits.rename(columns={"start_timestamp": "started_at", "end_timestamp": "finished_at", "agent_id": "uid"})[
+            ["uid", "location_id", "started_at", "finished_at"]
+        ].assign(lat=0.0, lng=0.0)
+    )
+    catalogue = pd.DataFrame(
+        {
+            "uid": "u1",
+            "location_id": ids[:3],
+            "purpose": ["home", "other", "other"],
+            "center_lat": 0.0,
+            "center_lng": 0.0,
+        }
+    )
+    result = staypoints.generate_daily_motifs(Locations(catalogue, scope="user"))
+    assert [motif_id >> 36 for motif_id in result["motif_id"]] == [3]
+
+
+def _day_through(location_ids, purposes):
+    """One user's visits, one every three hours of a single day."""
+    starts = pd.Timestamp("2020-01-01") + pd.to_timedelta([3 * i for i in range(len(location_ids))], unit="h")
+    return pd.DataFrame(
+        {
+            "agent_id": "u1",
+            "location_id": location_ids,
+            "purpose": purposes,
+            "start_timestamp": starts,
+            "end_timestamp": starts + pd.Timedelta(hours=2),
+        }
+    )
