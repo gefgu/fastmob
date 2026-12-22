@@ -35,7 +35,10 @@ def _coordinate_arrow(df: nw.DataFrame, column: str) -> pa.Array:
     >>> _coordinate_arrow(df, "lat").to_pylist()
     [1.0, nan]
     """
-    return pc.fill_null(pc.cast(_as_arrow(df.get_column(column)), pa.float64()), float("nan"))
+    values = _as_arrow(df.get_column(column))
+    if pa.types.is_string(values.type) or pa.types.is_large_string(values.type):
+        values = pc.utf8_trim_whitespace(values)  # "1 " is a valid coordinate, but Arrow will not parse it
+    return pc.fill_null(pc.cast(values, pa.float64()), float("nan"))
 
 
 def _numpy_series(df: nw.DataFrame, name: str, values: pa.Array | np.ndarray) -> nw.Series:

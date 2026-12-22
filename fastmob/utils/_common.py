@@ -74,9 +74,14 @@ def _detect_required_column(
             f"Could not detect a required column. Tried: {candidates}. "
             f"Available columns: {df.columns}. Pass the column name explicitly."
         )
-    if column not in df.columns:
-        raise ValueError(f"Column {column!r} not found. Available columns: {df.columns}.")
+    _require_column(df.columns, column)
     return column
+
+
+def _require_column(columns: Sequence[str], column: str) -> None:
+    """Raise a ``ValueError`` when an explicitly named column does not exist."""
+    if column not in columns:
+        raise ValueError(f"Column {column!r} not found. Available columns: {list(columns)}.")
 
 
 class _VisitColumns(NamedTuple):
@@ -611,6 +616,7 @@ def _timestamp_arrow(df: nw.DataFrame, datetime_col: str, *, as_ms: bool = False
     >>> _timestamp_arrow(df, "datetime", as_ms=True).to_pylist()
     [1000, -9223372036854775808]
     """
+    _require_column(df.columns, datetime_col)
     if not isinstance(df.schema[datetime_col], nw.Datetime):
         df = _with_datetime_column(df, datetime_col)
     if not as_ms:
@@ -862,6 +868,8 @@ def _detect_trajectory_columns(
         )
 
     if cast_float_coordinates:
+        for name in (lat_col, lng_col):
+            _require_column(columns, name)
         schema = nw_df.schema
         if schema[lat_col] != nw.Float64 or schema[lng_col] != nw.Float64:
             nw_df = nw_df.with_columns(
