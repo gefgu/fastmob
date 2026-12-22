@@ -10,6 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from fastmob.network import builder
+from fastmob.network.builder import _access, _overture, _road
 
 duckdb = pytest.importorskip("duckdb")
 
@@ -85,7 +86,7 @@ def segments(tmp_path_factory):
 
 @pytest.fixture
 def local_source(segments, monkeypatch):
-    monkeypatch.setattr(builder, "_segment_source", lambda release: segments)
+    monkeypatch.setattr(_overture, "_segment_source", lambda release: segments)
 
 
 BOX = (-1.0, -1.0, 1.0, 1.0)
@@ -182,9 +183,9 @@ def test_invalid_mode_is_rejected():
 def test_walk_access_respects_heading_and_extent():
     deny = {"access_type": "denied", "between": [0.2, 0.4]}
     allow = {"access_type": "allowed", "when": {"mode": ["foot"], "heading": "forward"}}
-    assert builder._walk_direction([deny, allow], 0.0, 0.5) == "forward"
-    assert builder._walk_direction([deny, allow], 0.5, 1.0) == "both"
-    assert builder._walk_direction([deny, {**allow, "between": [0.2, 0.3]}], 0.0, 0.5) is None
+    assert _access._walk_direction([deny, allow], 0.0, 0.5) == "forward"
+    assert _access._walk_direction([deny, allow], 0.5, 1.0) == "both"
+    assert _access._walk_direction([deny, {**allow, "between": [0.2, 0.3]}], 0.0, 0.5) is None
 
 
 def test_bbox_includes_crossing_road_and_rail(local_source):
@@ -207,8 +208,8 @@ def test_equal_connector_positions_create_no_road_edge(local_source, mode):
 def road_cache(local_source, tmp_path, monkeypatch):
     nodes = tmp_path / "nodes.parquet"
     edges = tmp_path / "edges.parquet"
-    fetch = Mock(wraps=builder.fetch_road_network)
-    monkeypatch.setattr(builder, "fetch_road_network", fetch)
+    fetch = Mock(wraps=_road.fetch_road_network)
+    monkeypatch.setattr(_road, "fetch_road_network", fetch)
     request = {
         **dict(zip(("min_lon", "min_lat", "max_lon", "max_lat"), BOX)),
         "overture_release": "test",

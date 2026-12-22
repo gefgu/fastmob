@@ -102,7 +102,13 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/models/sts_epr.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/network/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/network/_nearest.py` |   |   |   |   |   |   |   |
-| `fastmob/fastmob/network/builder.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/network/builder/__init__.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/network/builder/_access.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/network/builder/_cache.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/network/builder/_overture.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/network/builder/_rail.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/network/builder/_road.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/network/builder/_tables.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/network/match.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/network/od_flow.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/network/road_graph.py` |   |   |   |   |   |   |   |
@@ -322,4 +328,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/316 files fully audited.
+Progress: 0/322 files fully audited.

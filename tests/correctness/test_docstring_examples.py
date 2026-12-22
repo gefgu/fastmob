@@ -1,4 +1,4 @@
-"""The examples in the docstrings of the fitting and flow-comparison API must run."""
+"""The examples in the docstrings of the fitting, flow-comparison and network APIs must run."""
 
 from __future__ import annotations
 
@@ -22,6 +22,10 @@ import pytest
         "fastmob.measures.fitting.xmin_selection",
         "fastmob.measures.evaluation.flow_models",
         "fastmob.models.gravity",
+        "fastmob.network.builder._access",
+        "fastmob.network.builder._cache",
+        "fastmob.network.builder._road",
+        "fastmob.network.builder._tables",
     ],
 )
 def test_docstring_examples_run(module):

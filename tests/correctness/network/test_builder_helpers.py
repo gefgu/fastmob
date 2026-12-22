@@ -1,11 +1,11 @@
-"""Unit tests for fastmob.network.builder's pure-logic helpers (no network needed)."""
+"""Unit tests for the speed-limit and access-restriction helpers of fastmob.network.builder (no network needed)."""
 
 from __future__ import annotations
 
 import pytest
 from fastmob._core import haversine_m_batch
 from fastmob.constants import DEFAULT_SPEED_KMH_BY_CLASS
-from fastmob.network.builder import _direction_for_pair, _is_missing_or_empty, _speed_kmh_for_pair
+from fastmob.network.builder._access import _direction_for_pair, _is_missing_or_empty, _speed_kmh_for_pair
 
 
 def test_is_missing_or_empty_none():
