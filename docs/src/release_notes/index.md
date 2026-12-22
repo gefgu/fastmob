@@ -17,6 +17,45 @@
 | [v0.2.0](v0.2.0.md)<br><small>2026-08-23</small> | [Trajectory hierarchy](../reference/data-structures.md), new [preprocessing](../reference/preprocessing.md) algorithms, [models](../reference/models.md), and network and social analysis. |
 | [v0.1.0 to v0.1.3](v0.1.0.md)<br><small>2026-07-16 to 07-21</small> | Initial public release followed by maintenance releases ([v0.1.1](v0.1.1.md), [v0.1.2](v0.1.2.md), [v0.1.3](v0.1.3.md)). |
 
+## Unreleased
+
+Several functions gave wrong results without saying so. Fixing them changes what you get back, so check this list
+before upgrading. Needs `fastmob-core` 0.3.1.
+
+**Rows with missing values**
+
+- A row with a null datetime is skipped, with a warning.
+- A row with a null or NaN coordinate is skipped, with a warning, by `number_of_visits`, the measures of places
+  and visits, and `cluster`, the same way on every backend.
+- `join_with_pois` and `join_with_pois_by_category` give a point without coordinates a null POI and distance.
+- `mean_area_volume` and `build_stvd` leave out visits without an area.
+- `predict_transport_mode` gives a tripleg without a speed a null `mode`.
+
+**Different results**
+
+- `work_location` counts Friday as a working day.
+- `home_location`, and the functions built on it, read a night window with `start_night < end_night` as a
+  same-day window (1 to 5 is 01:00 to 05:00); equal hours raise `ValueError`.
+- `home_work_risk` attacks each person's detected home and work instead of their two least visited places.
+- `diversity` reads each user's visits in time order.
+- `daily_motifs` no longer merges large location ids; `carry_over_previous_night=True` starts a day where the
+  previous one ended.
+- `intermittance_and_degree_of_return` with `impute_gaps=True` counts every imputed day in the baseline cold
+  start.
+- `information_gain` counts a zero observation as 0 instead of returning NaN.
+- `trajectory_to_trips` keeps the user column, as the first one.
+- `simplify` with `chan_chin` or `imai_iri` stays within its tolerance, so it can keep more points.
+- `STS_epr` follows the `granularity_minutes` of its diary generator.
+- The generation models read a naive `datetime` as UTC.
+- `GeoSim` draws move times and move choices separately, so a `random_state` gives a different result than before.
+
+**Errors instead of silent fallbacks**
+
+- An unknown `gravity_type`, `cold_start_strategy` or `day_filter`, and `k < 1`, raise `ValueError`.
+- Asking a wrapper to rename a column the data does not have raises `ValueError`.
+- `build_rail_graph` reuses saved files only for the request that built them; files saved by earlier versions are
+  fetched again.
+
 ## Upgrade policy
 
 - Fastkit-Mobility is pre-1.0: a minor version bump (0.x to 0.y) may change behavior.
