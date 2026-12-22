@@ -273,7 +273,8 @@ def compute_profiles(
         location_token_col = location_id_col
         df = nw_visits
 
-    df = _parsed_datetimes(_drop_null_datetimes(df, start_col), start_col, end_col).sort([user_id_col, start_col])
+    dated = _parsed_datetimes(_drop_null_datetimes(df, start_col), start_col, end_col)
+    df = dated.sort([user_id_col, start_col])
 
     profiles = intermittance_and_degree_of_return(
         df.to_native(), user_id_col=user_id_col, location_id_col=location_token_col, impute_gaps=True
@@ -284,7 +285,8 @@ def compute_profiles(
         regularity(
             df.to_native(), user_id_col=user_id_col, location_id_col=location_id_col, location_type_col=purpose_col
         ),
-        diversity(df.to_native(), user_id_col=user_id_col, location_id_col=location_id_col),
+        # The unsorted rows: `diversity` orders them itself and breaks ties by their input order.
+        diversity(dated.to_native(), user_id_col=user_id_col, location_id_col=location_id_col, datetime_col=start_col),
         trajectory_entropy(
             df.to_native(),
             user_id_col=user_id_col,
