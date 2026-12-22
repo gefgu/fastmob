@@ -16,9 +16,9 @@ from fastmob._core import (
     segment_trajectory_presorted,
     timestamps_ms_all_valid,
 )
+from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
-    TEMPORAL_TRUNCATE_UNITS,
     _as_arrow,
     _detect_trajectory_columns,
     _factorize_arrow_values,

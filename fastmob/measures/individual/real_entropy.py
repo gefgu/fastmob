@@ -8,11 +8,9 @@ import narwhals as nw
 import pyarrow.compute as pc
 
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
+from fastmob.constants import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
     _as_arrow,
     _factorize_arrow_values,
     _pick_existing_column,

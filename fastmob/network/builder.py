@@ -22,7 +22,7 @@ from uuid import uuid4
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .speeds import (
+from fastmob.constants import (
     CAR_SPEED_FACTOR,
     DEFAULT_RAIL_CLASSES,
     DEFAULT_RAIL_SPEED_KMH_BY_CLASS,
@@ -355,7 +355,7 @@ def fetch_road_network(
         The kind of network. Default ``"drive"``.
     classes : list of str, optional
         Overture road classes to keep. Default: the drivable classes for ``"drive"``, the walkable classes
-        (``fastmob.network.speeds.WALKABLE_CLASSES``) for ``"walk"``.
+        (``fastmob.constants.WALKABLE_CLASSES``) for ``"walk"``.
     speed_kmh_by_class : dict of str to float, optional
         Speed in km/h for each class, which overrides the default. For ``"drive"`` it applies to segments that have
         no speed limit; for ``"walk"`` it replaces the walking speed of that class.

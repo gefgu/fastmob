@@ -9,6 +9,7 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob.constants import DEST_CANDIDATES, DESTINATION, FLOW, FLOW_CANDIDATES, ORIGIN, ORIGIN_CANDIDATES
 from fastmob.utils._common import _all_unsigned_integer_arrow, _as_arrow, _joint_factorize_arrow_values, _present_mask
 
 _FLOW_ROLES = ("origin", "destination", "flow")
@@ -44,8 +45,7 @@ def _resolve_flow_column(
 
 def _flow_arrays(table: Any, which: str, names: Mapping[str, str] | None):
     """Origin, destination and flow columns of a flow table: a ``FlowDataFrame`` or any eager dataframe."""
-    from fastmob.core.flow_dataframe import DESTINATION, FLOW, ORIGIN, FlowDataFrame
-    from fastmob.utils._common import DEST_CANDIDATES, FLOW_CANDIDATES, ORIGIN_CANDIDATES
+    from fastmob.core.flow_dataframe import FlowDataFrame
 
     if names is not None and not isinstance(names, Mapping):
         raise TypeError(f"{which}_columns must be a mapping such as {{'flow': 'count'}}, not {type(names).__name__}")

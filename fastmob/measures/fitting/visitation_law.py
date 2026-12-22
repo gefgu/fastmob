@@ -16,10 +16,10 @@ from fastmob._core import (
     latlng_to_h3_centered_arrow,
     visitation_distances,
 )
+from fastmob.constants import USER_ID_CANDIDATES
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.measures.individual.home_location import home_location
 from fastmob.utils._common import (
-    USER_ID_CANDIDATES,
     _as_arrow,
     _detect_required_column,
     _factorize_arrow_values,

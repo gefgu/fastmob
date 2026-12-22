@@ -15,17 +15,18 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.utils._common import (
+from fastmob.constants import (
     ACTIVITY_CANDIDATES,
+    END_TIMESTAMP_CANDIDATES,
     LOCATION_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
-    _pick_existing_column,
 )
+from fastmob.utils._common import _pick_existing_column
 
 from .diversity import diversity
 from .entropy import trajectory_entropy
-from .mobility_profiling import _END_TIMESTAMP_CANDIDATES, intermittance_and_degree_of_return
+from .mobility_profiling import intermittance_and_degree_of_return
 from .regularity import regularity
 
 #: Metrics shown in per-profile summaries/box plots.
@@ -209,7 +210,7 @@ def compute_profiles(
     if start_col is None:
         start_col = _pick_existing_column(nw_visits.columns, TIMESTAMP_CANDIDATES)
     if end_col is None:
-        end_col = _pick_existing_column(nw_visits.columns, _END_TIMESTAMP_CANDIDATES)
+        end_col = _pick_existing_column(nw_visits.columns, END_TIMESTAMP_CANDIDATES)
     if purpose_col is None:
         purpose_col = _pick_existing_column(nw_visits.columns, ACTIVITY_CANDIDATES)
 

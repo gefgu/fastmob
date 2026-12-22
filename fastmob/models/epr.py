@@ -7,13 +7,12 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob.constants import RELEVANCE
 from fastmob.core import Locations, TrajDataFrame
 from fastmob.utils._common import _present_mask
 
 from ._validation import require_positive_finite
 from .gravity import Gravity
-
-RELEVANCE = "relevance"
 
 
 def _tessellation_arrays(

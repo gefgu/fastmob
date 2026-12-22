@@ -6,6 +6,7 @@ A file is done when every column is ticked.
 | file | docs | types | comments | duplication | constants | tests | reviewed |
 |---|---|---|---|---|---|---|---|
 | `fastmob/fastmob/__init__.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/constants.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/core/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/core/_hierarchy_common.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/core/base.py` |   |   |   |   |   |   |   |
@@ -97,7 +98,6 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/network/od_flow.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/network/road_graph.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/network/snap.py` |   |   |   |   |   |   |   |
-| `fastmob/fastmob/network/speeds.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/preprocessing/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/preprocessing/_activity.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/preprocessing/_cluster.py` |   |   |   |   |   |   |   |
@@ -118,7 +118,6 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/social/contact_network.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/social/recast.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/tessellation/__init__.py` |   |   |   |   |   |   |   |
-| `fastmob/fastmob/tessellation/_constants.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/tessellation/_utils.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/tessellation/tilers.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/trajectory/__init__.py` |   |   |   |   |   |   |   |
@@ -314,4 +313,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/308 files fully audited.
+Progress: 0/307 files fully audited.

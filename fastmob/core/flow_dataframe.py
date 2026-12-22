@@ -8,12 +8,8 @@ import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
+from fastmob.constants import DESTINATION, FLOW, ORIGIN, TILE_ID
 from fastmob.core.base import BaseDataFrame
-
-TILE_ID = "tile_id"
-ORIGIN = "origin"
-DESTINATION = "destination"
-FLOW = "flow"
 
 
 class FlowDataFrame(BaseDataFrame):

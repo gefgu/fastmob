@@ -10,10 +10,10 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob._core import daily_unique_location_histogram_arrow
+from fastmob.constants import LOCATION_CANDIDATES
 from fastmob.core.locations_dataframe import Locations
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
     _as_arrow,
     _detect_required_column,
     _present_mask,

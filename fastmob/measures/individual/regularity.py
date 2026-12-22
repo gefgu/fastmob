@@ -6,12 +6,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    LOCATION_TYPE_CANDIDATES,
-    USER_ID_CANDIDATES,
-    _pick_existing_column,
-)
+from fastmob.constants import LOCATION_CANDIDATES, LOCATION_TYPE_CANDIDATES, USER_ID_CANDIDATES
+from fastmob.utils._common import _pick_existing_column
 
 
 def regularity(

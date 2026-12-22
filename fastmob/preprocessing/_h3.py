@@ -8,15 +8,9 @@ import pyarrow as pa
 from fastmob._core import h3_to_latlng_arrow as _h3_to_latlng_arrow
 from fastmob._core import latlng_to_h3_arrow as _latlng_to_h3_arrow
 from fastmob._core import latlng_to_h3_numpy as _latlng_to_h3_numpy
+from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    LAT_CANDIDATES,
-    LNG_CANDIDATES,
-    _as_arrow,
-    _backend_values,
-    _is_arrow_backed,
-    _pick_existing_column,
-)
+from fastmob.utils._common import _as_arrow, _backend_values, _is_arrow_backed, _pick_existing_column
 
 
 def latlng_to_h3(

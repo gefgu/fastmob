@@ -6,17 +6,15 @@ import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
+from fastmob.constants import DATETIME, DEFAULT_CRS, TILE_ID, UID
 from fastmob.core.base import BaseDataFrame
 from fastmob.measures.individual import jump_lengths
 from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory
 
 LATITUDE = "lat"
 LONGITUDE = "lng"
-DATETIME = "datetime"
-UID = "uid"
 TID = "tid"
-TILE_ID = "tile_id"
-DEFAULT_CRS = {"init": "epsg:4326"}
+_DEFAULT_CRS_ATTR = {"init": DEFAULT_CRS.lower()}
 
 
 def _nearest_tessellation_values(origin, tessellation, column: str):
@@ -115,7 +113,7 @@ class TrajDataFrame(BaseDataFrame):
             self.lng_col = df.lng_col
             self.uid_col = df.uid_col
             self.trajectory_id_col = getattr(df, "trajectory_id_col", TID)
-            self.crs = getattr(df, "crs", DEFAULT_CRS)
+            self.crs = getattr(df, "crs", _DEFAULT_CRS_ATTR)
             self.parameters = getattr(df, "parameters", {})
             self._info = getattr(df, "_info", None)
             return
@@ -125,7 +123,7 @@ class TrajDataFrame(BaseDataFrame):
         datetime = DATETIME if datetime is None else datetime
         user_id = UID if user_id is None else user_id
         trajectory_id = TID if trajectory_id is None else trajectory_id
-        self.crs = DEFAULT_CRS if crs is None else crs
+        self.crs = _DEFAULT_CRS_ATTR if crs is None else crs
         self.parameters = {} if parameters is None else parameters
         self._info = None
 
@@ -667,11 +665,11 @@ class TrajDataFrame(BaseDataFrame):
         points = gpd.GeoDataFrame(
             frame.copy(),
             geometry=gpd.points_from_xy(frame[self.lng_col], frame[self.lat_col]),
-            crs="EPSG:4326",
+            crs=DEFAULT_CRS,
         )
         tess = tessellation
         if getattr(tess, "crs", None) is None:
-            tess = tess.set_crs("EPSG:4326")
+            tess = tess.set_crs(DEFAULT_CRS)
         if points.crs != tess.crs:
             points = points.to_crs(tess.crs)
 
@@ -723,7 +721,7 @@ class TrajDataFrame(BaseDataFrame):
         return gpd.GeoDataFrame(
             native_df,
             geometry=gpd.points_from_xy(native_df[self.lng_col], native_df[self.lat_col]),
-            crs="EPSG:4326",
+            crs=DEFAULT_CRS,
         )
 
     def mapping(self, tessellation, remove_na: bool = False) -> TrajDataFrame:
@@ -772,7 +770,7 @@ class TrajDataFrame(BaseDataFrame):
 
         tess = tessellation
         if getattr(tess, "crs", None) is None:
-            tess = tess.set_crs("EPSG:4326")
+            tess = tess.set_crs(DEFAULT_CRS)
         if gdf.crs != tess.crs:
             gdf = gdf.to_crs(tess.crs)
 

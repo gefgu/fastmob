@@ -9,12 +9,9 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
+from fastmob.constants import FLOW, RELEVANCE, TOT_OUTFLOW
 from fastmob.core import FlowDataFrame, Locations
 from fastmob.utils._common import _as_arrow
-
-FLOW = "flow"
-RELEVANCE = "relevance"
-TOT_OUTFLOW = "tot_outflow"
 
 
 def ci(i, number_locs):

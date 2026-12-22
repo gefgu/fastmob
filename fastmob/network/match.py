@@ -13,8 +13,9 @@ from math import cos, exp, inf, pi, sqrt
 import narwhals as nw
 import pyarrow as pa
 
+from fastmob.constants import UID_CANDIDATES
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import UID_CANDIDATES, _detect_trajectory_columns, _pick_existing_column
+from fastmob.utils._common import _detect_trajectory_columns, _pick_existing_column
 
 
 def _seconds(value) -> float | None:

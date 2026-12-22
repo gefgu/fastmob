@@ -10,14 +10,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob.constants import DESTINATION, FLOW, ORIGIN
 from fastmob.measures.evaluation.cpc import common_part_of_commuters, common_part_of_links
 from fastmob.utils._common import _as_arrow, _present_mask
 
 
 def _pairs(flows: Any) -> pa.Table:
     """Origin-destination pairs and their flow, without self-loops and with one row per pair."""
-    from fastmob.core.flow_dataframe import DESTINATION, FLOW, ORIGIN
-
     frame = nw.from_native(flows.df, eager_only=True)
     table = pa.table(
         {

@@ -8,10 +8,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
+from fastmob.constants import DATETIME, UID
 from fastmob.utils._common import _as_arrow
-
-DATETIME = "datetime"
-UID = "uid"
 
 
 class MarkovDiaryGenerator:

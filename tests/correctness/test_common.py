@@ -446,7 +446,7 @@ class TestPrepareTrajectory:
         assert df.get_column("lat").to_list() == [2.0, 1.0]
 
     def test_sorted_by_uid_then_datetime(self):
-        from fastmob.utils._common import _ROW_ORDER_COL
+        from fastmob.constants import ROW_ORDER_COL
 
         df_in = pd.DataFrame(
             {
@@ -457,7 +457,7 @@ class TestPrepareTrajectory:
             }
         )
         df, _, _, _, uid_col = self._prepare(df_in)
-        assert _ROW_ORDER_COL not in df.columns
+        assert ROW_ORDER_COL not in df.columns
         uids = df.get_column(uid_col).to_list()
         # All "a" rows come before all "b" rows
         a_indices = [i for i, u in enumerate(uids) if u == "a"]
@@ -466,7 +466,7 @@ class TestPrepareTrajectory:
 
     def test_sort_false_preserves_row_order_after_dropping_nulls(self):
         import narwhals as nw
-        from fastmob.utils._common import _ROW_ORDER_COL
+        from fastmob.constants import ROW_ORDER_COL
 
         df_in = pd.DataFrame(
             {
@@ -478,7 +478,7 @@ class TestPrepareTrajectory:
         )
         df, _, lat_col, lng_col, uid_col = self._prepare(df_in, sort=False)
 
-        assert _ROW_ORDER_COL not in df.columns
+        assert ROW_ORDER_COL not in df.columns
         assert df.get_column(uid_col).to_list() == ["b", "a", "a"]
         assert df.get_column(lat_col).to_list() == [0.0, 1.0, 3.0]
         assert df.get_column(lat_col).dtype == nw.Float64

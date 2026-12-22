@@ -7,13 +7,8 @@ from typing import Any
 import narwhals as nw
 
 from fastmob._core import diversity_users
-from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    USER_ID_CANDIDATES,
-    _as_arrow,
-    _factorize_arrow_values,
-    _pick_existing_column,
-)
+from fastmob.constants import LOCATION_CANDIDATES, USER_ID_CANDIDATES
+from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _pick_existing_column
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 

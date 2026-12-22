@@ -9,8 +9,70 @@ from typing import Any
 
 import numpy as np
 
-from . import _constants as constants
+from fastmob.constants import DEFAULT_CRS, TILE_ID
+
 from . import _utils as utils
+
+# Planar CRS (Web Mercator) for lengths and areas in metres.
+_UNIVERSAL_CRS = "EPSG:3857"
+
+# https://github.com/uber/h3/blob/master/docs/core-library/restable.md
+_H3_UTILS = {
+    "average_hexagon_area": {
+        "0": 4250546.8477,
+        "1": 607220.9782429,
+        "2": 86745.8540347,
+        "3": 12392.2648621,
+        "4": 1770.3235517,
+        "5": 252.9033645,
+        "6": 36.1290521,
+        "7": 5.1612932,
+        "8": 0.7373276,
+        "9": 0.1053325,
+        "10": 0.0150475,
+        "11": 0.0021496,
+        "12": 0.0003071,
+        "13": 0.0000439,
+        "14": 0.0000063,
+        "15": 9e-7,
+    },
+    "average_hexagon_edge_length": {
+        "0": 1107.712591,
+        "1": 418.6760055,
+        "2": 158.2446558,
+        "3": 59.81085794,
+        "4": 22.6063794,
+        "5": 8.544408276,
+        "6": 3.229482772,
+        "7": 1.220629759,
+        "8": 0.461354684,
+        "9": 0.174375668,
+        "10": 0.065907807,
+        "11": 0.024910561,
+        "12": 0.009415526,
+        "13": 0.003559893,
+        "14": 0.001348575,
+        "15": 0.000509713,
+    },
+    "num_uniq_idxs": {
+        "0": 122,
+        "1": 842,
+        "2": 5882,
+        "3": 41162,
+        "4": 288122,
+        "5": 2016842,
+        "6": 14117882,
+        "7": 98825162,
+        "8": 691776122,
+        "9": 4842432842,
+        "10": 33897029882,
+        "11": 237279209162,
+        "12": 1660954464122,
+        "13": 11626681248842,
+        "14": 81386768741882,
+        "15": 569707381193162,
+    },
+}
 
 
 def _require_geopandas():
@@ -81,7 +143,7 @@ class TessellationTiler(ABC):
 class VoronoiTessellationTiler(TessellationTiler):
     """Build a point tessellation from input points."""
 
-    def __call__(self, points, crs=constants.DEFAULT_CRS, tile_id_col: str = constants.TILE_ID):
+    def __call__(self, points, crs=DEFAULT_CRS, tile_id_col: str = TILE_ID):
         gpd = _require_geopandas()
         geometry, _ops = _require_shapely()
 
@@ -89,7 +151,7 @@ class VoronoiTessellationTiler(TessellationTiler):
             raise ValueError("Not valid points object. Accepted type is GeoDataFrame with Point geometries.")
         return self._build(points=points, crs=crs, tile_id_col=tile_id_col)
 
-    def _build(self, points, crs=constants.DEFAULT_CRS, tile_id_col: str = constants.TILE_ID):
+    def _build(self, points, crs=DEFAULT_CRS, tile_id_col: str = TILE_ID):
         gpd = _require_geopandas()
 
         gdf = gpd.GeoDataFrame(points.copy(), crs=crs)
@@ -109,9 +171,9 @@ class SquaredTessellationTiler(TessellationTiler):
         base_shape,
         meters: float = 50,
         which_osm_result: int = -1,
-        crs=constants.DEFAULT_CRS,
+        crs=DEFAULT_CRS,
         window_size=None,
-        tile_id_col: str = constants.TILE_ID,
+        tile_id_col: str = TILE_ID,
     ):
         del window_size
         geometry, _ops = _require_shapely()
@@ -144,11 +206,11 @@ class SquaredTessellationTiler(TessellationTiler):
         gpd = _require_geopandas()
         return gpd.GeoSeries(_union_geometries(base_shape.geometry.values), crs=base_shape.crs)
 
-    def _build(self, base_shape, meters, crs=constants.DEFAULT_CRS, tile_id_col: str = constants.TILE_ID):
+    def _build(self, base_shape, meters, crs=DEFAULT_CRS, tile_id_col: str = TILE_ID):
         gpd = _require_geopandas()
         geometry, _ops = _require_shapely()
 
-        tmp_crs = constants.UNIVERSAL_CRS
+        tmp_crs = _UNIVERSAL_CRS
         area = base_shape.to_crs(tmp_crs)
         min_x, min_y, max_x, max_y = area.total_bounds
 
@@ -184,9 +246,9 @@ class H3TessellationTiler(TessellationTiler):
         base_shape,
         meters: float = 50,
         which_osm_result: int = -1,
-        crs=constants.DEFAULT_CRS,
+        crs=DEFAULT_CRS,
         window_size=None,
-        tile_id_col: str = constants.TILE_ID,
+        tile_id_col: str = TILE_ID,
     ):
         del window_size
         base_shape_geometry = self._create_geometry_if_does_not_exists(base_shape, which_osm_result)
@@ -228,9 +290,9 @@ class H3TessellationTiler(TessellationTiler):
         polygons = base_shape.geometry.values
         return gpd.GeoSeries(_union_geometries(polygons), crs=base_shape.crs)
 
-    def _build(self, base_shape, meters, crs=constants.DEFAULT_CRS, tile_id_col: str = constants.TILE_ID):
-        if base_shape.crs != constants.DEFAULT_CRS:
-            base_shape = base_shape.to_crs(constants.DEFAULT_CRS)
+    def _build(self, base_shape, meters, crs=DEFAULT_CRS, tile_id_col: str = TILE_ID):
+        if base_shape.crs != DEFAULT_CRS:
+            base_shape = base_shape.to_crs(DEFAULT_CRS)
         resolution = self._get_resolution(base_shape, meters)
         hexagon_ids = self._handle_polyfill(base_shape, resolution)
         hexagon_polygons = self._create_hexagon_polygons(hexagon_ids)
@@ -239,7 +301,7 @@ class H3TessellationTiler(TessellationTiler):
 
     def _get_resolution(self, base_shape, meters):
         resolution = self._meters_to_resolution(meters)
-        base_shape_projected = base_shape.to_crs(constants.UNIVERSAL_CRS)
+        base_shape_projected = base_shape.to_crs(_UNIVERSAL_CRS)
         minimum_resolution = self._find_min_resolution(base_shape_projected)
         if minimum_resolution is not None and resolution <= minimum_resolution:
             self._suggest_minimum_resolution_which_still_fits(minimum_resolution)
@@ -248,7 +310,7 @@ class H3TessellationTiler(TessellationTiler):
 
     def _suggest_minimum_resolution_which_still_fits(self, minimum_resolution):
         minimum_resolution_which_still_fits = str(minimum_resolution - 1)
-        hexagon_edges = constants.H3_UTILS["average_hexagon_edge_length"]
+        hexagon_edges = _H3_UTILS["average_hexagon_edge_length"]
         suggestion = hexagon_edges[minimum_resolution_which_still_fits] / 100
         warnings.warn(
             "The cell side-length you provided is too large to cover the input area. "
@@ -293,10 +355,10 @@ class H3TessellationTiler(TessellationTiler):
                 "geometry": [geometry.Polygon(boundary) for boundary in boundaries],
                 "H3_INDEX": hexagon_ids,
             },
-            crs=constants.DEFAULT_CRS,
+            crs=DEFAULT_CRS,
         )
 
-    def _add_tile_id(self, hexagon_polygons, tile_id_col: str = constants.TILE_ID):
+    def _add_tile_id(self, hexagon_polygons, tile_id_col: str = TILE_ID):
         hexagon_polygons[tile_id_col] = hexagon_polygons.index
         hexagon_polygons[tile_id_col] = hexagon_polygons[tile_id_col].astype("str")
         return hexagon_polygons
@@ -310,7 +372,7 @@ class H3TessellationTiler(TessellationTiler):
         return meters / 1000
 
     def _load_h3_utils(self, util):
-        return np.asarray(list(constants.H3_UTILS[util].values()))
+        return np.asarray(list(_H3_UTILS[util].values()))
 
     def _find_min_resolution(self, base_shape):
         candidates = np.where(

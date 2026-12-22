@@ -13,15 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 
-from fastmob.utils._common import (
-    LAT_CANDIDATES,
-    LNG_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
-    _as_arrow,
-    _detect_required_column,
-    _pick_existing_column,
-)
+from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
+from fastmob.utils._common import _as_arrow, _detect_required_column, _pick_existing_column
 
 from ._hierarchy_common import _detect_interval_columns
 from .base import BaseDataFrame

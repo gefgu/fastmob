@@ -9,7 +9,14 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-_ROW_ORDER_COL = "__fastmob_row_order__"
+from fastmob.constants import (
+    DATETIME_CANDIDATES,
+    LAT_CANDIDATES,
+    LNG_CANDIDATES,
+    NULL_I64,
+    ROW_ORDER_COL,
+    UID_CANDIDATES,
+)
 
 
 def require_optional(module_name: str, extra: str):
@@ -18,37 +25,6 @@ def require_optional(module_name: str, extra: str):
         return import_module(module_name)
     except ImportError as exc:
         raise ImportError(f"{module_name} is required: pip install fastmob[{extra}]") from exc
-
-
-# ---------------------------------------------------------------------------
-# Authoritative candidate lists for column auto-detection.
-# All measure files should import from here rather than defining their own.
-# ---------------------------------------------------------------------------
-
-DATETIME_CANDIDATES: list[str] = ["datetime", "check-in_time", "timestamp", "time"]
-LAT_CANDIDATES: list[str] = ["lat", "latitude"]
-LNG_CANDIDATES: list[str] = ["lng", "lon", "longitude", "long"]
-UID_CANDIDATES: list[str] = ["uid", "user", "user_id"]
-
-# Bucket length for `dt.truncate`, keyed by the calendar unit callers name ("hour", "day", ...).
-TEMPORAL_TRUNCATE_UNITS: dict[str, str] = {"hour": "1h", "day": "1d", "week": "1w", "month": "1mo", "year": "1y"}
-
-ACTIVITY_CANDIDATES: list[str] = ["purpose", "activity", "act", "location_type"]
-TIMESTAMP_CANDIDATES: list[str] = ["start_timestamp", "timestamp", "datetime"]
-DAY_CANDIDATES: list[str] = ["day_of_week", "day", "weekday"]
-USER_ID_CANDIDATES: list[str] = ["user_id", "uid", "agent_id", "user"]
-LOCATION_CANDIDATES: list[str] = ["location_id", "area", "venueId", "location"]
-DURATION_CANDIDATES: list[str] = ["duration_steps", "duration_minutes", "duration"]
-PURPOSE_CANDIDATES: list[str] = ["purpose", "activity", "location_type"]
-LOCATION_TYPE_CANDIDATES: list[str] = ["location_type", "purpose", "activity"]
-ORIGIN_CANDIDATES: list[str] = ["origin_area", "Origin_Area", "area_o", "ORIGIN_AREA"]
-DEST_CANDIDATES: list[str] = [
-    "destination_area",
-    "Dest_Area",
-    "area_d",
-    "DESTINATION_AREA",
-]
-FLOW_CANDIDATES: list[str] = ["count", "flows", "weight", "trips"]
 
 
 def _pick_existing_column(columns: Iterable[str], candidates: list[str]) -> str | None:
@@ -378,16 +354,13 @@ def _all_unsigned_integer_arrow(*values: Any) -> bool:
     return all(pa.types.is_unsigned_integer(_as_arrow(value).type) for value in values)
 
 
-_NULL_TIMESTAMP_SENTINEL_MS = -(2**63)  # i64::MIN; never a real Unix-ms timestamp
-
-
 def _timestamp_arrow(df: nw.DataFrame, datetime_col: str, *, as_ms: bool = False) -> pa.Array | pa.ChunkedArray:
     """Return a datetime column as an Arrow array, ready for a Rust kernel.
 
     1. Parses the column first when it does not have a datetime dtype (for example strings).
     2. With ``as_ms=False``, returns the Arrow timestamps as they are, keeping their unit and time zone.
     3. With ``as_ms=True``, returns ``Int64`` Unix milliseconds. A null datetime becomes
-       ``_NULL_TIMESTAMP_SENTINEL_MS`` rather than a null: a NumPy-backed pandas int64 column cannot hold one. The
+       ``NULL_I64`` rather than a null: a NumPy-backed pandas int64 column cannot hold one. The
        kernels read the sentinel back as NaN.
 
     Parameters
@@ -417,7 +390,7 @@ def _timestamp_arrow(df: nw.DataFrame, datetime_col: str, *, as_ms: bool = False
         df = _with_datetime_column(df, datetime_col)
     if not as_ms:
         return _as_arrow(df.get_column(datetime_col))
-    milliseconds = nw.col(datetime_col).dt.timestamp("ms").fill_null(_NULL_TIMESTAMP_SENTINEL_MS).cast(nw.Int64)
+    milliseconds = nw.col(datetime_col).dt.timestamp("ms").fill_null(NULL_I64).cast(nw.Int64)
     return _as_arrow(df.select(milliseconds).get_column(datetime_col))
 
 
@@ -686,15 +659,15 @@ def _prepare_trajectory(
     )
 
     if sort:
-        df = df.with_row_index(_ROW_ORDER_COL)
+        df = df.with_row_index(ROW_ORDER_COL)
     df = _with_datetime_column(df, datetime_col)
     df = df.drop_nulls(subset=[datetime_col, lat_col, lng_col])
     if sort:
-        sort_cols = [uid_col, datetime_col, _ROW_ORDER_COL] if uid_col else [datetime_col, _ROW_ORDER_COL]
+        sort_cols = [uid_col, datetime_col, ROW_ORDER_COL] if uid_col else [datetime_col, ROW_ORDER_COL]
         df = df.sort(*sort_cols)
     df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
     if sort:
-        df = df.drop(_ROW_ORDER_COL)
+        df = df.drop(ROW_ORDER_COL)
 
     return df, datetime_col, lat_col, lng_col, uid_col
 

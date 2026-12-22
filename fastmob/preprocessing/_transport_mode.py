@@ -14,6 +14,8 @@ from typing import Any
 
 import narwhals as nw
 
+from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
+
 # trackintel's own default thresholds are expressed in m/s (15/3.6,
 # 100/3.6); Triplegs' speed column is already km/h, so the equivalent
 # thresholds are expressed directly in km/h here (15 km/h ~ upper bound of
@@ -24,12 +26,7 @@ DEFAULT_MODE_CATEGORIES: dict[float, str] = {
     math.inf: "fast_mobility",
 }
 
-_FREQ_TRUNCATE_UNITS: dict[str, str] = {
-    "hour": "1h",
-    "day": "1d",
-    "week": "1w",
-    "month": "1mo",
-}
+_FREQ_TRUNCATE_UNITS = {freq: unit for freq, unit in TEMPORAL_TRUNCATE_UNITS.items() if freq != "year"}
 
 
 def _as_native_and_wrapper(triplegs: Any) -> tuple[Any, Any]:

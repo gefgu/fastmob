@@ -18,20 +18,16 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob._core import mean_area_volume_arrow as _mean_area_volume_arrow
+from fastmob.constants import END_TIMESTAMP_CANDIDATES, LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
 from fastmob.core.locations_dataframe import Locations
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
     _as_arrow,
     _factorize_arrow_values,
     _pick_existing_column,
     _strip_time_zone,
     _with_datetime_column,
 )
-
-_END_TIMESTAMP_CANDIDATES: list[str] = ["end_timestamp", "end_time"]
 
 
 def _mean_area_volume_native(
@@ -171,7 +167,7 @@ def mean_area_volume(
     if start_col is None:
         start_col = _pick_existing_column(cols, TIMESTAMP_CANDIDATES)
     if end_col is None:
-        end_col = _pick_existing_column(cols, _END_TIMESTAMP_CANDIDATES)
+        end_col = _pick_existing_column(cols, END_TIMESTAMP_CANDIDATES)
 
     missing = [
         name

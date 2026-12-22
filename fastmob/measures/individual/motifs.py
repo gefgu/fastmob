@@ -9,12 +9,15 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
-from fastmob.utils._common import (
+from fastmob.constants import (
     DURATION_CANDIDATES,
+    END_TIMESTAMP_CANDIDATES,
     LOCATION_CANDIDATES,
     PURPOSE_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
+)
+from fastmob.utils._common import (
     _as_arrow,
     _joint_factorize_arrow_values,
     _pick_existing_column,
@@ -22,8 +25,6 @@ from fastmob.utils._common import (
     _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
-
-_END_TIMESTAMP_CANDIDATES = ["end_timestamp", "end_time"]
 
 
 def _detect_visit_columns(
@@ -42,7 +43,7 @@ def _detect_visit_columns(
     location_col = location_col or _pick_existing_column(columns, LOCATION_CANDIDATES)
     purpose_col = purpose_col or _pick_existing_column(columns, PURPOSE_CANDIDATES)
     datetime_col = datetime_col or _pick_existing_column(columns, TIMESTAMP_CANDIDATES)
-    end_datetime_col = end_datetime_col or _pick_existing_column(columns, _END_TIMESTAMP_CANDIDATES)
+    end_datetime_col = end_datetime_col or _pick_existing_column(columns, END_TIMESTAMP_CANDIDATES)
 
     # Unlike _detect_interval_columns, daily_motifs's result-assembly path
     # (pc.take(uid_labels, ...), df.schema[uid_col], pa.table({uid_col: ...}))
@@ -57,7 +58,7 @@ def _detect_visit_columns(
     if datetime_col is None:
         raise ValueError(f"Could not find a start-timestamp column; checked {TIMESTAMP_CANDIDATES}")
     if end_datetime_col is None:
-        raise ValueError(f"Could not find an end-timestamp column; checked {_END_TIMESTAMP_CANDIDATES}")
+        raise ValueError(f"Could not find an end-timestamp column; checked {END_TIMESTAMP_CANDIDATES}")
 
     if duration_col is None:
         duration_col = _pick_existing_column(columns, DURATION_CANDIDATES)

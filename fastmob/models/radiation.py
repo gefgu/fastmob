@@ -7,11 +7,9 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
+from fastmob.constants import RELEVANCE, TOT_OUTFLOW
 from fastmob.core import FlowDataFrame, Locations
 from fastmob.utils._common import _as_arrow
-
-RELEVANCE = "relevance"
-TOT_OUTFLOW = "tot_outflow"
 
 
 class Radiation:

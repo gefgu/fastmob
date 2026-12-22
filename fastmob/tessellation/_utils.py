@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from . import _constants as constants
+from fastmob.constants import DEFAULT_CRS
 
 
 def _require_geopandas():
@@ -37,7 +37,7 @@ def bbox_from_points(points: Any, crs=None):
         coords = points
 
     base = geometry.box(coords[0], coords[1], coords[2], coords[3], ccw=True)
-    base = gpd.GeoDataFrame(geometry=[base], crs=constants.DEFAULT_CRS)
+    base = gpd.GeoDataFrame(geometry=[base], crs=DEFAULT_CRS)
     if crs is None:
         return base
     return base.to_crs(crs)
@@ -80,7 +80,7 @@ def bbox_from_name(query: str, which_osm_result: int = 0, crs=None):
 
     gdf = gpd.GeoDataFrame.from_features(features) if features else gpd.GeoDataFrame()
     if crs is None:
-        gdf.crs = constants.DEFAULT_CRS
+        gdf.crs = DEFAULT_CRS
     else:
         gdf = gdf.to_crs(crs)
     if which_osm_result >= 0 and len(gdf) > 0:

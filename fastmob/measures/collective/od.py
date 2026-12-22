@@ -6,7 +6,8 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.utils._common import DEST_CANDIDATES, ORIGIN_CANDIDATES, _pick_existing_column
+from fastmob.constants import DEST_CANDIDATES, ORIGIN_CANDIDATES
+from fastmob.utils._common import _pick_existing_column
 
 
 def _detect_od_columns(

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 from fastmob._core import haversine_m_batch
+from fastmob.constants import DEFAULT_SPEED_KMH_BY_CLASS
 from fastmob.network.builder import _direction_for_pair, _is_missing_or_empty, _speed_kmh_for_pair
-from fastmob.network.speeds import DEFAULT_SPEED_KMH_BY_CLASS
 
 
 def test_is_missing_or_empty_none():

@@ -19,6 +19,7 @@ from typing import Any
 import narwhals as nw
 
 from fastmob._core import trips_from_timeline
+from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _as_arrow,
     _factorize_arrow_values,
@@ -32,7 +33,6 @@ from fastmob.utils._common import (
 from .base import BaseDataFrame
 
 _REQUIRED_COLUMNS = ["trip_id", "started_at", "finished_at"]
-_NULL_I64 = -(2**63)
 
 
 class Trips(BaseDataFrame):
@@ -147,8 +147,8 @@ class Trips(BaseDataFrame):
         timeline = nw.concat([tl_ts, sp_ts], how="diagonal").sort([group_key, "started_at"])
         timeline = timeline.with_columns(
             nw.col("activity").fill_null(value=False).cast(nw.Boolean),
-            nw.col("staypoint_id").fill_null(_NULL_I64).cast(nw.Int64),
-            nw.col("tripleg_id").fill_null(_NULL_I64).cast(nw.Int64),
+            nw.col("staypoint_id").fill_null(NULL_I64).cast(nw.Int64),
+            nw.col("tripleg_id").fill_null(NULL_I64).cast(nw.Int64),
             nw.col("started_at").dt.timestamp("us").cast(nw.Int64).alias("__started_at_us__"),
             nw.col("finished_at").dt.timestamp("us").cast(nw.Int64).alias("__finished_at_us__"),
         )
@@ -186,8 +186,8 @@ class Trips(BaseDataFrame):
         )
 
         uid_codes_list = _values_to_list(out_uid_codes)
-        origin_ids = _null_sentinel_to_none(_values_to_list(out_origin_staypoint_id), _NULL_I64)
-        destination_ids = _null_sentinel_to_none(_values_to_list(out_destination_staypoint_id), _NULL_I64)
+        origin_ids = _null_sentinel_to_none(_values_to_list(out_origin_staypoint_id), NULL_I64)
+        destination_ids = _null_sentinel_to_none(_values_to_list(out_destination_staypoint_id), NULL_I64)
         tripleg_ids = _list_column_from_offsets(flat_tripleg_ids, tripleg_offsets)
 
         out_dict: dict[str, Any] = {

@@ -14,6 +14,7 @@ from typing import Any
 import narwhals as nw
 
 from fastmob._core import tours_from_trips
+from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _as_arrow,
     _factorize_arrow_values,
@@ -26,7 +27,6 @@ from fastmob.utils._common import (
 from .base import BaseDataFrame
 
 _REQUIRED_COLUMNS = ["tour_id", "started_at", "finished_at"]
-_NULL_I64 = -(2**63)
 
 
 class Tours(BaseDataFrame):
@@ -110,9 +110,9 @@ class Tours(BaseDataFrame):
             {"staypoint_id": "__destination_staypoint_key__", "location_id": "__destination_location_id__"}
         )
         tl_nw = tl_nw.with_columns(
-            nw.col("origin_staypoint_id").fill_null(_NULL_I64).cast(nw.Int64).alias("__origin_staypoint_key__"),
+            nw.col("origin_staypoint_id").fill_null(NULL_I64).cast(nw.Int64).alias("__origin_staypoint_key__"),
             nw.col("destination_staypoint_id")
-            .fill_null(_NULL_I64)
+            .fill_null(NULL_I64)
             .cast(nw.Int64)
             .alias("__destination_staypoint_key__"),
         )
@@ -122,8 +122,8 @@ class Tours(BaseDataFrame):
             nw.col("trip_id").cast(nw.Int64),
             nw.col("started_at").cast(nw.Datetime("us")).dt.timestamp("us").cast(nw.Int64).alias("__started_at_us__"),
             nw.col("finished_at").cast(nw.Datetime("us")).dt.timestamp("us").cast(nw.Int64).alias("__finished_at_us__"),
-            nw.col("__origin_location_id__").fill_null(_NULL_I64).cast(nw.Int64),
-            nw.col("__destination_location_id__").fill_null(_NULL_I64).cast(nw.Int64),
+            nw.col("__origin_location_id__").fill_null(NULL_I64).cast(nw.Int64),
+            nw.col("__destination_location_id__").fill_null(NULL_I64).cast(nw.Int64),
         )
         if uid_col:
             uid_code_col = "__fastmob_uid_codes__"

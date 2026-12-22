@@ -24,13 +24,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob._core import NextLocationModels
-from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    UID_CANDIDATES,
-    _factorize_arrow_values,
-    _pick_existing_column,
-    _timestamp_arrow,
-)
+from fastmob.constants import LOCATION_CANDIDATES, UID_CANDIDATES
+from fastmob.utils._common import _factorize_arrow_values, _pick_existing_column, _timestamp_arrow
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
 
 

@@ -4,14 +4,9 @@ from typing import Any
 
 import narwhals as nw
 
+from fastmob.constants import DATETIME_CANDIDATES, LOCATION_CANDIDATES, UID_CANDIDATES
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    DATETIME_CANDIDATES,
-    LOCATION_CANDIDATES,
-    UID_CANDIDATES,
-    _detect_required_column,
-    _pick_existing_column,
-)
+from fastmob.utils._common import _detect_required_column, _pick_existing_column
 
 
 def visits_per_location(

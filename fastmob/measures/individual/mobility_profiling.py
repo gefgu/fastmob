@@ -6,11 +6,14 @@ from typing import Any, Literal, get_args
 import narwhals as nw
 import numpy as np
 
-from fastmob.utils._common import (
+from fastmob.constants import (
     DATETIME_CANDIDATES,
+    END_TIMESTAMP_CANDIDATES,
     LOCATION_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
+)
+from fastmob.utils._common import (
     _as_arrow,
     _empty_like,
     _factorize_arrow_values,
@@ -24,7 +27,6 @@ from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 COLD_START_STRATEGIES = Literal["frequency", "baseline", "max_frequency", "suffix", "none"]
 CLUSTERING_METHODS = Literal["kmeans", "gmm"]
-_END_TIMESTAMP_CANDIDATES: list[str] = ["end_timestamp", "end_time"]
 _TIMESTAMP_CANDIDATES: list[str] = TIMESTAMP_CANDIDATES + [
     col for col in DATETIME_CANDIDATES if col not in TIMESTAMP_CANDIDATES
 ]
@@ -371,7 +373,7 @@ def intermittance_and_degree_of_return(
 
     timestamp_col = datetime_col
     if use_trajectory:
-        end_timestamp_col = _pick_existing_column(nw_df.columns, _END_TIMESTAMP_CANDIDATES)
+        end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES)
         if datetime_col is not None and end_timestamp_col is not None:
             nw_df = _expand_to_5min_trajectory(
                 nw_df=nw_df,

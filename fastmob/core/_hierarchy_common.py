@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastmob.utils._common import UID_CANDIDATES, _pick_existing_column
+from fastmob.constants import UID_CANDIDATES
+from fastmob.utils._common import _pick_existing_column
 
 STARTED_AT_CANDIDATES: list[str] = ["started_at", "datetime", "start_time"]
 FINISHED_AT_CANDIDATES: list[str] = ["finished_at", "leaving_datetime", "end_time"]
