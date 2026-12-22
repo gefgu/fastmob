@@ -67,9 +67,9 @@ impl PySimplifyConfig {
 ///
 /// # Warning
 ///
-/// `ranges` and column lengths are not validated here; `fastmob-core` panics on overlapping,
-/// reversed or out-of-bounds ranges. The `fastmob` package does not call this function:
-/// validate the ranges before it does.
+/// `ranges` and column lengths are not validated here, and `fastmob-core` 0.3.0 checks them in
+/// debug builds only: in a release build, overlapping or out-of-bounds ranges can corrupt
+/// memory. The `fastmob` package does not call this function: validate the ranges before it does.
 #[pyfunction]
 pub fn simplify_trajectory_presorted(
     py: Python<'_>,
