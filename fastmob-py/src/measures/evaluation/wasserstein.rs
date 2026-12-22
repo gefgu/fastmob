@@ -10,5 +10,10 @@ use crate::utils::{arrow_values, as_f64_array};
 pub fn wasserstein(a: ArrowPyArray, b: ArrowPyArray) -> PyResult<f64> {
     let a = as_f64_array(a, "a")?;
     let b = as_f64_array(b, "b")?;
-    empirical_wasserstein_1d(arrow_values(&a), arrow_values(&b)).map_err(PyValueError::new_err)
+    let (a, b) = (arrow_values(&a), arrow_values(&b));
+    // The kernel never finishes on a NaN when the samples differ in size.
+    if a.iter().chain(b).any(|value| value.is_nan()) {
+        return Err(PyValueError::new_err("samples must not contain NaN"));
+    }
+    empirical_wasserstein_1d(a, b).map_err(PyValueError::new_err)
 }

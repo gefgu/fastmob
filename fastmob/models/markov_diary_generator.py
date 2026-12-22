@@ -77,7 +77,7 @@ class MarkovDiaryGenerator:
     """
 
     def __init__(self, name: str = "Markov diary", granularity_minutes: int = 60) -> None:
-        if granularity_minutes <= 0 or 1440 % granularity_minutes != 0:
+        if granularity_minutes <= 0 or granularity_minutes != int(granularity_minutes) or 1440 % granularity_minutes:
             raise ValueError("granularity_minutes must be a positive divisor of 1440")
         # Cumulative transition matrix, row-major over the (2 * slots per day) states; None until `fit`.
         self._cdf_matrix_flat: pa.Array | None = None

@@ -16,9 +16,15 @@ use crate::utils::{
 // In every function, the chain has `slots_per_day * 2` states (slot of day, at home or not),
 // and the matrices are square in that number, flattened row by row.
 
-#[inline]
-fn slot_seconds_for(slots_per_day: usize) -> i64 {
-    SECONDS_PER_DAY / slots_per_day as i64
+/// Length of one slot; an error if the day cannot be cut into `slots_per_day` slots, on which the
+/// kernel would panic.
+fn slot_seconds_for(slots_per_day: usize) -> PyResult<i64> {
+    if slots_per_day == 0 || slots_per_day > SECONDS_PER_DAY as usize {
+        return Err(PyValueError::new_err(
+            "slots_per_day must be between 1 and 86400",
+        ));
+    }
+    Ok(SECONDS_PER_DAY / slots_per_day as i64)
 }
 
 /// `counts` plus the transitions of one user's per-slot location ranks, starting at slot
@@ -32,6 +38,7 @@ pub fn markov_diary_update_chain<'py>(
     counts: PyReadonlyArray1<'py, f64>,
     slots_per_day: usize,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    slot_seconds_for(slots_per_day)?;
     let vals: Vec<usize> = values.as_slice()?.iter().map(|&v| v as usize).collect();
     let mut out = counts.as_slice()?.to_vec();
     markov_diary_update_chain_impl(&vals, shift, &mut out, slots_per_day)
@@ -46,10 +53,11 @@ pub fn markov_diary_normalize<'py>(
     py: Python<'py>,
     counts: PyReadonlyArray1<'py, f64>,
     slots_per_day: usize,
-) -> Bound<'py, PyArray1<f64>> {
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    slot_seconds_for(slots_per_day)?;
     let mut out = counts.as_slice().unwrap_or(&[]).to_vec();
     markov_diary_normalize_impl(&mut out, slots_per_day * 2);
-    out.into_pyarray(py)
+    Ok(out.into_pyarray(py))
 }
 
 /// Turn each row of probabilities into cumulative probabilities.
@@ -59,9 +67,10 @@ pub fn markov_diary_build_cdf<'py>(
     py: Python<'py>,
     probs: PyReadonlyArray1<'py, f64>,
     slots_per_day: usize,
-) -> Bound<'py, PyArray1<f64>> {
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    slot_seconds_for(slots_per_day)?;
     let cdf = markov_diary_build_cdf_impl(probs.as_slice().unwrap_or(&[]), slots_per_day * 2);
-    cdf.into_pyarray(py)
+    Ok(cdf.into_pyarray(py))
 }
 
 /// Fit the diary chain on `(user, timestamp, location)` rows; returns its cumulative matrix.
@@ -75,6 +84,7 @@ pub fn markov_diary_fit_from_arrays<'py>(
     n_individuals: usize,
     slots_per_day: usize,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    slot_seconds_for(slots_per_day)?;
     let cdf = markov_diary_fit_from_arrays_impl(
         uids.as_slice()?,
         timestamps_ns.as_slice()?,
@@ -96,6 +106,7 @@ pub fn markov_diary_fit_from_arrow(
     n_individuals: usize,
     slots_per_day: usize,
 ) -> PyResult<ArrowPyArray> {
+    slot_seconds_for(slots_per_day)?;
     let uids = as_i64_array(uids, "uids")?;
     let timestamps = as_i64_array(timestamps_ns, "timestamps_ns")?;
     let locations = as_i64_array(loc_codes, "loc_codes")?;
@@ -132,7 +143,7 @@ pub fn markov_diary_batch_generate_arrow(
         n_agents,
         master_seed,
         slots_per_day,
-        slot_seconds_for(slots_per_day),
+        slot_seconds_for(slots_per_day)?,
     );
     Ok((
         i64_results_into_arrow(timestamps),
@@ -170,7 +181,7 @@ pub fn markov_diary_batch_generate<'py>(
         n_agents,
         master_seed,
         slots_per_day,
-        slot_seconds_for(slots_per_day),
+        slot_seconds_for(slots_per_day)?,
     );
     Ok((
         flat_ts.into_pyarray(py),
@@ -198,7 +209,7 @@ pub fn markov_diary_generate<'py>(
         start_ts,
         seed,
         slots_per_day,
-        slot_seconds_for(slots_per_day),
+        slot_seconds_for(slots_per_day)?,
     );
     Ok((ts.into_pyarray(py), locs.into_pyarray(py)))
 }

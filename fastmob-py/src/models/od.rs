@@ -9,6 +9,16 @@ use crate::utils::{
     u64_results_into_arrow,
 };
 
+// The kernel panics on an empty catalogue.
+fn require_locations(n: usize) -> PyResult<()> {
+    if n == 0 {
+        return Err(PyValueError::new_err(
+            "the gravity model needs at least one location",
+        ));
+    }
+    Ok(())
+}
+
 /// Gravity-model matrix for every pair of locations, flattened row by row.
 #[pyfunction]
 #[pyo3(signature = (latitudes, longitudes, relevances, tot_outflows, deterrence_type, deterrence_arg, origin_exp, destination_exp, gravity_type, out_format))]
@@ -29,6 +39,7 @@ pub fn model_gravity_matrix_numpy<'py>(
     let lons = longitudes.as_slice()?;
     let relevances = relevances.as_slice()?;
     let tot_outflows = tot_outflows.as_slice()?;
+    require_locations(lats.len())?;
     let matrix = gravity_matrix_impl(
         lats,
         lons,
@@ -93,6 +104,7 @@ pub fn model_gravity_flows_arrow<'py>(
     let relevances = as_complete_f64_array(relevances, "relevances")?;
     let tot_outflows = as_complete_f64_array(tot_outflows, "tot_outflows")?;
     let n = latitudes.len();
+    require_locations(n)?;
     let matrix = py
         .detach(|| {
             gravity_matrix_impl(

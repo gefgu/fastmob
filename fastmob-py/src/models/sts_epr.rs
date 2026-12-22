@@ -10,6 +10,16 @@ use crate::utils::{
     clamped_usize_values,
 };
 
+// The kernel advances time one window at a time, so it never ends on a window of zero or less.
+fn require_window(indipendency_window_s: i64) -> PyResult<()> {
+    if indipendency_window_s <= 0 {
+        return Err(PyValueError::new_err(
+            "indipendency_window must be at least one second",
+        ));
+    }
+    Ok(())
+}
+
 /// STS-EPR: [GeoSim](super::geosim) with agents that follow their Markov diaries.
 ///
 /// Returns `(agent_ids, latitudes, longitudes, timestamps)`.
@@ -52,6 +62,7 @@ pub fn model_sts_epr_simulate_agents<'py>(
     Bound<'py, PyArray1<f64>>,
     Bound<'py, PyArray1<i64>>,
 )> {
+    require_window(indipendency_window_s)?;
     let lats = latitudes.as_slice()?;
     let lngs = longitudes.as_slice()?;
     let rels = relevances.as_slice()?;
@@ -134,6 +145,7 @@ pub fn model_sts_epr_simulate_agents_arrow(
     starting_locs: Option<ArrowPyArray>,
     starting_locs_mode_relevance: bool,
 ) -> PyResult<AgentPoints> {
+    require_window(indipendency_window_s)?;
     let lats = as_f64_array(latitudes, "latitudes")?;
     let lngs = as_f64_array(longitudes, "longitudes")?;
     let relevances = as_complete_f64_array(relevances, "relevances")?;
