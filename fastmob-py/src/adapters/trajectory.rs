@@ -1,10 +1,17 @@
 //! Runners that turn Arrow columns into slices and call a kernel without the GIL.
 //!
-//! Each runner does the same three steps:
+//! Most runners do the same three steps:
 //!
 //! 1. Check the column types (and nulls) and that the lengths agree.
 //! 2. Check the per-user `ends` (and `indices`).
 //! 3. Call `operation` on a view of the slices, with the GIL released.
+//!
+//! The exceptions:
+//!
+//! - [`run_ranges_timed_coordinate_arrow`] checks neither lengths nor ranges.
+//! - [`run_two_sequence_arrow`] has no `ends` to check.
+//! - [`run_presorted_group_coordinate_arrow`] accepts null rows, although it is presorted, and
+//!   reports them in `valid_rows`.
 //!
 //! The result of `operation` is returned as it is, so each binding shapes its own output.
 //!

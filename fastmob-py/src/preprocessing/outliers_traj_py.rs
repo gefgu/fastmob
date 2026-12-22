@@ -74,6 +74,12 @@ impl PyOutlierConfig {
 }
 
 /// Keep mask of outlier detection for rows grouped by user; `ranges` are each user's `(start, end)`.
+///
+/// # Warning
+///
+/// `ranges` and column lengths are not validated here; `fastmob-core` panics on overlapping,
+/// reversed or out-of-bounds ranges. The `fastmob` package does not call this function:
+/// validate the ranges before it does.
 #[pyfunction]
 pub fn outlier_trajectory_presorted(
     py: Python<'_>,

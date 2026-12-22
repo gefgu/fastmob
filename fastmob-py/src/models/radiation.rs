@@ -102,8 +102,8 @@ pub fn model_radiation_flows_arrow(
         .filter_map(|(i, value)| (*value > 0.0).then_some(i))
         .collect();
     Ok((
-        u32_results_into_arrow(keep.iter().map(|&i| origins[i] as u32).collect()),
-        u32_results_into_arrow(keep.iter().map(|&i| destinations[i] as u32).collect()),
+        u32_results_into_arrow(u32_location_indices(keep.iter().map(|&i| origins[i]))),
+        u32_results_into_arrow(u32_location_indices(keep.iter().map(|&i| destinations[i]))),
         f64_results_into_arrow(keep.iter().map(|&i| values[i]).collect()),
     ))
 }
@@ -131,8 +131,8 @@ pub fn model_radiation_sample_flows_arrow(
         })
         .map_err(PyValueError::new_err)?;
     Ok((
-        u32_results_into_arrow(origins.into_iter().map(|value| value as u32).collect()),
-        u32_results_into_arrow(destinations.into_iter().map(|value| value as u32).collect()),
+        u32_results_into_arrow(u32_location_indices(origins)),
+        u32_results_into_arrow(u32_location_indices(destinations)),
         f64_results_into_arrow(values),
     ))
 }

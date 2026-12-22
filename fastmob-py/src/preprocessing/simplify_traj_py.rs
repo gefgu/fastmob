@@ -64,6 +64,12 @@ impl PySimplifyConfig {
 }
 
 /// Keep mask of simplification for rows grouped by user; `ranges` are each user's `(start, end)`.
+///
+/// # Warning
+///
+/// `ranges` and column lengths are not validated here; `fastmob-core` panics on overlapping,
+/// reversed or out-of-bounds ranges. The `fastmob` package does not call this function:
+/// validate the ranges before it does.
 #[pyfunction]
 pub fn simplify_trajectory_presorted(
     py: Python<'_>,

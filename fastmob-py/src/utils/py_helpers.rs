@@ -174,6 +174,9 @@ pub fn clamped_usize_values(values: &[i64]) -> Vec<usize> {
 }
 
 /// One flag per row, true where no column is null. `None` when there are no nulls at all.
+///
+/// All arrays must have the same length. This is not checked here: the length of the first
+/// is used, and a shorter array that holds nulls panics.
 pub fn arrow_valid_rows(arrays: &[&dyn Array]) -> Option<Vec<bool>> {
     if arrays.iter().all(|a| a.null_count() == 0) {
         return None;

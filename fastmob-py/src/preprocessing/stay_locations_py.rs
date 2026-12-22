@@ -22,6 +22,12 @@ type StayLocationsBatchResult<'py> = (
 /// Stay locations of rows grouped by user; `ranges` are each user's `(start, end)`.
 ///
 /// Entry and leaving times are in seconds, like the input.
+///
+/// # Warning
+///
+/// `ranges` and column lengths are not validated: a reversed or out-of-bounds range panics, and
+/// overlapping ranges are accepted. The `fastmob` package does not call this function:
+/// validate the ranges before it does.
 #[pyfunction]
 pub fn detect_stay_locations_batch_presorted<'py>(
     py: Python<'py>,

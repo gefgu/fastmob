@@ -1,11 +1,11 @@
 use fastmob_core::preprocessing::h3_cluster::h3_connected_components;
-use h3o::Resolution;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_valid_rows, arrow_values, as_nullable_f64_array, as_u64_array, i32_results_into_arrow,
+    ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_nullable_f64_array, h3_resolution,
+    i32_results_into_arrow,
 };
 
 /// Cluster label of every row: connected components of neighbouring H3 cells, within each
@@ -19,19 +19,11 @@ pub fn h3_cluster_labels_arrow(
     resolution: u8,
     min_samples: usize,
 ) -> PyResult<ArrowPyArray> {
-    let resolution = Resolution::try_from(resolution)
-        .map_err(|_| PyValueError::new_err("H3 resolution must be between 0 and 15"))?;
+    let resolution = h3_resolution(resolution, "H3 resolution")?;
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
-    let ends = as_u64_array(group_ends, "group_ends")?;
-    let ends: Vec<usize> = arrow_values(&ends)
-        .iter()
-        .map(|&end| {
-            usize::try_from(end)
-                .map_err(|_| PyValueError::new_err("group ends exceed platform size"))
-        })
-        .collect::<PyResult<_>>()?;
+    let ends = group_ends.as_slice()?;
     let labels = py
         .detach(|| {
             h3_connected_components(

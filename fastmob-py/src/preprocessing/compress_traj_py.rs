@@ -28,6 +28,12 @@ fn representatives_into_arrow(
 }
 
 /// The `(start, end)` rows of every compressed group, from plain lists.
+///
+/// # Warning
+///
+/// `ranges` and column lengths are not validated: a reversed or out-of-bounds range panics, and
+/// overlapping ranges are accepted. The `fastmob` package does not call this function:
+/// validate the ranges before it does.
 #[pyfunction]
 pub fn compress_trajectory_batch(
     latitudes: Vec<f64>,
@@ -49,6 +55,12 @@ pub fn compress_trajectory_batch(
 }
 
 /// Compress rows that are grouped by user; `ranges` are each user's `(start, end)`.
+///
+/// # Warning
+///
+/// `ranges` and column lengths are not validated: a reversed or out-of-bounds range panics, and
+/// overlapping ranges are accepted. The `fastmob` package does not call this function:
+/// validate the ranges before it does.
 #[pyfunction]
 pub fn compress_trajectory_representatives_presorted(
     py: Python<'_>,

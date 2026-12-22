@@ -200,8 +200,8 @@ impl RoadNetworkHandle {
             )
         });
         Ok((
-            u64_results_into_arrow(from.into_iter().map(|v| v as u64).collect()),
-            u64_results_into_arrow(to.into_iter().map(|v| v as u64).collect()),
+            u64_results_into_arrow(u64_from_usize(from)),
+            u64_results_into_arrow(u64_from_usize(to)),
             f64_results_into_arrow(total),
             dropped,
         ))

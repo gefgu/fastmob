@@ -183,10 +183,10 @@ fn scan_runs(py: Python<'_>, array: &dyn Array, check_grouped: bool) -> Option<R
 
 /// `(starts, ends)` of each maximal run of equal adjacent values.
 ///
-/// Only fixed-width primitive columns without nulls are handled: their runs are
-/// found by comparing adjacent elements, an order of magnitude cheaper than
-/// `run_end_encode`. Anything else (strings, dictionaries, nulls) returns `None`
-/// so the caller can fall back rather than get a subtly different grouping.
+/// Only integer, date and timestamp columns without nulls are handled: their runs
+/// are found by comparing adjacent elements, an order of magnitude cheaper than
+/// `run_end_encode`. Anything else (floats, strings, dictionaries, nulls) returns
+/// `None` so the caller can fall back rather than get a subtly different grouping.
 #[pyfunction]
 pub fn value_run_boundaries(
     py: Python<'_>,
