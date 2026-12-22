@@ -306,5 +306,9 @@ def build_stvd(
         .select([locations.location_id_col, locations.center_lat_col, locations.center_lng_col])
         .rename({locations.location_id_col: "location_id"})
     )
+    # PyArrow refuses to join keys of different types, such as signed volumes to an unsigned H3 catalogue.
+    id_type = volume_nw.schema["location_id"]
+    if loc_nw.schema["location_id"] != id_type:
+        loc_nw = loc_nw.with_columns(nw.col("location_id").cast(id_type))
 
     return volume_nw.join(loc_nw, on="location_id", how="left").to_native()

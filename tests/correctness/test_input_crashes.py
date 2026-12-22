@@ -8,8 +8,8 @@ import polars as pl
 import pyarrow as pa
 import pytest
 from fastmob import preprocessing, privacy
-from fastmob.core import Locations, Positionfixes, TrajDataFrame
-from fastmob.measures import individual
+from fastmob.core import Locations, Positionfixes, Staypoints, TrajDataFrame
+from fastmob.measures import collective, individual
 from fastmob.network import RoadNetwork, od_desire_lines
 
 from tests.golden import snapshot
@@ -183,3 +183,14 @@ def test_hierarchy_without_a_user_column(backend):
         return [len(table.df) for table in (staypoints, triplegs, trips, trips.generate_tours(located))]
 
     assert sizes(one_user.drop(columns="uid")) == sizes(one_user)
+
+
+def test_stvd_of_pyarrow_input_matches_pandas():
+    def stvd(backend):
+        visits = snapshot._visits().rename(columns={"datetime": "started_at", "end_datetime": "finished_at"})
+        visits = visits[["uid", "lat", "lng", "started_at", "finished_at"]]
+        locations, assigned = Staypoints(_to_backend(visits, backend)).generate_global_locations(h3_resolution=8)
+        result = nw.from_native(collective.build_stvd(assigned, locations), eager_only=True)
+        return result.sort("location_id", "time_bin").rows()
+
+    assert stvd("pyarrow") == stvd("pandas")
