@@ -57,10 +57,10 @@ def _filter_speed(
     df = _with_datetime_column(df, datetime_col)
 
     timestamps = _extract_timestamps(df, datetime_col)
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    timestamp_arrow = None if is_sorted else df.get_column(datetime_col).to_arrow()
-    uid_values = df.get_column(uid_col).to_arrow() if uid_col is not None else None
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
+    timestamp_arrow = None if is_sorted else _as_arrow(df.get_column(datetime_col))
+    uid_values = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
     # The elapsed-time kernel keeps its numeric input; ordering receives the
     # original Arrow timestamp array separately below.
     times_data = _backend_values(timestamps)
@@ -293,10 +293,10 @@ def filter(
         nw.col(lng_col).cast(nw.Float64),
     )
 
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    timestamp_arrow = None if is_sorted else df.get_column(datetime_col).to_arrow()
-    uid_values = df.get_column(uid_col).to_arrow() if uid_col is not None else None
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
+    timestamp_arrow = None if is_sorted else _as_arrow(df.get_column(datetime_col))
+    uid_values = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
     timestamps = _extract_timestamps(df, datetime_col)
     times_data = _backend_values(timestamps)
     del timestamps

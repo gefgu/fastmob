@@ -7,6 +7,7 @@ import narwhals as nw
 from fastmob._core import number_of_visits_indexed, number_of_visits_presorted
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
+    _as_arrow,
     _build_user_ranges_auto,
     _detect_trajectory_columns,
     _to_native,
@@ -96,7 +97,7 @@ def number_of_visits(
     uid_values, indices, ends = _build_user_ranges_auto(
         df,
         uid_col,
-        coordinates=(df.get_column(lat_col).to_arrow(), df.get_column(lng_col).to_arrow()),
+        coordinates=(_as_arrow(df.get_column(lat_col)), _as_arrow(df.get_column(lng_col))),
     )
     if indices is None:
         counts = number_of_visits_presorted(len(df), ends)

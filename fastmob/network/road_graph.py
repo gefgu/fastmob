@@ -4,6 +4,8 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob.utils._common import _as_arrow
+
 
 class RoadNetwork:
     """A road (or rail) network prepared once (contraction hierarchy) and
@@ -43,12 +45,12 @@ class RoadNetwork:
         nodes_sorted = nw.from_native(nodes_df, eager_only=True).sort("node_idx")
         edges = nw.from_native(edges_df, eager_only=True)
         handle = RoadNetworkHandle(
-            edges.get_column("from_node").to_arrow(),
-            edges.get_column("to_node").to_arrow(),
-            edges.get_column("weight_ds").to_arrow(),
-            edges.get_column("length_m").to_arrow(),
-            nodes_sorted.get_column("lat").to_arrow(),
-            nodes_sorted.get_column("lng").to_arrow(),
+            _as_arrow(edges.get_column("from_node")),
+            _as_arrow(edges.get_column("to_node")),
+            _as_arrow(edges.get_column("weight_ds")),
+            _as_arrow(edges.get_column("length_m")),
+            _as_arrow(nodes_sorted.get_column("lat")),
+            _as_arrow(nodes_sorted.get_column("lng")),
         )
         return cls(nodes_sorted.to_arrow(), edges.to_arrow(), handle)
 

@@ -101,7 +101,7 @@ def _resolve_end_column(columns: list[str], end_time_col: str | None) -> str | N
 def _factorize_activities(df: nw.DataFrame, activity_col: str) -> tuple[list[Any], nw.Series]:
     import pyarrow.compute as pc
 
-    values = df.get_column(activity_col).to_arrow()
+    values = _as_arrow(df.get_column(activity_col))
     codes, representatives = _factorize_arrow_values(values, sort=True)
     categories = pc.take(values, representatives).to_pylist()
     return categories, _uint32_series(df, codes)
@@ -112,7 +112,7 @@ def _kernel_result(values: Any) -> np.ndarray:
 
 
 def _activity_counts(codes: nw.Series, n_activities: int) -> np.ndarray:
-    return _kernel_result(activity_counts(codes.to_arrow(), n_activities)).astype(np.uint64, copy=False)
+    return _kernel_result(activity_counts(_as_arrow(codes), n_activities)).astype(np.uint64, copy=False)
 
 
 def visit_purpose_distribution(
@@ -248,10 +248,10 @@ def daily_activity_distribution(
     valid_series = nw.new_series("valid_rows", valid_rows, dtype=nw.Boolean, backend=df.implementation)
     flat = _kernel_result(
         daily_activity_percentages(
-            codes.to_arrow(),
-            start_series.to_arrow(),
-            end_series.to_arrow(),
-            valid_series.to_arrow(),
+            _as_arrow(codes),
+            _as_arrow(start_series),
+            _as_arrow(end_series),
+            _as_arrow(valid_series),
             len(categories),
             bin_size_minutes,
         )
@@ -403,7 +403,7 @@ def activity_transition_matrix(
     activities, codes = _factorize_activities(df, activity_col)
     n_activities = len(activities)
     _, indices, ends = _build_indexed_user_ranges(df, user_id_col)
-    flat_counts = _kernel_result(activity_transition_counts(codes.to_arrow(), indices, ends, n_activities))
+    flat_counts = _kernel_result(activity_transition_counts(_as_arrow(codes), indices, ends, n_activities))
     transition_matrix = np.asarray(flat_counts, dtype=float).reshape(n_activities, n_activities)
     total = transition_matrix.sum()
     if total > 0:

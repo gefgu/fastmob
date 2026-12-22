@@ -119,10 +119,10 @@ def k_radius_of_gyration(
         nw.col(lng_col).cast(nw.Float64),
     )
 
-    lats = df.get_column(lat_col).to_arrow()
-    lngs = df.get_column(lng_col).to_arrow()
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
     timestamps = _extract_timestamps(df, datetime_col)
-    timestamps_data = timestamps.to_arrow()
+    timestamps_data = _as_arrow(timestamps)
 
     uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats, lngs))
     if indices is None:

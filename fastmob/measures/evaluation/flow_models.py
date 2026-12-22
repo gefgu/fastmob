@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.measures.evaluation.cpc import common_part_of_commuters, common_part_of_links
+from fastmob.utils._common import _as_arrow, _present_mask
 
 
 def _pairs(flows: Any) -> pa.Table:
@@ -20,12 +21,19 @@ def _pairs(flows: Any) -> pa.Table:
     frame = nw.from_native(flows.df, eager_only=True)
     table = pa.table(
         {
-            "origin": frame.get_column(ORIGIN).to_arrow(),
-            "destination": frame.get_column(DESTINATION).to_arrow(),
-            "flow": pc.cast(frame.get_column(FLOW).to_arrow(), pa.float64()),
+            "origin": _as_arrow(frame.get_column(ORIGIN)),
+            "destination": _as_arrow(frame.get_column(DESTINATION)),
+            "flow": pc.cast(_as_arrow(frame.get_column(FLOW)), pa.float64()),
         }
     )
-    table = table.filter(pc.not_equal(table["origin"], table["destination"]))
+    # A pair with a missing (null or NaN) end names no link, and a missing flow counts as zero.
+    table = table.set_column(2, "flow", pc.if_else(pc.is_nan(table["flow"]), 0.0, table["flow"]))
+    table = table.filter(
+        pc.and_(
+            pc.and_(_present_mask(table["origin"]), _present_mask(table["destination"])),
+            pc.not_equal(table["origin"], table["destination"]),
+        )
+    )
     return (
         table.group_by(["origin", "destination"])
         .aggregate([("flow", "sum")])

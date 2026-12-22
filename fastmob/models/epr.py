@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core import Locations, TrajDataFrame
+from fastmob.utils._common import _present_mask
 
 from ._validation import require_positive_finite
 from .gravity import Gravity
@@ -29,7 +30,8 @@ def _tessellation_arrays(
     if relevance_column is None:
         relevances = pa.array([1.0] * len(nw_df), type=pa.float64())
     else:
-        relevances = pc.fill_null(prepared.values(relevance_column), 0.0)
+        relevances = prepared.values(relevance_column)
+        relevances = pc.if_else(_present_mask(relevances), relevances, 0.0)
     return nw_df.to_native(), nw_df.implementation, lats, lngs, relevances
 
 

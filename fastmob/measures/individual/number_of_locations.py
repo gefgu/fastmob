@@ -99,8 +99,8 @@ def number_of_locations(
         nw.col(lng_col).cast(nw.Float64),
     )
 
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
     uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
     if indices is None:
         n_locs = _as_arrow(number_of_locations_presorted(lats_data, lngs_data, ends))

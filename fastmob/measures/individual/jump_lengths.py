@@ -10,7 +10,6 @@ from fastmob.utils._common import (
     _as_arrow,
     _build_user_ranges_auto,
     _detect_trajectory_columns,
-    _float_arrow,
     _grouped_arrow_values,
     _is_arrow_backed,
     _to_native,
@@ -119,10 +118,10 @@ def jump_lengths(
         cast_float_coordinates=True,
     )
     df = _with_datetime_column(df, datetime_col)
-    lats_data = _float_arrow(df.get_column(lat_col))
-    lngs_data = _float_arrow(df.get_column(lng_col))
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
 
-    timestamps = df.get_column(datetime_col).to_arrow()
+    timestamps = _as_arrow(df.get_column(datetime_col))
     uid_values, indices, ends = _build_user_ranges_auto(
         df,
         uid_col,

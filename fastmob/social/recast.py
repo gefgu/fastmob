@@ -16,7 +16,11 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core import Locations, Staypoints
-from fastmob.utils._common import _factorize_arrow_values, _with_datetime_column
+from fastmob.utils._common import (
+    _as_arrow,
+    _factorize_arrow_values,
+    _with_datetime_column,
+)
 
 
 class RecastClass(IntEnum):
@@ -168,15 +172,15 @@ def _prepare(staypoints: Staypoints, locations: Locations) -> _PreparedStaypoint
             pa.array([], type=pa.int64()),
             pa.array([], type=pa.int64()),
         )
-    uid_input = work.get_column(uid_col).to_arrow()
+    uid_input = _as_arrow(work.get_column(uid_col))
     uid_codes, uid_representatives = _factorize_arrow_values(uid_input, sort=True)
-    location_codes, _ = _factorize_arrow_values(work.get_column("location_id").to_arrow(), sort=True)
+    location_codes, _ = _factorize_arrow_values(_as_arrow(work.get_column("location_id")), sort=True)
     return _PreparedStaypoints(
         pc.take(pa.array(uid_input), uid_representatives),
         pc.cast(uid_codes, pa.uint32()),
         pc.cast(location_codes, pa.uint32()),
-        work.get_column(start_col).dt.timestamp("ms").cast(nw.Int64).to_arrow(),
-        work.get_column(end_col).dt.timestamp("ms").cast(nw.Int64).to_arrow(),
+        _as_arrow(work.get_column(start_col).dt.timestamp("ms").cast(nw.Int64)),
+        _as_arrow(work.get_column(end_col).dt.timestamp("ms").cast(nw.Int64)),
     )
 
 

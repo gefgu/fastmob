@@ -10,6 +10,7 @@ import pyarrow.compute as pc
 
 from fastmob import _core
 from fastmob.core import FlowDataFrame, Locations
+from fastmob.utils._common import _as_arrow
 
 FLOW = "flow"
 RELEVANCE = "relevance"
@@ -446,7 +447,7 @@ class Gravity:
                     probability_values[mask] / probability_values[mask].sum(),
                 )
             values = nw.new_series("flow", quantities, backend=prepared.frame.implementation).to_arrow()
-        ids_arrow = pa.array(prepared.location_ids().to_arrow())
+        ids_arrow = _as_arrow(prepared.location_ids())
         frame = nw.from_dict(
             {
                 "origin": pc.take(ids_arrow, pa.array(origins)),

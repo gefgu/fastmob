@@ -127,9 +127,9 @@ def home_location(
     )
 
     df, hours = _extract_hours(df, datetime_col)
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    hours_data = hours.to_arrow()
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
+    hours_data = _as_arrow(hours)
     uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
     if indices is None:
         home_lats, home_lngs = _format_pair(

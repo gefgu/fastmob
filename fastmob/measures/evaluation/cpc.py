@@ -9,7 +9,7 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob.utils._common import _all_unsigned_integer_arrow, _as_arrow, _joint_factorize_arrow_values
+from fastmob.utils._common import _all_unsigned_integer_arrow, _as_arrow, _joint_factorize_arrow_values, _present_mask
 
 _FLOW_ROLES = ("origin", "destination", "flow")
 
@@ -100,7 +100,7 @@ def _harmonised_endpoints(
     arrays = [_as_arrow(column) for column in columns]
     arrays = [a.combine_chunks() if isinstance(a, pa.ChunkedArray) else a for a in arrays]
     arrays = [a.dictionary_decode() if pa.types.is_dictionary(a.type) else a for a in arrays]
-    kinds = [_endpoint_kind(a.type) if a.null_count < len(a) else None for a in arrays]
+    kinds = [_endpoint_kind(a.type) if pc.any(_present_mask(a)).as_py() else None for a in arrays]
     for role, observed, predicted in (("origin", 0, 2), ("destination", 1, 3)):
         left, right = kinds[observed], kinds[predicted]
         if left is not None and right is not None and left != right:

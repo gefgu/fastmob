@@ -119,8 +119,8 @@ def radius_of_gyration(
         cast_float_coordinates=True,
     )
 
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
     # Order-independent, so the fast path only asks for grouping, not time order.
     uid_values, indices, ends = _build_user_ranges_auto(
         df,

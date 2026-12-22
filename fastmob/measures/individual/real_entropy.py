@@ -13,6 +13,7 @@ from fastmob.utils._common import (
     LOCATION_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
+    _as_arrow,
     _build_indexed_user_ranges,
     _extract_timestamp_arrow,
     _factorize_arrow_values,
@@ -112,7 +113,7 @@ def real_entropy(
     timestamps = _extract_timestamp_arrow(df, datetime_col)
     uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamps)
 
-    location_codes, _ = _factorize_arrow_values(df.get_column(location_id_col).to_arrow(), sort=False)
+    location_codes, _ = _factorize_arrow_values(_as_arrow(df.get_column(location_id_col)), sort=False)
     ordered_location_codes = pc.take(location_codes, indices)
     entropies = _real_entropy_users_rust(ordered_location_codes, ends, False)
 

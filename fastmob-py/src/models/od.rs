@@ -4,7 +4,10 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::utils::{arrow_values, as_f64_array, f64_results_into_arrow, u64_results_into_arrow};
+use crate::utils::{
+    arrow_values, as_complete_f64_array, as_f64_array, f64_results_into_arrow,
+    u64_results_into_arrow,
+};
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
@@ -86,8 +89,8 @@ pub fn model_gravity_flows_arrow<'py>(
 ) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
     let latitudes = as_f64_array(latitudes, "latitudes")?;
     let longitudes = as_f64_array(longitudes, "longitudes")?;
-    let relevances = as_f64_array(relevances, "relevances")?;
-    let tot_outflows = as_f64_array(tot_outflows, "tot_outflows")?;
+    let relevances = as_complete_f64_array(relevances, "relevances")?;
+    let tot_outflows = as_complete_f64_array(tot_outflows, "tot_outflows")?;
     let n = latitudes.len();
     let matrix = py
         .detach(|| {

@@ -716,48 +716,70 @@ class TestBuildPresortedUserEnds:
         assert ends.to_pylist() == [2, 4, 5]
 
 
-class TestFloatArrow:
-    """`_float_arrow` shares NumPy float buffers; NaN must stay a value, never become a null."""
+class TestAsArrow:
+    """`_as_arrow` keeps NaN a value, never a null, and shares NumPy float buffers."""
 
     def test_numpy_backed_pandas_shares_the_buffer_and_keeps_nan_as_a_value(self):
         import narwhals as nw
         import numpy as np
-        from fastmob.utils._common import _float_arrow
+        from fastmob.utils._common import _as_arrow
 
         values = np.array([1.0, np.nan, 3.0, np.inf])
         native = pd.DataFrame({"x": values})
         series = nw.from_native(native, eager_only=True).get_column("x")
 
-        out = _float_arrow(series)
+        out = _as_arrow(series)
 
         assert out.null_count == 0
         assert out.buffers()[1].address == native["x"].to_numpy().ctypes.data
         assert np.array_equal(out.to_numpy(), values, equal_nan=True)
 
-    def test_regular_conversion_turns_nan_into_null_so_the_helper_differs_on_purpose(self):
+    @pytest.mark.parametrize("dtype", ["float32", "float64"])
+    def test_nan_stays_a_value_where_the_backend_conversion_would_make_it_null(self, dtype):
         import narwhals as nw
         import numpy as np
-        from fastmob.utils._common import _float_arrow
+        from fastmob.utils._common import _as_arrow
 
-        series = nw.from_native(pd.DataFrame({"x": [1.0, np.nan]}), eager_only=True).get_column("x")
+        native = pd.Series(np.array([1.0, np.nan], dtype=dtype))
+        series = nw.from_native(native, series_only=True)
 
         assert series.to_arrow().null_count == 1
-        assert _float_arrow(series).null_count == 0
+        assert _as_arrow(series).null_count == 0
+        assert _as_arrow(native).null_count == 0
 
-    @pytest.mark.parametrize("backend", ["polars", "arrow_pandas", "float32"])
-    def test_other_inputs_keep_the_regular_conversion(self, backend):
+    @pytest.mark.parametrize("backend", ["polars", "arrow_pandas", "masked_pandas", "pyarrow"])
+    def test_nulls_stay_nulls(self, backend):
         import narwhals as nw
-        import numpy as np
         import pyarrow as pa
-        from fastmob.utils._common import _float_arrow
+        from fastmob.utils._common import _as_arrow
 
         if backend == "polars":
             pl = pytest.importorskip("polars", reason="Polars not installed")
             native = pl.DataFrame({"x": [1.0, None, 3.0]})
         elif backend == "arrow_pandas":
             native = pd.DataFrame({"x": pd.array([1.0, None, 3.0], dtype=pd.ArrowDtype(pa.float64()))})
+        elif backend == "masked_pandas":
+            native = pd.DataFrame({"x": pd.array([1.0, None, 3.0], dtype="Float64")})
         else:
-            native = pd.DataFrame({"x": np.array([1.0, np.nan, 3.0], dtype=np.float32)})
+            native = pa.table({"x": [1.0, None, 3.0]})
         series = nw.from_native(native, eager_only=True).get_column("x")
 
-        assert _float_arrow(series).to_pylist() == series.to_arrow().to_pylist()
+        assert _as_arrow(series).to_pylist() == [1.0, None, 3.0]
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+    def test_several_columns_keep_nan_as_a_value(self, backend):
+        import narwhals as nw
+        from fastmob.utils._common import _to_arrow_columns
+
+        data = {"x": [1.0, float("nan")], "y": [1, 2]}
+        if backend == "pandas":
+            native = pd.DataFrame(data)
+        elif backend == "polars":
+            native = pytest.importorskip("polars", reason="Polars not installed").DataFrame(data)
+        else:
+            native = pytest.importorskip("pyarrow").table(data)
+
+        columns = _to_arrow_columns(nw.from_native(native, eager_only=True), ["x", "y"])
+
+        assert columns["x"].null_count == 0
+        assert columns["y"].to_pylist() == [1, 2]

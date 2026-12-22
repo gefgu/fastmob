@@ -27,6 +27,7 @@ from fastmob._core import NextLocationModels
 from fastmob.utils._common import (
     LOCATION_CANDIDATES,
     UID_CANDIDATES,
+    _as_arrow,
     _build_indexed_user_ranges,
     _build_presorted_user_ends,
     _extract_timestamp_arrow,
@@ -169,7 +170,7 @@ class NextLocationPredictor:
             uid_col = _pick_existing_column(df.columns, UID_CANDIDATES)
 
         df = df.filter(~nw.col(location_col).is_null())
-        location_values = df.get_column(location_col).to_arrow()
+        location_values = _as_arrow(df.get_column(location_col))
         location_codes_arrow, representatives = _factorize_arrow_values(location_values, sort=False)
         code_to_label = dict(enumerate(pc.take(location_values, representatives).to_pylist()))
         location_codes = _uint32_series(df, location_codes_arrow)
@@ -184,7 +185,7 @@ class NextLocationPredictor:
 
             indices = pa.array(range(len(df)), type=pa.uint64())
 
-        codes_array = df.get_column("__location_code__").to_arrow()
+        codes_array = _as_arrow(df.get_column("__location_code__"))
 
         self._models = NextLocationModels(codes_array, indices, ends, self.order, self.backoff)
         self._uid_values = uid_values.to_pylist() if uid_values is not None else [None]

@@ -96,6 +96,8 @@ def jump_lengths_road(
     df = _prepare_trajectory(
         df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, sort=True, drop_nulls=True
     )
+    # Polars keeps NaN through drop_nulls; a fix without coordinates cannot be snapped.
+    df = df.filter(~nw.col(lat_col).is_nan(), ~nw.col(lng_col).is_nan())
 
     coords_pd = df.select([lat_col, lng_col]).to_pandas()
     node_idx = np.asarray(
@@ -188,6 +190,8 @@ def radius_of_gyration_road(
     df = df.drop_nulls(subset=[uid_col, lat_col, lng_col]).with_columns(
         nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64)
     )
+    # Polars keeps NaN through drop_nulls; a fix without coordinates cannot be snapped.
+    df = df.filter(~nw.col(lat_col).is_nan(), ~nw.col(lng_col).is_nan())
     if len(df) == 0:
         return nw.from_dict(
             {uid_col: [], "radius_of_gyration": []},

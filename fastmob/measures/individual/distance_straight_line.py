@@ -114,8 +114,8 @@ def distance_straight_line(
         nw.col(lng_col).cast(nw.Float64),
     )
 
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
     timestamps = _extract_timestamp_arrow(df, datetime_col)
     uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamps, coordinates=(lats_data, lngs_data))
     if indices is None:

@@ -8,7 +8,11 @@ from typing import Any
 import narwhals as nw
 import numpy as np
 
-from fastmob.utils._common import LNG_CANDIDATES, _pick_existing_column
+from fastmob.utils._common import (
+    LNG_CANDIDATES,
+    _as_arrow,
+    _pick_existing_column,
+)
 
 from .base import BaseDataFrame
 
@@ -22,18 +26,18 @@ class ModelLocations:
 
     @property
     def latitudes(self):
-        return self.frame.get_column(self.locations.center_lat_col).cast(nw.Float64).to_arrow()
+        return _as_arrow(self.frame.get_column(self.locations.center_lat_col).cast(nw.Float64))
 
     @property
     def longitudes(self):
-        return self.frame.get_column(self.locations.center_lng_col).cast(nw.Float64).to_arrow()
+        return _as_arrow(self.frame.get_column(self.locations.center_lng_col).cast(nw.Float64))
 
     def values(self, column: str, *, required: bool = True):
         if column not in self.frame.columns:
             if required:
                 raise ValueError(f"Locations is missing required model column {column!r}")
             return None
-        return self.frame.get_column(column).cast(nw.Float64).to_arrow()
+        return _as_arrow(self.frame.get_column(column).cast(nw.Float64))
 
     def location_ids(self):
         return self.frame.get_column(self.locations.location_id_col)
@@ -112,7 +116,7 @@ class Locations(BaseDataFrame):
                 if ids.null_count() > 0:
                     raise ValueError("Global Locations requires non-null location IDs")
                 for column in (center_lat_col, center_lng_col):
-                    values = np.asarray(nw_df.get_column(column).cast(nw.Float64).to_arrow(), dtype=float)
+                    values = np.asarray(_as_arrow(nw_df.get_column(column).cast(nw.Float64)), dtype=float)
                     if not np.isfinite(values).all():
                         raise ValueError(f"Global Locations requires finite {column!r} values")
 

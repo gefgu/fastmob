@@ -175,13 +175,13 @@ class Trips(BaseDataFrame):
             tripleg_offsets,
             flat_tripleg_ids,
         ) = trips_from_timeline(
-            timeline.get_column(uid_code_col).to_arrow(),
-            timeline.get_column("__kind_code__").to_arrow(),
-            timeline.get_column("activity").to_arrow(),
-            timeline.get_column("staypoint_id").to_arrow(),
-            timeline.get_column("tripleg_id").to_arrow(),
-            timeline.get_column("__started_at_us__").to_arrow(),
-            timeline.get_column("__finished_at_us__").to_arrow(),
+            _as_arrow(timeline.get_column(uid_code_col)),
+            _as_arrow(timeline.get_column("__kind_code__")),
+            _as_arrow(timeline.get_column("activity")),
+            _as_arrow(timeline.get_column("staypoint_id")),
+            _as_arrow(timeline.get_column("tripleg_id")),
+            _as_arrow(timeline.get_column("__started_at_us__")),
+            _as_arrow(timeline.get_column("__finished_at_us__")),
         )
 
         uid_codes_list = _values_to_list(out_uid_codes)

@@ -307,11 +307,11 @@ def _tripleg_lengths(
     )
 
     uid_codes, segment_ids, lengths_km = tripleg_lengths_attributed(
-        seg_with_flag.get_column(uid_code_col).to_arrow(),
-        seg_with_flag.get_column("segment_id").cast(nw.Int64).to_arrow(),
-        seg_with_flag.get_column("__is_stop__").to_arrow(),
-        seg_with_flag.get_column(lat_col).cast(nw.Float64).to_arrow(),
-        seg_with_flag.get_column(lng_col).cast(nw.Float64).to_arrow(),
+        _as_arrow(seg_with_flag.get_column(uid_code_col)),
+        _as_arrow(seg_with_flag.get_column("segment_id").cast(nw.Int64)),
+        _as_arrow(seg_with_flag.get_column("__is_stop__")),
+        _as_arrow(seg_with_flag.get_column(lat_col).cast(nw.Float64)),
+        _as_arrow(seg_with_flag.get_column(lng_col).cast(nw.Float64)),
     )
 
     return nw.from_dict(

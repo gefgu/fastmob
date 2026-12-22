@@ -9,6 +9,7 @@ import narwhals as nw
 from fastmob._core import privacy_assess_risk
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
+    _as_arrow,
     _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
@@ -164,11 +165,11 @@ def assess_risk(
         df,
         uid_col,
         timestamps,
-        coordinates=(df.get_column(lat_col).to_arrow(), df.get_column(lng_col).to_arrow()),
+        coordinates=(_as_arrow(df.get_column(lat_col)), _as_arrow(df.get_column(lng_col))),
     )
     result = privacy_assess_risk(
-        df.get_column(lat_col).to_arrow(),
-        df.get_column(lng_col).to_arrow(),
+        _as_arrow(df.get_column(lat_col)),
+        _as_arrow(df.get_column(lng_col)),
         ends,
         _target_indices(df, uid_col, uid_values, targets),
         attack,

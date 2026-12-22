@@ -57,10 +57,10 @@ def _mean_area_volume_native(
         nw.col(end_col).cast(nw.Datetime("us")),
     )
 
-    area_values = _arrow_array(nw_df.get_column(area_col).to_arrow())
-    user_values = _arrow_array(nw_df.get_column(user_id_col).to_arrow())
-    starts = _arrow_array(nw_df.get_column(start_col).to_arrow())
-    ends = _arrow_array(nw_df.get_column(end_col).to_arrow())
+    area_values = _arrow_array(_as_arrow(nw_df.get_column(area_col)))
+    user_values = _arrow_array(_as_arrow(nw_df.get_column(user_id_col)))
+    starts = _arrow_array(_as_arrow(nw_df.get_column(start_col)))
+    ends = _arrow_array(_as_arrow(nw_df.get_column(end_col)))
 
     area_codes, area_representatives = _factorize_arrow_values(area_values, sort=False)
     user_codes, _ = _factorize_arrow_values(user_values, sort=False)

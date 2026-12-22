@@ -5,8 +5,8 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_i32_values, arrow_i64_values, arrow_values, as_f64_array, as_i32_array, as_i64_array,
-    f64_results_into_arrow, i64_results_into_arrow,
+    arrow_i32_values, arrow_i64_values, arrow_values, as_complete_f64_array, as_f64_array,
+    as_i32_array, as_i64_array, f64_results_into_arrow, i64_results_into_arrow,
 };
 
 #[pyfunction]
@@ -144,7 +144,7 @@ pub fn model_sts_epr_simulate_agents_arrow<'py>(
 ) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
     let lats = as_f64_array(latitudes, "latitudes")?;
     let lngs = as_f64_array(longitudes, "longitudes")?;
-    let relevances = as_f64_array(relevances, "relevances")?;
+    let relevances = as_complete_f64_array(relevances, "relevances")?;
     let distances = as_f64_array(distances, "distances")?;
     let neighbor_starts = as_i64_array(neighbor_starts, "neighbor_starts")?;
     let neighbors = as_i64_array(neighbors, "neighbors")?;

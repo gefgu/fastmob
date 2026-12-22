@@ -107,6 +107,17 @@ pub fn as_nullable_u64_array(arr: PyArray, name: &str) -> PyResult<UInt64Array> 
         .ok_or_else(|| PyValueError::new_err(format!("expected uint64 Arrow array for {name}")))
 }
 
+/// `as_f64_array` for kernels that have no rule for a missing value: NaN is refused like null.
+pub fn as_complete_f64_array(arr: PyArray, name: &str) -> PyResult<PrimitiveArray<Float64Type>> {
+    let array = as_f64_array(arr, name)?;
+    if arrow_values(&array).iter().any(|value| value.is_nan()) {
+        return Err(PyValueError::new_err(format!(
+            "Arrow array for {name} must not contain NaN"
+        )));
+    }
+    Ok(array)
+}
+
 pub fn arrow_valid_rows(arrays: &[&Float64Array]) -> Option<Vec<bool>> {
     if arrays.iter().all(|a| a.null_count() == 0) {
         return None;

@@ -4,8 +4,8 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
-    arrow_i32_values, arrow_i64_values, arrow_values, as_f64_array, as_i32_array, as_i64_array,
-    f64_results_into_arrow, i64_results_into_arrow,
+    arrow_i32_values, arrow_i64_values, arrow_values, as_complete_f64_array, as_f64_array,
+    as_i32_array, as_i64_array, f64_results_into_arrow, i64_results_into_arrow,
 };
 
 #[pyfunction]
@@ -40,7 +40,7 @@ pub fn model_ditras_simulate_agents_arrow<'py>(
 ) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
     let lats = as_f64_array(latitudes, "latitudes")?;
     let lngs = as_f64_array(longitudes, "longitudes")?;
-    let rels = as_f64_array(relevances, "relevances")?;
+    let rels = as_complete_f64_array(relevances, "relevances")?;
     let timestamps = as_i64_array(diary_timestamps, "diary_timestamps")?;
     let locations = as_i32_array(diary_abs_locs, "diary_abs_locs")?;
     let starts = as_i64_array(diary_starts, "diary_starts")?;

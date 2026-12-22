@@ -139,7 +139,7 @@ def _paired_od_edges(df: nw.DataFrame, uid_col: str | None, drop_self_loops: boo
     """
     from fastmob._core import od_edge_counts_presorted
 
-    cells = df.get_column(_ORIGIN_COL).to_arrow()
+    cells = _as_arrow(df.get_column(_ORIGIN_COL))
     _, ends = _build_presorted_user_ends(df, uid_col)
     origins, destinations, counts = od_edge_counts_presorted(cells, ends, drop_self_loops)
     return _as_arrow(origins), _as_arrow(destinations), _as_arrow(counts)

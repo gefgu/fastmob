@@ -9,8 +9,8 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
     arrow_bool_values, arrow_i64_values, arrow_u8_values, arrow_u32_values, arrow_values,
-    as_bool_array, as_f64_array, as_i64_array, as_u8_array, as_u32_array, f64_results_into_arrow,
-    i64_results_into_arrow, u32_results_into_arrow,
+    as_bool_array, as_complete_f64_array, as_i64_array, as_u8_array, as_u32_array,
+    f64_results_into_arrow, i64_results_into_arrow, u32_results_into_arrow,
 };
 
 type TriplegLengthsPyResult = (Py<PyAny>, Py<PyAny>, Py<PyAny>);
@@ -60,8 +60,8 @@ pub fn tripleg_lengths_attributed(
     let uid_codes = as_u32_array(uid_codes, "uid_codes")?;
     let segment_ids = as_i64_array(segment_ids, "segment_ids")?;
     let is_stop = as_bool_array(is_stop, "is_stop")?;
-    let latitudes = as_f64_array(latitudes, "latitudes")?;
-    let longitudes = as_f64_array(longitudes, "longitudes")?;
+    let latitudes = as_complete_f64_array(latitudes, "latitudes")?;
+    let longitudes = as_complete_f64_array(longitudes, "longitudes")?;
     let is_stop_values = arrow_bool_values(&is_stop);
     let result: TriplegLengthsResult = py
         .detach(|| {

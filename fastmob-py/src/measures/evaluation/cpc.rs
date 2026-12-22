@@ -21,7 +21,8 @@ impl Weights {
     fn value(&self, index: usize) -> f64 {
         match self {
             Self::Values(values) => {
-                if values.is_valid(index) {
+                // A missing flow, null or NaN, counts as zero.
+                if values.is_valid(index) && !values.value(index).is_nan() {
                     values.value(index)
                 } else {
                     0.0

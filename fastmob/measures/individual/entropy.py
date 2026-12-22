@@ -13,6 +13,7 @@ from fastmob.utils._common import (
     LOCATION_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
+    _as_arrow,
     _build_presorted_user_ends,
     _factorize_arrow_values,
     _pick_existing_column,
@@ -105,7 +106,7 @@ def trajectory_entropy(
         df = df.filter(~nw.col(location_id_col).is_null())
 
     location_ids = (
-        _factorize_arrow_values(df.get_column(location_id_col).to_arrow(), sort=False)[0]
+        _factorize_arrow_values(_as_arrow(df.get_column(location_id_col)), sort=False)[0]
         if location_id_col
         else pa.array([], type=pa.uint64())
     )
@@ -195,7 +196,7 @@ def trajectory_predictability(
         df = df.filter(~nw.col(location_id_col).is_null())
 
     location_ids = (
-        _factorize_arrow_values(df.get_column(location_id_col).to_arrow(), sort=False)[0]
+        _factorize_arrow_values(_as_arrow(df.get_column(location_id_col)), sort=False)[0]
         if location_id_col
         else pa.array([], type=pa.uint64())
     )

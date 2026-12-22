@@ -147,12 +147,12 @@ class Tours(BaseDataFrame):
             journey_offsets,
             flat_journey,
         ) = tours_from_trips(
-            tl_nw.get_column(uid_code_col).to_arrow(),
-            tl_nw.get_column("trip_id").to_arrow(),
-            tl_nw.get_column("__started_at_us__").to_arrow(),
-            tl_nw.get_column("__finished_at_us__").to_arrow(),
-            tl_nw.get_column("__origin_location_id__").to_arrow(),
-            tl_nw.get_column("__destination_location_id__").to_arrow(),
+            _as_arrow(tl_nw.get_column(uid_code_col)),
+            _as_arrow(tl_nw.get_column("trip_id")),
+            _as_arrow(tl_nw.get_column("__started_at_us__")),
+            _as_arrow(tl_nw.get_column("__finished_at_us__")),
+            _as_arrow(tl_nw.get_column("__origin_location_id__")),
+            _as_arrow(tl_nw.get_column("__destination_location_id__")),
         )
 
         uid_codes_list = _values_to_list(out_uid_codes)

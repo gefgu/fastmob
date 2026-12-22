@@ -8,6 +8,7 @@ import pyarrow.compute as pc
 
 from fastmob import _core
 from fastmob.core import FlowDataFrame, Locations
+from fastmob.utils._common import _as_arrow
 
 RELEVANCE = "relevance"
 TOT_OUTFLOW = "tot_outflow"
@@ -175,7 +176,7 @@ class Radiation:
                 outflows,
                 "flows" if out_format == "flows" else "probabilities",
             )
-        ids_arrow = pa.array(prepared.location_ids().to_arrow())
+        ids_arrow = _as_arrow(prepared.location_ids())
         frame = nw.from_dict(
             {
                 "origin": pc.take(ids_arrow, pa.array(origins)),

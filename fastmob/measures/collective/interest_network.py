@@ -58,7 +58,7 @@ def interest_network(staypoints: Staypoints | Any, locations: Locations) -> Any:
         catalogue = catalogue.rename({location_id_col: "location_id"})
 
     memberships = frame.select([assigned.uid_col, "location_id"]).drop_nulls().unique()
-    catalogue_ids = pa.array(catalogue.get_column("location_id").to_arrow())
+    catalogue_ids = pa.array(_as_arrow(catalogue.get_column("location_id")))
     if len(memberships) == 0:
         return nw.from_arrow(
             pa.table(
@@ -71,8 +71,8 @@ def interest_network(staypoints: Staypoints | Any, locations: Locations) -> Any:
             backend=frame.implementation,
         ).to_native()
 
-    user_codes, _ = factorize_arrow(memberships.get_column(assigned.uid_col).to_arrow(), sort=False)
-    ranks = pc.index_in(pa.array(memberships.get_column("location_id").to_arrow()), value_set=catalogue_ids)
+    user_codes, _ = factorize_arrow(_as_arrow(memberships.get_column(assigned.uid_col)), sort=False)
+    ranks = pc.index_in(pa.array(_as_arrow(memberships.get_column("location_id"))), value_set=catalogue_ids)
     if ranks.null_count:
         raise ValueError("Staypoints contains location IDs absent from the global Locations catalogue")
     rank_values = pc.cast(ranks, pa.uint32())

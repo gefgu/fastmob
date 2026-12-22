@@ -123,8 +123,8 @@ def uncorrelated_entropy(
 
     uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col)
 
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
     entropies = _as_arrow(uncorrelated_entropy_indexed(lats_data, lngs_data, indices, ends, normalize))
 
     if uid_col is None:

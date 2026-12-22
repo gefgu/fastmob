@@ -115,8 +115,8 @@ def random_entropy(
     n_locs = _narwhals_safe_value(
         _as_arrow(
             number_of_locations_indexed(
-                df.get_column(lat_col).to_arrow(),
-                df.get_column(lng_col).to_arrow(),
+                _as_arrow(df.get_column(lat_col)),
+                _as_arrow(df.get_column(lng_col)),
                 indices,
                 ends,
             )

@@ -3,6 +3,8 @@ from __future__ import annotations
 import narwhals as nw
 import pyarrow as pa
 
+from fastmob.utils._common import _as_arrow
+
 
 def snap_locations_to_graph(
     tessellation_df,
@@ -43,13 +45,13 @@ def snap_locations_to_graph(
     from fastmob._core import nearest_nodes_arrow
 
     nearest_row, _distance_m = nearest_nodes_arrow(
-        tess.get_column(lat_col).to_arrow(),
-        tess.get_column(lng_col).to_arrow(),
-        nodes.get_column("lat").to_arrow(),
-        nodes.get_column("lng").to_arrow(),
+        _as_arrow(tess.get_column(lat_col)),
+        _as_arrow(tess.get_column(lng_col)),
+        _as_arrow(nodes.get_column("lat")),
+        _as_arrow(nodes.get_column("lng")),
         max_distance_m,
     )
-    node_ids = nodes.get_column("node_idx").to_arrow()
+    node_ids = _as_arrow(nodes.get_column("node_idx"))
     # Rust returns positions into `nodes`; node_idx need not be row order.
     return pa.array(
         [node_ids[row].as_py() if row >= 0 else -1 for row in nearest_row.to_pylist()],

@@ -6,6 +6,8 @@ from typing import Any
 
 import narwhals as nw
 
+from fastmob.utils._common import _as_arrow
+
 try:
     from fastmob._core import stvd_emd as _stvd_emd
 except ImportError:  # Built without the optional SIMD/wass backend.
@@ -36,7 +38,7 @@ def _route_and_call(
     if _stvd_emd is None:
         raise ImportError("stvd_emd requires fastmob to be built with the optional stvd-emd feature")
 
-    args = [x.to_arrow() for x in (*arrays_a, *arrays_b)]
+    args = [_as_arrow(x) for x in (*arrays_a, *arrays_b)]
     return _stvd_emd(*args, alpha, cyclical_period, reg, max_iter, tol)
 
 

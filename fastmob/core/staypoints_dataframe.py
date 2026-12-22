@@ -18,6 +18,7 @@ from fastmob.utils._common import (
     LNG_CANDIDATES,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
+    _as_arrow,
     _detect_required_column,
     _pick_existing_column,
 )
@@ -316,7 +317,7 @@ class Staypoints(BaseDataFrame):
 
         nwc = nw.from_native(self.df, eager_only=True)
         cells = latlng_to_h3_arrow(
-            nwc.get_column(self.lat_col).to_arrow(), nwc.get_column(self.lng_col).to_arrow(), h3_resolution
+            _as_arrow(nwc.get_column(self.lat_col)), _as_arrow(nwc.get_column(self.lng_col)), h3_resolution
         )
         center_lats, center_lngs = h3_to_latlng_arrow(cells)
         arrow = nw.from_arrow(

@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
+from fastmob.utils._common import _as_arrow
 
 DATETIME = "datetime"
 UID = "uid"
@@ -120,9 +121,9 @@ class MarkovDiaryGenerator:
         if missing:
             raise ValueError(f"trajectory is missing required columns: {missing}")
 
-        uid_values = frame.get_column(UID).cast(nw.String).to_arrow()
-        location_values = frame.get_column(lid).cast(nw.String).to_arrow()
-        timestamps = frame.get_column(DATETIME).cast(nw.Datetime("ns")).to_arrow()
+        uid_values = _as_arrow(frame.get_column(UID).cast(nw.String))
+        location_values = _as_arrow(frame.get_column(lid).cast(nw.String))
+        timestamps = _as_arrow(frame.get_column(DATETIME).cast(nw.Datetime("ns")))
         if uid_values.null_count:
             raise ValueError(f"trajectory column {UID!r} must not contain null values")
         if timestamps.null_count:

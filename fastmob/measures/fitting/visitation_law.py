@@ -72,8 +72,8 @@ def _h3_centered_staypoints(
 ) -> nw.DataFrame:
     """Assign H3 cells and replace coordinates with each cell's fixed center."""
     cells, center_lats, center_lngs = latlng_to_h3_centered_arrow(
-        df.get_column(lat_col).to_arrow(),
-        df.get_column(lng_col).to_arrow(),
+        _as_arrow(df.get_column(lat_col)),
+        _as_arrow(df.get_column(lng_col)),
         h3_resolution,
     )
     return df.with_columns(
@@ -194,7 +194,7 @@ def _prepare_visitation_law_data(
     # per-group Python path at this dataframe's scale (see
     # narwhals-dev.github.io/narwhals/concepts/improve_group_by_operation).
     # Aggregating in Rust sidesteps that backend-dependent fallback entirely.
-    user_id_values = pa.array(staypoints_by_cell.get_column(user_id_col).to_arrow())
+    user_id_values = pa.array(_as_arrow(staypoints_by_cell.get_column(user_id_col)))
     user_codes, user_representatives = _factorize_arrow_values(user_id_values, sort=False)
     user_labels_by_code = pc.take(user_id_values, user_representatives)
     timestamps_ms = _extract_timestamps(staypoints_by_cell, timestamp_col)
@@ -203,10 +203,10 @@ def _prepare_visitation_law_data(
         _as_arrow(values)
         for values in aggregate_visitation_cells_arrow(
             user_codes,
-            staypoints_by_cell.get_column(_H3_CELL_COL).to_arrow(),
-            timestamps_ms.to_arrow(),
-            staypoints_by_cell.get_column(lat_col).to_arrow(),
-            staypoints_by_cell.get_column(lng_col).to_arrow(),
+            _as_arrow(staypoints_by_cell.get_column(_H3_CELL_COL)),
+            _as_arrow(timestamps_ms),
+            _as_arrow(staypoints_by_cell.get_column(lat_col)),
+            _as_arrow(staypoints_by_cell.get_column(lng_col)),
         )
     )
     counts = nw.from_arrow(
@@ -237,10 +237,10 @@ def _prepare_visitation_law_data(
         return _empty_visitation_law_data(df, user_id_col)
 
     r_km = visitation_distances(
-        merged.get_column("home_lat").to_arrow(),
-        merged.get_column("home_lng").to_arrow(),
-        merged.get_column("loc_lat").to_arrow(),
-        merged.get_column("loc_lng").to_arrow(),
+        _as_arrow(merged.get_column("home_lat")),
+        _as_arrow(merged.get_column("home_lng")),
+        _as_arrow(merged.get_column("loc_lat")),
+        _as_arrow(merged.get_column("loc_lng")),
     )
     return (
         merged.with_columns(nw.new_series("r_km", r_km, backend=df.implementation))
@@ -295,15 +295,15 @@ def _bin_visitation_law(
     # already-factorized UInt32 array, so passing these codes instead of raw
     # `user_id_col` values avoids factorizing the same column a second time.
     user_id_values = (
-        df.get_column(_USER_CODE_COL).to_arrow()
+        _as_arrow(df.get_column(_USER_CODE_COL))
         if _USER_CODE_COL in df.columns
-        else df.get_column(user_id_col).to_arrow()
+        else _as_arrow(df.get_column(user_id_col))
     )
     rf_values, rho_values = bin_visitation_law_arrow(
         user_id_values,
-        df.get_column(h3_cell_col).to_arrow(),
-        df.get_column("r_km").to_arrow(),
-        df.get_column("f").to_arrow(),
+        _as_arrow(df.get_column(h3_cell_col)),
+        _as_arrow(df.get_column("r_km")),
+        _as_arrow(df.get_column("f")),
         n_bins,
         distance_bin_width_km,
     )

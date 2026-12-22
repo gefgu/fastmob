@@ -7,8 +7,9 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray;
 
 use crate::utils::{
-    arrow_i64_values, arrow_values, as_f64_array, as_i64_array, bool_results_into_arrow,
-    f64_results_into_arrow, i64_results_into_arrow, u64_results_into_arrow,
+    arrow_i64_values, arrow_values, as_complete_f64_array, as_f64_array, as_i64_array,
+    bool_results_into_arrow, f64_results_into_arrow, i64_results_into_arrow,
+    u64_results_into_arrow,
 };
 
 fn usize_values(values: &[i64], name: &str) -> PyResult<Vec<usize>> {
@@ -51,9 +52,9 @@ impl RoadNetworkHandle {
         let edge_from = as_i64_array(edge_from, "edge_from")?;
         let edge_to = as_i64_array(edge_to, "edge_to")?;
         let edge_weight_ds = as_i64_array(edge_weight_ds, "edge_weight_ds")?;
-        let edge_length_m = as_f64_array(edge_length_m, "edge_length_m")?;
-        let node_lat = as_f64_array(node_lat, "node_lat")?;
-        let node_lng = as_f64_array(node_lng, "node_lng")?;
+        let edge_length_m = as_complete_f64_array(edge_length_m, "edge_length_m")?;
+        let node_lat = as_complete_f64_array(node_lat, "node_lat")?;
+        let node_lng = as_complete_f64_array(node_lng, "node_lng")?;
         validate_equal_lengths(edge_from.len(), edge_to.len(), "edge_from and edge_to")?;
         validate_equal_lengths(edge_from.len(), edge_weight_ds.len(), "edge arrays")?;
         validate_equal_lengths(edge_from.len(), edge_length_m.len(), "edge arrays")?;

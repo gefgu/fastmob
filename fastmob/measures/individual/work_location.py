@@ -77,9 +77,9 @@ def work_location(
         return _to_native(values, df)
 
     work, work_hours = _extract_hours(work, datetime_col)
-    lats = work.get_column(lat_col).to_arrow()
-    lngs = work.get_column(lng_col).to_arrow()
-    hours = work_hours.to_arrow()
+    lats = _as_arrow(work.get_column(lat_col))
+    lngs = _as_arrow(work.get_column(lng_col))
+    hours = _as_arrow(work_hours)
     # Reuse the Rust time-window mode finder with a non-wrapping daytime
     # interval. All rows are already weekday/daytime, so this also gives the
     # expected deterministic tie-breaking and Arrow fast path.

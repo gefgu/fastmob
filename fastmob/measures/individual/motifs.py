@@ -70,15 +70,9 @@ def _encode_locations(df: nw.DataFrame, column: str) -> Any:
     import pyarrow.compute as pc
 
     series = df.get_column(column)
-    dtype = df.schema[column]
-    if dtype.is_integer() and series.null_count() == 0:
-        values = series.to_arrow()
-        if isinstance(values, pa.ChunkedArray):
-            values = values.combine_chunks()
+    values = _as_arrow(series)
+    if df.schema[column].is_integer() and series.null_count() == 0:
         return pc.cast(values, pa.uint32(), safe=False)
-    values = series.to_arrow()
-    if isinstance(values, pa.ChunkedArray):
-        values = values.combine_chunks()
     codes, _ = _factorize_arrow_values(values, sort=False)
     return codes
 
@@ -98,8 +92,8 @@ def _encode_locations_pair(visits_series: nw.Series, locations_series: nw.Series
     import pyarrow as pa
     import pyarrow.compute as pc
 
-    visits_values = _arrow_array(visits_series)
-    locations_values = _arrow_array(locations_series)
+    visits_values = _as_arrow(visits_series)
+    locations_values = _as_arrow(locations_series)
     if dtype.is_integer() and visits_series.null_count() == 0 and locations_series.null_count() == 0:
         return (
             pc.cast(visits_values, pa.uint32(), safe=False),
@@ -113,14 +107,6 @@ def _encode_locations_pair(visits_series: nw.Series, locations_series: nw.Series
     combined = pa.concat_arrays([visits_values, locations_values])
     codes, _ = _factorize_arrow_values(combined, sort=False)
     return codes.slice(0, n_visits), codes.slice(n_visits, n_locations)
-
-
-def _arrow_array(series: nw.Series) -> Any:
-    """Return one contiguous Arrow array for a motif input column."""
-    import pyarrow as pa
-
-    values = series.to_arrow()
-    return values.combine_chunks() if isinstance(values, pa.ChunkedArray) else values
 
 
 def daily_motifs(
@@ -169,16 +155,16 @@ def daily_motifs(
     purpose_series = df.get_column(purpose_col)
     purpose_source = purpose_series.to_native()
     if not hasattr(purpose_source, "__arrow_c_stream__"):
-        purpose_source = pa.chunked_array([_arrow_array(purpose_series)])
+        purpose_source = pa.chunked_array([_as_arrow(purpose_series)])
     raw_purpose_codes, home_purpose_code, _unmatched_purpose_code = _core.encode_motif_purposes(purpose_source)
     purpose_codes = pa.array(_as_arrow(raw_purpose_codes))
 
-    start_timestamps = _arrow_array(df.get_column(datetime_col))
-    end_timestamps = _arrow_array(df.get_column(end_datetime_col))
+    start_timestamps = _as_arrow(df.get_column(datetime_col))
+    end_timestamps = _as_arrow(df.get_column(end_datetime_col))
     durations = None
     if duration_col is not None:
         duration_series = df.get_column(duration_col).cast(nw.Float64).fill_null(0.0)
-        durations = _arrow_array(duration_series)
+        durations = _as_arrow(duration_series)
 
     if indices is None:
         raw_users, raw_dates, raw_motifs = _core.daily_motifs_presorted(
@@ -303,24 +289,24 @@ def daily_motifs_from_staypoints(
     purpose_series = loc_nw.get_column("purpose").cast(nw.String).str.to_uppercase()
     purpose_source = purpose_series.to_native()
     if not hasattr(purpose_source, "__arrow_c_stream__"):
-        purpose_source = pa.chunked_array([_arrow_array(purpose_series)])
+        purpose_source = pa.chunked_array([_as_arrow(purpose_series)])
     raw_lookup_purpose_codes, home_purpose_code, unmatched_purpose_code = _core.encode_motif_purposes(purpose_source)
     lookup_purpose_codes = pa.array(_as_arrow(raw_lookup_purpose_codes))
 
-    loc_uid_values = pa.array(loc_nw.get_column(uid_col).to_arrow())
+    loc_uid_values = pa.array(_as_arrow(loc_nw.get_column(uid_col)))
     matched_user_idx = pc.index_in(loc_uid_values, value_set=uid_labels)
     keep_mask = pc.is_valid(matched_user_idx)
     lookup_user_idx = pc.cast(pc.filter(matched_user_idx, keep_mask), pa.uint32())
     lookup_location_code = pc.filter(lookup_location_codes, keep_mask)
     lookup_purpose_code = pc.filter(lookup_purpose_codes, keep_mask)
 
-    start_timestamps = _arrow_array(sp_nw.get_column(started_at_col))
-    end_timestamps = _arrow_array(sp_nw.get_column(finished_at_col))
+    start_timestamps = _as_arrow(sp_nw.get_column(started_at_col))
+    end_timestamps = _as_arrow(sp_nw.get_column(finished_at_col))
     durations = None
     duration_col = _pick_existing_column(sp_nw.columns, DURATION_CANDIDATES)
     if duration_col is not None:
         duration_series = sp_nw.get_column(duration_col).cast(nw.Float64).fill_null(0.0)
-        durations = _arrow_array(duration_series)
+        durations = _as_arrow(duration_series)
 
     if indices is None:
         raw_users, raw_dates, raw_motifs = _core.daily_motifs_presorted_joined(

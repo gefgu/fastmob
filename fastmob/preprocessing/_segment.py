@@ -26,7 +26,6 @@ from fastmob.utils._common import (
     _extract_timestamp_arrow,
     _extract_timestamps,
     _factorize_arrow_values,
-    _float_arrow,
     _uint32_series,
 )
 
@@ -325,8 +324,8 @@ def _segment_dataframe(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
-    lats_data = _float_arrow(df.get_column(lat_col))
-    lngs_data = _float_arrow(df.get_column(lng_col))
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
     timestamps = _combine_chunks(_extract_timestamp_arrow(df, datetime_col))
     timestamp_array = timestamps
     if (

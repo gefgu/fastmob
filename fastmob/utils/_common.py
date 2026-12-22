@@ -116,13 +116,45 @@ def _backend_values(series: nw.Series) -> Any:
 
 
 def _as_arrow(values: Any) -> pa.Array | pa.ChunkedArray:
-    """Return a concrete Arrow array from a Narwhals, pyo3-arrow, or Arrow value.
+    """Return a concrete Arrow array from a Narwhals, pandas, pyo3-arrow, NumPy or Arrow value.
 
-    This is the only conversion used at Python/Rust boundaries.  It deliberately
-    accepts pandas-backed Narwhals series too: the project uses Arrow buffers
-    consistently for kernel inputs, regardless of the caller's dataframe
-    backend.
+    This is the one conversion used at Python/Rust boundaries. NaN stays a NaN value: it is never turned into an
+    Arrow null, so a consumer that treats NaN as missing has to test for it itself. Steps:
+
+    1. A NumPy-backed pandas float series (Narwhals or native) is wrapped around its own buffer, without a copy.
+       ``Series.to_arrow()`` would go through ``pa.Array.from_pandas``, which scans every value and turns NaN into
+       null (about 40 ms per 24M rows).
+    2. Any other value goes through its ``to_arrow``/``to_pyarrow`` method, or through `pa.array`.
+    3. A chunked series is combined into one chunk, since kernels read one contiguous buffer.
+
+    Parameters
+    ----------
+    values : Any
+        A series of any Narwhals backend, a native pandas series, a kernel result, or anything `pa.array` accepts.
+
+    Returns
+    -------
+    pyarrow.Array or pyarrow.ChunkedArray
+        The values in Arrow form. Only a ``ChunkedArray`` passed in as such stays chunked.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> series = nw.from_native(pd.Series([1.0, float("nan")]), series_only=True)
+    >>> _as_arrow(series).null_count
+    0
     """
+    if not isinstance(values, nw.Series) and nw.dependencies.is_pandas_series(values):
+        values = nw.from_native(values, series_only=True)
+    if isinstance(values, nw.Series):
+        if values.implementation is nw.Implementation.PANDAS:
+            native = values.to_native()
+            if isinstance(native.dtype, np.dtype) and native.dtype.kind == "f":
+                # The buffer is shared with pandas and kernels run without the GIL, so another thread must not
+                # mutate the column while one is running.
+                return pa.array(native.to_numpy())
+        array = values.to_arrow()
+        return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
     if hasattr(values, "to_arrow"):
         values = values.to_arrow()
     if hasattr(values, "to_pyarrow"):
@@ -132,31 +164,21 @@ def _as_arrow(values: Any) -> pa.Array | pa.ChunkedArray:
     return pa.array(values)
 
 
-def _float_arrow(series: nw.Series) -> pa.Array | pa.ChunkedArray:
-    """Return a float column as Arrow, sharing the buffer of NumPy-backed pandas instead of copying it.
-
-    `Series.to_arrow()` goes through ``pa.Array.from_pandas``, which scans every value and turns NaN into null
-    (about 40 ms per 24M rows). Here NaN stays a plain value, so callers must run a finiteness check, such as
-    ``coordinates_all_finite`` inside `_build_user_ranges_auto`, before handing the result to a kernel that
-    assumes finite input. Every other backend keeps the regular conversion.
-
-    TODO: merge this into `_as_arrow` once every caller can handle NaN arriving as a value instead of a null.
-    """
-    if series.implementation is nw.Implementation.PANDAS:
-        native = series.to_native()
-        if native.dtype == np.float64:
-            # Read-only sharing of pandas' buffer: the kernels run without the GIL, so another thread must not
-            # mutate the column while a segmentation is running.
-            return pa.array(native.to_numpy())
-    array = series.to_arrow()
-    return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
+def _present_mask(array: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
+    """True where a value is neither null nor NaN, for consumers that treat both as missing."""
+    valid = pc.is_valid(array)
+    return pc.and_kleene(valid, pc.invert(pc.is_nan(array))) if pa.types.is_floating(array.type) else valid
 
 
 def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, Any]:
-    """Materialize several dataframe columns through one Arrow table conversion."""
+    """Return several columns as Arrow arrays, keeping NaN a value as `_as_arrow` does."""
     names = list(dict.fromkeys(name for name in columns if name is not None))
     if not names:
         return {}
+    if not _is_arrow_backed(df):
+        # A table conversion of a pandas frame would turn NaN into null.
+        return {name: _as_arrow(df.get_column(name)) for name in names}
+    # One table conversion, so polars rechunks the columns concurrently.
     table = df.select(names).to_arrow()
     return {name: table.column(name).combine_chunks() for name in names}
 
@@ -273,7 +295,7 @@ def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[Any, Any]:
 def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
     """Factorize Arrow-compatible columns with one shared codebook.
 
-    Nulls retain their validity bitmap so callers can pass the resulting codes
+    A null or NaN value gets a null code, so callers can pass the resulting codes
     directly to a kernel that skips missing values.
     """
     arrays = []
@@ -287,7 +309,7 @@ def _joint_factorize_arrow_values(*values: Any) -> tuple[pa.Array, ...]:
     results = []
     for array in arrays:
         encoded = codes.slice(offset, len(array))
-        results.append(pc.if_else(pc.is_valid(array), encoded, pa.scalar(None, type=pa.uint32())))
+        results.append(pc.if_else(_present_mask(array), encoded, pa.scalar(None, type=pa.uint32())))
         offset += len(array)
     return tuple(results)
 
@@ -355,10 +377,10 @@ def _extract_timestamp_arrow(df: nw.DataFrame, datetime_col: str) -> pa.Array | 
     if not isinstance(df.schema[datetime_col], nw.Datetime):
         df = _with_datetime_column(df, datetime_col)
     try:
-        return _as_arrow(df.get_column(datetime_col).to_arrow())
+        return _as_arrow(df.get_column(datetime_col))
     except (TypeError, pa.ArrowInvalid, pa.ArrowNotImplementedError):
         normalized = _with_datetime_column(df, datetime_col)
-        return _as_arrow(normalized.get_column(datetime_col).to_arrow())
+        return _as_arrow(normalized.get_column(datetime_col))
 
 
 def _timestamps_ms_to_datetime_ns(values: Any) -> np.ndarray:
@@ -427,7 +449,7 @@ def _build_indexed_user_ranges(
         return None, pa.array(_as_arrow(raw_indices)), pa.array(_as_arrow(raw_ends))
 
     if uid_values is None:
-        uid_values = pa.array(df.get_column(uid_col).to_arrow())
+        uid_values = _as_arrow(df.get_column(uid_col))
     codes, representatives = _factorize_arrow_values(uid_values, sort=False)
     timer.checkpoint("user_id_factorization")
     if timestamps is None:
@@ -509,9 +531,7 @@ def _build_user_ranges_auto(
 
     # Materialized once and shared with whichever path wins, so guessing wrong
     # does not convert the uid column twice.
-    uid_values = (
-        pa.array(_as_arrow(uid_values)) if uid_values is not None else pa.array(df.get_column(uid_col).to_arrow())
-    )
+    uid_values = pa.array(_as_arrow(uid_values)) if uid_values is not None else _as_arrow(df.get_column(uid_col))
     labels, ends, grouped = _presorted_user_ends_and_grouped(df, uid_col, uid_values, check_grouped=True)
     if grouped is None:
         grouped = len(pc.unique(labels)) == len(labels)
@@ -807,7 +827,7 @@ def _presorted_user_ends_and_grouped(
         return None, pa.array([] if n == 0 else [n], type=pa.uint64()), None
 
     if uid_values is None:
-        uid_values = pa.array(df.get_column(uid_col).to_arrow())
+        uid_values = _as_arrow(df.get_column(uid_col))
     if n == 0:
         return uid_values.slice(0, 0), pa.array([], type=pa.uint64()), None
 

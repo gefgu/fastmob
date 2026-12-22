@@ -4,7 +4,11 @@ from typing import Any, Callable
 
 from fastmob._core import DistanceConfig
 from fastmob._core import trajectory_distance as _trajectory_distance_kernel
-from fastmob.utils._common import _prepare_trajectory, _trajectory_input
+from fastmob.utils._common import (
+    _as_arrow,
+    _prepare_trajectory,
+    _trajectory_input,
+)
 
 
 def _prepare_dtw(**_: Any) -> tuple[str, dict]:
@@ -191,10 +195,10 @@ def trajectory_distance(
         uid_col=uid_col_b,
     )
 
-    lats_a = df_a.get_column(lat_a).to_arrow()
-    lngs_a = df_a.get_column(lng_a).to_arrow()
-    lats_b = df_b.get_column(lat_b).to_arrow()
-    lngs_b = df_b.get_column(lng_b).to_arrow()
+    lats_a = _as_arrow(df_a.get_column(lat_a))
+    lngs_a = _as_arrow(df_a.get_column(lng_a))
+    lats_b = _as_arrow(df_b.get_column(lat_b))
+    lngs_b = _as_arrow(df_b.get_column(lng_b))
 
     config = DistanceConfig(method=method_name, **params)
     return float(_trajectory_distance_kernel(lats_a, lngs_a, lats_b, lngs_b, config))

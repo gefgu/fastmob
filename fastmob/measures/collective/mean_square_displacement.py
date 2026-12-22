@@ -8,6 +8,7 @@ import narwhals as nw
 from fastmob._core import mean_square_displacement_indexed
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
+    _as_arrow,
     _backend_values,
     _build_indexed_user_ranges,
     _detect_trajectory_columns,
@@ -128,6 +129,6 @@ def mean_square_displacement(
     timestamps_data = _backend_values(timestamps)
     _uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamp_arrow)
 
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
     return mean_square_displacement_indexed(lats_data, lngs_data, timestamps_data, indices, ends, delta_s)
