@@ -103,6 +103,7 @@ TRAJECTORY_CALLS = {
     "trajectory_to_trips": preprocessing.trajectory_to_trips,
     "location_sequence_risk": lambda t: privacy.location_sequence_risk(t, 2, h3_resolution=8),
     "location_time_risk": lambda t: privacy.location_time_risk(t, 2, h3_resolution=8),
+    "home_work_risk": lambda t: privacy.home_work_risk(t, h3_resolution=8),
     "next_location": lambda t: (
         models.NextLocationPredictor().fit(t, location_col="location_id", started_at_col="datetime").predict()
     ),

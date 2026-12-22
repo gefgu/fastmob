@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ._engine import assess_risk
+from ._home_work import home_work_table
 
 if TYPE_CHECKING:
     from collections.abc import Hashable
@@ -362,6 +363,7 @@ def home_work_risk(
     *,
     targets: list[Hashable] | IntoDataFrame | None = None,
     force_instances: bool = False,
+    datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
@@ -369,16 +371,23 @@ def home_work_risk(
     locations: Locations | None = None,
     location_id_col: str = "location_id",
 ) -> IntoDataFrame:
-    """Assess re-identification risk from two places of each person, the least visited ones (despite the name).
+    """Assess re-identification risk from a person's home and work places.
 
-    The attacker knows the two places a person visited **least** often (one if they only visited one), and looks for
-    the users whose two least visited places include them. Places with equal counts are ordered by the latitude,
-    then longitude, of their H3 cell centre.
+    The attacker knows each person's home and work, and looks for the users with the same home **and** the same work:
+    a user who sleeps where another works and works where the other sleeps is not a match.
 
-    The name suggests the two most visited places (home and work), but this is what the attack of scikit-mobility
-    computes, and it is kept so that the results match.
+    Home and work are detected as `fastmob.measures.individual.home_location` and
+    `fastmob.measures.individual.work_location` do, over places (H3 cells or your own locations) instead of raw
+    coordinates: home is the most visited place between 22:00 and 07:00, work the most visited place between 08:00
+    and 18:00 from Monday to Friday, both in local clock time. A person without datetimes, or without a record in
+    either window, gets their two most visited places instead, the first as home and the second as work. Places with
+    equal counts are ordered by the latitude, then longitude, of their H3 cell centre. A person with only one place
+    has it as both home and work.
 
     The risk is relative to the other users in ``traj``: with few users almost any knowledge identifies a person.
+
+    This is not the home-work attack of scikit-mobility, which takes the two least visited places of each person and
+    ignores their order.
 
     Parameters
     ----------
@@ -389,7 +398,10 @@ def home_work_risk(
         Users to assess, as a list of ids or a dataframe with the user column; None assesses every user. Every user
         of ``traj`` can still be confused with them.
     force_instances : bool, optional
-        Return every knowledge instance instead of one risk per user. Default False.
+        Return the two places the attacker knows about each person instead of one risk per user. Default False.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None. Without one every person gets their two most visited places. A row
+        with a null datetime is dropped with a warning, unless none of that person's rows has a datetime.
     lat_col : str, optional
         Latitude column; auto-detected when None.
     lng_col : str, optional
@@ -409,26 +421,38 @@ def home_work_risk(
     -------
     DataFrame
         By default one row per user, sorted by user, with the user column (``uid`` if there is none) and ``risk``: 1
-        divided by the fewest users compatible with anything the attacker can know about them.
-        With ``force_instances=True``, one row per element of every knowledge instance: the latitude and longitude
-        columns (centre of the place's H3 cell), the user column, ``instance``, ``instance_elem`` and ``prob``.
+        divided by the number of users with the same home and work.
+        With ``force_instances=True``, two rows per user: the latitude and longitude columns (centre of the place's
+        H3 cell), the user column, ``instance`` (always 1), ``instance_elem`` (1 for home, 2 for work) and ``prob``
+        (the risk).
         Users without a row that has coordinates are left out. The dataframe type is the input's.
+
+    Raises
+    ------
+    ValueError
+        For an out-of-range resolution, or a column, location id or catalogue that cannot be used.
 
     Examples
     --------
     >>> import pandas as pd
     >>> from fastmob.privacy import home_work_risk
-    >>> visits = {"a": [0.0] * 3 + [1.0] * 2 + [2.0], "b": [1.0] * 2 + [2.0], "c": [0.0] * 3 + [1.0] * 2}
-    >>> traj = pd.DataFrame([(u, lat, 0.0) for u, lats in visits.items() for lat in lats], columns=["uid", "lat", "lng"])
-    >>> home_work_risk(traj)["risk"].tolist()  # "a" shares its two rarest places with "b", not with "c"
+    >>> night, day = "2024-01-08 02:00", "2024-01-08 10:00"
+    >>> traj = pd.DataFrame(
+    ...     {
+    ...         "uid": ["a", "a", "b", "b", "c", "c"],
+    ...         "datetime": pd.to_datetime([night, day] * 3),
+    ...         "lat": [0.0, 1.0, 0.0, 1.0, 1.0, 0.0],
+    ...         "lng": [0.0] * 6,
+    ...     }
+    ... )
+    >>> home_work_risk(traj)["risk"].tolist()  # "c" lives where "a" and "b" work
     [0.5, 0.5, 1.0]
     """
-    return assess_risk(
+    return home_work_table(
         traj,
-        1,
-        attack="home_work",
         targets=targets,
         force_instances=force_instances,
+        datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,

@@ -187,14 +187,6 @@ PRIVACY_ATTACK_CASES: tuple[tuple[str, type, dict[str, object], dict[str, object
         {"knowledge_length": 3},
         {"targets": [1, 2], "force_instances": True},
     ),
-    ("home_work", skmob_privacy_attacks.HomeWorkAttack, {}, {}),
-    ("home_work_targets", skmob_privacy_attacks.HomeWorkAttack, {}, {"targets": [1, 2]}),
-    (
-        "home_work_force_instances",
-        skmob_privacy_attacks.HomeWorkAttack,
-        {},
-        {"targets": [1, 2], "force_instances": True},
-    ),
 )
 
 

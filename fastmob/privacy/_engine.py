@@ -1,6 +1,6 @@
-"""The code path behind every privacy risk measure.
+"""The code path behind the privacy risk measures that know a number of places.
 
-Each public function in `fastmob.privacy` only names its attack and calls `assess_risk`, which prepares the columns,
+Each of those public functions in `fastmob.privacy` only names its attack and calls `assess_risk`, which prepares the columns,
 runs the Rust kernel ``privacy_assess_risk`` and builds the result with `_risk_table` or `_instance_table`.
 """
 
@@ -37,9 +37,7 @@ if TYPE_CHECKING:
     from fastmob.core.locations_dataframe import Locations
     from fastmob.utils._common import ColumnLike
 
-AttackName = Literal[
-    "location", "sequence", "time", "unique_location", "frequency", "probability", "proportion", "home_work"
-]
+AttackName = Literal["location", "sequence", "time", "unique_location", "frequency", "probability", "proportion"]
 
 # Row index the kernel gives to an element that stands for a place rather than for one input row.
 _NO_ROW = (1 << 64) - 1
@@ -143,6 +141,24 @@ def _stand_in_cells(df: nw.DataFrame, location_id_col: str, locations: Locations
     return pc.fill_null(pc.take(cells, rows), pa.scalar(2**64 - 1, type=pa.uint64()))
 
 
+def _check_h3_resolution(h3_resolution: int) -> None:
+    """Raise a ValueError unless ``h3_resolution`` is an integer from 0 to 15."""
+    if isinstance(h3_resolution, bool) or not isinstance(h3_resolution, int) or not 0 <= h3_resolution <= 15:
+        raise ValueError("h3_resolution must be an integer between 0 and 15")
+
+
+def _location_cells(df: nw.DataFrame, locations: Locations, location_id_col: str, force_instances: bool) -> pa.Array:
+    """Check an external catalogue and the ids of ``df``, and return the `_stand_in_cells` of its rows."""
+    if locations.scope != "global":
+        raise ValueError("privacy risk assessment requires global Locations")
+    if location_id_col not in df.columns:
+        raise ValueError(f"Input data is missing global location-ID column {location_id_col!r}")
+    cells = _stand_in_cells(df, location_id_col, locations)
+    if force_instances:
+        raise ValueError("force_instances is not supported with externally assigned global locations")
+    return cells
+
+
 def _risk_table(
     df: nw.DataFrame,
     result: PrivacyRiskResult,
@@ -221,7 +237,7 @@ def assess_risk(
     traj : dataframe or TrajDataFrame
         Trajectory in any eager Narwhals backend.
     knowledge_length : int
-        How many items the attacker knows (at least 1). Ignored by ``"home_work"``.
+        How many items the attacker knows (at least 1).
     attack : str
         What an item is; one of `AttackName`.
     targets : list or dataframe, optional
@@ -270,8 +286,7 @@ def assess_risk(
         raise ValueError("knowledge_length must be greater than zero")
     if not 0.0 <= tolerance <= 1.0:
         raise ValueError("tolerance must be in the interval [0.0, 1.0]")
-    if isinstance(h3_resolution, bool) or not isinstance(h3_resolution, int) or not 0 <= h3_resolution <= 15:
-        raise ValueError("h3_resolution must be an integer between 0 and 15")
+    _check_h3_resolution(h3_resolution)
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
@@ -287,15 +302,7 @@ def assess_risk(
         df = _drop_null_datetimes(df, datetime_col)
     source = df
     df = _plain_ids(df, uid_col)
-    location_ids = None
-    if locations is not None:
-        if locations.scope != "global":
-            raise ValueError("privacy risk assessment requires global Locations")
-        if location_id_col not in df.columns:
-            raise ValueError(f"Input data is missing global location-ID column {location_id_col!r}")
-        location_ids = _stand_in_cells(df, location_id_col, locations)
-        if force_instances:
-            raise ValueError("force_instances is not supported with externally assigned global locations")
+    location_ids = None if locations is None else _location_cells(df, locations, location_id_col, force_instances)
     time_keys = _time_keys(df, datetime_col, time_precision) if time_precision is not None else None
     timestamps = _timestamp_arrow(df, datetime_col) if attack == "sequence" else None
     uid_values, indices, ends = _build_user_ranges_auto(

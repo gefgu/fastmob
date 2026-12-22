@@ -1,4 +1,8 @@
-"""Cached scikit-mobility parity tests for privacy risk functions."""
+"""Cached scikit-mobility parity tests for privacy risk functions.
+
+`home_work_risk` is not compared: scikit-mobility attacks the two least visited places, fastmob the detected home and
+work (see ``test_home_work.py``).
+"""
 
 from __future__ import annotations
 
@@ -108,9 +112,6 @@ PRIVACY_CASES = (
         privacy.location_proportion_risk,
         {"knowledge_length": 3, "targets": [1, 2], "force_instances": True},
     ),
-    PrivacyCase("home_work", privacy.home_work_risk, {}),
-    PrivacyCase("home_work_targets", privacy.home_work_risk, {"targets": [1, 2]}),
-    PrivacyCase("home_work_force_instances", privacy.home_work_risk, {"targets": [1, 2], "force_instances": True}),
 )
 
 
