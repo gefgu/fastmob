@@ -75,13 +75,12 @@ def _expand_to_5min_trajectory(
        row.
     4. With ``impute_gaps=True``, also fills the marks between a user's first and last slice with
        the user's most frequent location at that hour (hours 2-5, 10 and 14-16; other gaps stay
-       empty), and returns one row per run of equal consecutive locations, ``_RUN_LENGTH_COL``
-       holding the run's number of slices.
+       empty), and returns one row per run of equal consecutive locations within a day,
+       ``_RUN_LENGTH_COL`` holding the run's number of slices.
 
     Runs are compressed because a long, sparse check-in history otherwise expands to hundreds of
     thousands of near-identical rows per user. Counting callers must sum ``_RUN_LENGTH_COL``. A
-    run spanning several days keeps only its first timestamp, so the ``"baseline"`` cold start,
-    which counts distinct days, can undercount on imputed input.
+    run ends at midnight, so every day with slices keeps a row and days can be counted.
 
     Parameters
     ----------
