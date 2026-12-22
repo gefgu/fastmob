@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import narwhals as nw
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
@@ -37,8 +38,11 @@ def _coordinate_arrow(df: nw.DataFrame, column: str) -> pa.Array:
     return pc.fill_null(pc.cast(_as_arrow(df.get_column(column)), pa.float64()), float("nan"))
 
 
-def _result_series(df: nw.DataFrame, name: str, values: pa.Array | pa.ChunkedArray) -> nw.Series:
-    """Wrap an Arrow array as a series of ``df``'s backend, ready for ``df.with_columns``.
+def _numpy_series(df: nw.DataFrame, name: str, values: pa.Array | np.ndarray) -> nw.Series:
+    """Wrap values as a series of ``df``'s backend, ready for ``df.with_columns``.
+
+    The joins pick ids, names and types with NumPy, not Arrow: an Arrow array cannot hold every value (mixed
+    types, for example) and hands others back changed (UUIDs as bytes, nullable integers as integers).
 
     Parameters
     ----------
@@ -46,7 +50,7 @@ def _result_series(df: nw.DataFrame, name: str, values: pa.Array | pa.ChunkedArr
         Dataframe the series will be added to.
     name : str
         Name of the new column.
-    values : pyarrow.Array or pyarrow.ChunkedArray
+    values : pyarrow.Array or numpy.ndarray
         One value per row of ``df``.
 
     Returns
@@ -56,19 +60,11 @@ def _result_series(df: nw.DataFrame, name: str, values: pa.Array | pa.ChunkedArr
 
     Examples
     --------
-    >>> import narwhals as nw, pandas as pd, pyarrow as pa
+    >>> import narwhals as nw, numpy as np, pandas as pd
     >>> df = nw.from_native(pd.DataFrame({"a": [1, 2]}), eager_only=True)
-    >>> _result_series(df, "id", pa.array(["x", None])).to_list()
-    ['x', None]
+    >>> _numpy_series(df, "id", np.array([1, "x"], dtype=object)).to_list()
+    [1, 'x']
     """
-    return nw.from_arrow(pa.table({name: values}), backend=df.implementation).get_column(name)
-
-
-def _object_series(df: nw.DataFrame, name: str, values: pa.Array | pa.ChunkedArray) -> nw.Series:
-    """Like `_result_series`, but keep a pandas column as ``object`` so that unmatched rows stay ``None``.
-
-    Without this pandas would turn an integer column with unmatched rows into floats.
-    """
-    if df.implementation.is_pandas_like():
-        return nw.new_series(name, values.to_pylist(), dtype=nw.Object, backend=df.implementation)
-    return _result_series(df, name, values)
+    if isinstance(values, pa.Array):
+        values = values.to_numpy(zero_copy_only=False, writable=True)
+    return nw.new_series(name, values, backend=df.implementation)

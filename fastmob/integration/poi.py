@@ -12,12 +12,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import narwhals as nw
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core.base import unwrap_native
-from fastmob.integration._columns import _coordinate_arrow, _result_series
-from fastmob.utils._common import _decoded_arrow, _detect_trajectory_columns
+from fastmob.integration._columns import _coordinate_arrow, _numpy_series
+from fastmob.utils._common import _detect_trajectory_columns
 
 from ..network._nearest import nearest_candidate
 
@@ -72,7 +73,7 @@ def _nearest_poi_rows(
     ([1], [inf])
     """
     rows, distances_m = nearest_candidate(query_lat, query_lng, poi_lat, poi_lng)
-    if len(poi_lat):
+    if len(poi_lat) and rows.null_count:
         rows = pc.fill_null(rows, len(poi_lat) - 1)
     return rows, distances_m
 
@@ -95,7 +96,7 @@ def join_with_pois(
     `fastmob.network.snap_locations_to_graph`, which reports
     "unsnapped" past `max_distance_m`).
 
-    1. Reads both sets of coordinates as Arrow arrays.
+    1. Reads both sets of coordinates as Arrow arrays, and the ids and names as NumPy arrays.
     2. Finds each point's nearest POI in Rust.
     3. Adds ``id_poi``, ``dist_poi`` and ``name_poi`` columns. With no POIs they are null and the distance is
        ``inf``. A point with missing coordinates also gets an ``inf`` distance, but the last POI's id and name.
@@ -138,20 +139,20 @@ def join_with_pois(
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
-    poi_ids = _decoded_arrow(pois.get_column(poi_id_col))
-    poi_names = _decoded_arrow(pois.get_column(poi_name_col))
+    poi_ids = pois.get_column(poi_id_col).to_numpy()
+    poi_names = pois.get_column(poi_name_col).to_numpy()
 
     rows, distances_m = _nearest_poi_rows(query_lat, query_lng, poi_lat, poi_lng)
     if len(pois) == 0:
-        matched_ids = matched_names = pa.nulls(len(df))
+        matched_ids = matched_names = np.full(len(df), None, dtype=object)
     else:
-        matched_ids = pc.take(poi_ids, rows)
-        matched_names = pc.take(poi_names, rows)
+        rows = rows.to_numpy(zero_copy_only=False)
+        matched_ids, matched_names = poi_ids[rows], poi_names[rows]
 
     result = df.with_columns(
-        _result_series(df, "id_poi", matched_ids),
-        _result_series(df, "dist_poi", distances_m),
-        _result_series(df, "name_poi", matched_names),
+        _numpy_series(df, "id_poi", matched_ids),
+        _numpy_series(df, "dist_poi", distances_m),
+        _numpy_series(df, "name_poi", matched_names),
     )
     return result.to_native()
 
@@ -174,6 +175,7 @@ def join_with_pois_by_category(
 
     1. Reads both sets of coordinates as Arrow arrays.
     2. For each distinct value of ``pois_df[category_col]``, in sorted order, searches only the POIs of that category.
+       A NaN or NaT category matches no POI, so its id column is None and its distance ``inf``.
     3. Adds an ``id_<category>``/``dist_<category>`` column pair per category.
 
     Parameters
@@ -215,18 +217,22 @@ def join_with_pois_by_category(
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
-    poi_ids = _decoded_arrow(pois.get_column(poi_id_col))
-    categories = _decoded_arrow(pois.get_column(category_col))
+    poi_ids = pois.get_column(poi_id_col).to_numpy()
+    categories = pois.get_column(category_col).to_numpy()
 
     columns = []
-    for category in sorted(pc.unique(categories).to_pylist()):
-        members = pc.indices_nonzero(pc.is_in(categories, value_set=pa.array([category], type=categories.type)))
+    for category in np.unique(categories):
+        # A missing category (NaN, NaT) equals nothing, itself included, so its pair of columns stays empty.
+        members = np.flatnonzero(categories == category)
         rows, distances_m = _nearest_poi_rows(
             query_lat, query_lng, pc.take(poi_lat, members), pc.take(poi_lng, members)
         )
-        matched_ids = pc.take(pc.take(poi_ids, members), rows)
-        columns.append(_result_series(df, f"id_{category}", matched_ids))
-        columns.append(_result_series(df, f"dist_{category}", distances_m))
+        if len(members):
+            matched_ids = poi_ids[members][rows.to_numpy(zero_copy_only=False)]
+        else:
+            matched_ids = np.full(len(df), None, dtype=object)
+        columns.append(_numpy_series(df, f"id_{category}", matched_ids))
+        columns.append(_numpy_series(df, f"dist_{category}", distances_m))
 
     result = df.with_columns(*columns)
     return result.to_native()

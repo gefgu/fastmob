@@ -78,6 +78,9 @@ where
     }
 
     /// Flow per edge and the total flow.
+    // Inlined so that the core counting loop stays a function of its own: inlined into this
+    // one it compiles about 5% slower.
+    #[inline(always)]
     fn edge_counts(&self) -> PyResult<(EdgeCounts<T::Native>, f64)> {
         let rows = (0..self.origin.len()).map(|index| {
             (

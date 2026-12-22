@@ -216,14 +216,6 @@ def stay_locations(
         include_last,
     )
 
-    if len(detected.lats) == 0:
-        empty: dict[str, list] = {lat_col: [], lng_col: [], datetime_col: []}
-        if uid_col is not None:
-            empty[uid_col] = []
-        if leaving_time:
-            empty["leaving_datetime"] = []
-        return nw.from_dict(empty, backend=df.implementation).to_native()
-
     stops = {
         lat_col: detected.lats,
         lng_col: detected.lngs,
