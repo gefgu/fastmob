@@ -189,7 +189,7 @@ class Triplegs(BaseDataFrame):
         seg_nw = seg_nw.sort(sort_cols)
         uid_code_col = "__fastmob_uid_codes__"
         if uid_col:
-            codes, _ = _factorize_arrow_values(seg_nw.get_column(uid_col), sort=False)
+            codes, _ = _factorize_arrow_values(seg_nw.get_column(uid_col), sort=False, labels=False)
             seg_nw = seg_nw.with_columns(_uint32_series(seg_nw, codes, uid_code_col))
         else:
             seg_nw = seg_nw.with_columns(nw.lit(0, dtype=nw.UInt32).alias(uid_code_col))

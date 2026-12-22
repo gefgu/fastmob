@@ -29,7 +29,6 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/io/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/io/file.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/__init__.py` |   |   |   |   |   |   |   |
-| `fastmob/fastmob/measures/_common.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/collective/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/collective/homes_per_location.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/collective/interest_network.py` |   |   |   |   |   |   |   |
@@ -315,4 +314,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/309 files fully audited.
+Progress: 0/308 files fully audited.

@@ -58,7 +58,7 @@ def _mean_area_volume_native(
     ends = _as_arrow(nw_df.get_column(end_col))
 
     area_codes, area_labels = _factorize_arrow_values(area_values, sort=False)
-    user_codes, _ = _factorize_arrow_values(user_values, sort=False)
+    user_codes, _ = _factorize_arrow_values(user_values, sort=False, labels=False)
     raw_areas, raw_minutes, raw_means = _mean_area_volume_arrow(area_codes, user_codes, starts, ends)
     areas = pc.take(area_labels, _as_arrow(raw_areas)).to_pylist()
     means = _as_arrow(raw_means).to_pylist()

@@ -70,7 +70,7 @@ def interest_network(staypoints: Staypoints | Any, locations: Locations) -> Any:
             backend=frame.implementation,
         ).to_native()
 
-    user_codes, _ = _factorize_arrow_values(memberships.get_column(assigned.uid_col), sort=False)
+    user_codes, _ = _factorize_arrow_values(memberships.get_column(assigned.uid_col), sort=False, labels=False)
     ranks = pc.index_in(pa.array(_as_arrow(memberships.get_column("location_id"))), value_set=catalogue_ids)
     if ranks.null_count:
         raise ValueError("Staypoints contains location IDs absent from the global Locations catalogue")

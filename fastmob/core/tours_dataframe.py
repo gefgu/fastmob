@@ -127,7 +127,7 @@ class Tours(BaseDataFrame):
         )
         if uid_col:
             uid_code_col = "__fastmob_uid_codes__"
-            codes, _ = _factorize_arrow_values(tl_nw.get_column(group_key), sort=False)
+            codes, _ = _factorize_arrow_values(tl_nw.get_column(group_key), sort=False, labels=False)
             tl_nw = tl_nw.with_columns(_uint32_series(tl_nw, codes, uid_code_col))
             code_to_uid = dict(
                 zip(

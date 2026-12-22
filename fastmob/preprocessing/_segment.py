@@ -331,7 +331,7 @@ def _segment_dataframe(
 
     bucket_ids = None
     if bucket_col is not None:
-        codes, _ = _factorize_arrow_values(df.get_column(bucket_col), sort=False)
+        codes, _ = _factorize_arrow_values(df.get_column(bucket_col), sort=False, labels=False)
         bucket_ids = codes.cast(pa.int64())
     elif temporal_unit is not None:
         bucket_ids = _temporal_bucket_ids(df, datetime_col, temporal_unit)

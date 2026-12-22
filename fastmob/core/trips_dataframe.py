@@ -154,7 +154,7 @@ class Trips(BaseDataFrame):
         )
         if uid_col:
             uid_code_col = "__fastmob_uid_codes__"
-            codes, _ = _factorize_arrow_values(timeline.get_column(group_key), sort=False)
+            codes, _ = _factorize_arrow_values(timeline.get_column(group_key), sort=False, labels=False)
             timeline = timeline.with_columns(_uint32_series(timeline, codes, uid_code_col))
             code_to_uid = dict(
                 zip(

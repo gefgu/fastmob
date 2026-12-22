@@ -49,7 +49,7 @@ def _time_keys(df: nw.DataFrame, datetime_col: str, precision: str) -> Any:
     values = df.with_columns(
         nw.col(datetime_col).dt.to_string(formats[normalized]).alias("__privacy_time_key__")
     ).get_column("__privacy_time_key__")
-    codes, _ = _factorize_arrow_values(values, sort=False)
+    codes, _ = _factorize_arrow_values(values, sort=False, labels=False)
     return codes
 
 

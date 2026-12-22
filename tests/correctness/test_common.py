@@ -100,27 +100,27 @@ class TestTimestampExtraction:
 
 class TestPickExistingColumn:
     def test_returns_first_match(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["lat", "latitude"], ["lat", "latitude"]) == "lat"
 
     def test_skips_absent_candidates(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["latitude"], ["lat", "latitude"]) == "latitude"
 
     def test_returns_none_when_no_match(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["x", "y"], ["lat", "latitude"]) is None
 
     def test_empty_columns(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column([], ["lat"]) is None
 
     def test_empty_candidates(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["lat"], []) is None
 
@@ -309,7 +309,7 @@ class TestDetectTrajectoryColumns:
         return nw.from_native(pd.DataFrame(data), eager_only=True)
 
     def test_detects_standard_columns(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat", "lng", "uid"])
         dt, lat, lng, uid = _detect_trajectory_columns(nw_df)
@@ -319,14 +319,14 @@ class TestDetectTrajectoryColumns:
         assert uid == "uid"
 
     def test_uid_is_none_when_absent(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat", "lng"])
         _dt, _lat, _lng, uid = _detect_trajectory_columns(nw_df)
         assert uid is None
 
     def test_explicit_override_used(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["ts", "y", "x", "person"])
         dt, lat, lng, uid = _detect_trajectory_columns(
@@ -342,21 +342,21 @@ class TestDetectTrajectoryColumns:
         assert uid == "person"
 
     def test_raises_on_missing_required_column(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat"])  # missing lng
         with pytest.raises(ValueError, match="longitude"):
             _detect_trajectory_columns(nw_df)
 
     def test_error_message_lists_candidates(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat"])
         with pytest.raises(ValueError, match="lng"):
             _detect_trajectory_columns(nw_df)
 
     def test_detects_alternative_column_names(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["check-in_time", "latitude", "longitude", "user"])
         dt, lat, lng, uid = _detect_trajectory_columns(nw_df)
@@ -384,7 +384,7 @@ class TestPrepareTrajectory:
 
     def _prepare(self, df_in, **kwargs):
         import narwhals as nw
-        from fastmob.measures._common import _detect_trajectory_columns, _prepare_trajectory
+        from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory
 
         nw_df = nw.from_native(df_in, eager_only=True)
         datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(nw_df)
@@ -400,7 +400,7 @@ class TestPrepareTrajectory:
 
     def test_returns_dataframe(self):
         import narwhals as nw
-        from fastmob.measures._common import _prepare_trajectory
+        from fastmob.utils._common import _prepare_trajectory
 
         nw_df = nw.from_native(self._make_df(), eager_only=True)
         result, *_ = _prepare_trajectory(
@@ -446,7 +446,7 @@ class TestPrepareTrajectory:
         assert df.get_column("lat").to_list() == [2.0, 1.0]
 
     def test_sorted_by_uid_then_datetime(self):
-        from fastmob.measures._common import _ROW_ORDER_COL
+        from fastmob.utils._common import _ROW_ORDER_COL
 
         df_in = pd.DataFrame(
             {
@@ -466,7 +466,7 @@ class TestPrepareTrajectory:
 
     def test_sort_false_preserves_row_order_after_dropping_nulls(self):
         import narwhals as nw
-        from fastmob.measures._common import _ROW_ORDER_COL
+        from fastmob.utils._common import _ROW_ORDER_COL
 
         df_in = pd.DataFrame(
             {
@@ -486,7 +486,7 @@ class TestPrepareTrajectory:
 
     def test_detect_raises_on_missing_column_before_prepare(self):
         import narwhals as nw
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         df_in = pd.DataFrame({"datetime": [], "lat": []})
         nw_df = nw.from_native(df_in, eager_only=True)
@@ -497,7 +497,7 @@ class TestPrepareTrajectory:
 class TestBuildTimeOrderedUserRanges:
     def test_pandas_string_uids_use_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _timestamp_arrow
+        from fastmob.utils._common import _timestamp_arrow
         from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(
@@ -530,7 +530,7 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_polars_string_uids_use_first_seen_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _timestamp_arrow
+        from fastmob.utils._common import _timestamp_arrow
         from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         pl = pytest.importorskip("polars", reason="Polars not installed")
@@ -562,7 +562,7 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_equal_timestamps_keep_original_row_order(self):
         import narwhals as nw
-        from fastmob.measures._common import _timestamp_arrow
+        from fastmob.utils._common import _timestamp_arrow
         from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(

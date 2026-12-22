@@ -267,13 +267,13 @@ def _uint32_series(df: nw.DataFrame, values: Any, name: str) -> nw.Series:
     return nw.from_arrow(table, backend=df.implementation).get_column(name)
 
 
-def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[pa.Array, pa.Array]:
+def _factorize_arrow_values(values: Any, *, sort: bool, labels: bool = True) -> tuple[pa.Array, pa.Array | None]:
     """Replace each value of one column by a dense code, and return the value each code stands for.
 
     1. Converts the input to a single Arrow array.
     2. Calls the Rust kernel (``fastmob-py/src/measures/individual/factorization.rs``), which switches to its
        parallel implementation by itself above a row-count threshold.
-    3. Takes the value of each code from the input.
+    3. With ``labels``, takes the value of each code from the input.
 
     A null is a value like any other here: all nulls share one code.
 
@@ -283,20 +283,25 @@ def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[pa.Array, pa.Ar
         A column as accepted by `_as_arrow`: a series or an Arrow array.
     sort : bool
         Whether codes follow the values' sort order; otherwise they follow order of first appearance.
+    labels : bool, optional
+        Pass False when only the codes are needed. Building the labels copies one value per distinct code, which is
+        a fifth of the run time on a column with no repeated values.
 
     Returns
     -------
     codes : pyarrow.Array
         One ``uint32`` code per row.
-    labels : pyarrow.Array
-        The distinct values, indexed by code. ``len(labels)`` is the number of codes.
+    labels : pyarrow.Array or None
+        The distinct values, indexed by code, so ``len(labels)`` is the number of codes. None with ``labels=False``.
 
     Examples
     --------
     >>> import pyarrow as pa
-    >>> codes, labels = _factorize_arrow_values(pa.array(["b", "a", "b"]), sort=False)
-    >>> codes.to_pylist(), labels.to_pylist()
+    >>> codes, distinct = _factorize_arrow_values(pa.array(["b", "a", "b"]), sort=False)
+    >>> codes.to_pylist(), distinct.to_pylist()
     ([0, 1, 0], ['b', 'a'])
+    >>> _factorize_arrow_values(pa.array(["b", "a", "b"]), sort=True, labels=False)[1] is None
+    True
     """
     from fastmob._core import factorize_arrow
 
@@ -307,7 +312,8 @@ def _factorize_arrow_values(values: Any, *, sort: bool) -> tuple[pa.Array, pa.Ar
     # meaning (zero rows, or one missing group).
     encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else values
     raw_codes, raw_representatives = factorize_arrow(encodable, sort)
-    return _as_arrow(raw_codes), pc.take(values, _as_arrow(raw_representatives))
+    distinct = pc.take(values, _as_arrow(raw_representatives)) if labels else None
+    return _as_arrow(raw_codes), distinct
 
 
 def _joint_factorize_arrow_values(*values: Any, mask_missing: bool = True) -> tuple[pa.Array, ...]:
@@ -348,7 +354,7 @@ def _joint_factorize_arrow_values(*values: Any, mask_missing: bool = True) -> tu
         arrays.append(array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array)
     if len({array.type for array in arrays}) != 1:
         raise ValueError("jointly factorized columns must use the same Arrow data type")
-    codes, _ = _factorize_arrow_values(pa.concat_arrays(arrays), sort=False)
+    codes, _ = _factorize_arrow_values(pa.concat_arrays(arrays), sort=False, labels=False)
     offset = 0
     results = []
     for array in arrays:
