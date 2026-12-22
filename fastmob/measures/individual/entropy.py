@@ -69,12 +69,13 @@ def _ordered_visits(
     location_id_col = location_id_col or _pick_existing_column(df.columns, LOCATION_CANDIDATES)
     timestamp_col = timestamp_col or _pick_existing_column(df.columns, TIMESTAMP_CANDIDATES)
 
+    if location_id_col is None:
+        raise ValueError(f"A location id column is required (looked for {LOCATION_CANDIDATES}); pass location_id_col.")
     df = _plain_ids(df, user_id_col, location_id_col)
     if timestamp_col:
         df = _drop_null_datetimes(df, timestamp_col)
         df = df.sort([user_id_col, timestamp_col] if user_id_col else timestamp_col)
-    if location_id_col:
-        df = df.filter(~nw.col(location_id_col).is_null())
+    df = df.filter(~nw.col(location_id_col).is_null())
     return df, user_id_col, location_id_col
 
 

@@ -80,5 +80,5 @@ def diversity(
     location_codes, user_ids, ends = _location_sequences(plain, user_id_col, location_id_col)
     values = diversity_users(location_codes, ends)
 
-    result = _visit_user_frame(plain, user_id_col, user_ids, {"diversity": values if user_id_col else [values[0]]})
+    result = _visit_user_frame(plain, user_id_col, user_ids, {"diversity": values if user_id_col else values[:1]})
     return _restore_ids(result, df, user_id_col)

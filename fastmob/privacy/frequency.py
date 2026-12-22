@@ -59,8 +59,7 @@ def unique_location_risk(
         to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
     locations : Locations, optional
         A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
-        ``location_id_col``. Not supported with ``force_instances``. The ids must be H3 cell indexes: this attack
-        makes the Rust kernel panic on others.
+        ``location_id_col``. Not supported with ``force_instances``.
     location_id_col : str, optional
         Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 
@@ -144,8 +143,7 @@ def location_frequency_risk(
         to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
     locations : Locations, optional
         A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
-        ``location_id_col``. Not supported with ``force_instances``. The ids must be H3 cell indexes: this attack
-        makes the Rust kernel panic on others.
+        ``location_id_col``. Not supported with ``force_instances``.
     location_id_col : str, optional
         Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 
@@ -234,8 +232,7 @@ def location_probability_risk(
         to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
     locations : Locations, optional
         A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
-        ``location_id_col``. Not supported with ``force_instances``. The ids must be H3 cell indexes: this attack
-        makes the Rust kernel panic on others.
+        ``location_id_col``. Not supported with ``force_instances``.
     location_id_col : str, optional
         Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 
@@ -322,8 +319,7 @@ def location_proportion_risk(
         to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
     locations : Locations, optional
         A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
-        ``location_id_col``. Not supported with ``force_instances``. The ids must be H3 cell indexes: this attack
-        makes the Rust kernel panic on others.
+        ``location_id_col``. Not supported with ``force_instances``.
     location_id_col : str, optional
         Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 
@@ -405,8 +401,7 @@ def home_work_risk(
         to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
     locations : Locations, optional
         A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
-        ``location_id_col``. Not supported with ``force_instances``. The ids must be H3 cell indexes: this attack
-        makes the Rust kernel panic on others.
+        ``location_id_col``. Not supported with ``force_instances``.
     location_id_col : str, optional
         Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 

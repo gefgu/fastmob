@@ -699,10 +699,17 @@ def exploration_profiling(
 
     dor_values: list[float] = stats_nw["degree_of_return"].to_list()
     cluster = cluster_kmeans if clustering_method == "kmeans" else cluster_gmm
-    labels: list[int] = cluster(dor_values, n_clusters=3, max_iter=n_iterations, seed=random_seed)
+    # Users with equal values cannot be told apart, so there are at most as many clusters as distinct values.
+    n_clusters = min(3, len(set(dor_values)))
+    labels: list[int] = (
+        [0] * n_users
+        if n_clusters == 1
+        else cluster(dor_values, n_clusters=n_clusters, max_iter=n_iterations, seed=random_seed)
+    )
 
     ascending = _cluster_ids_by_mean(dor_values, labels)
-    label_to_profile = {ascending[0]: "scouters", ascending[1]: "regulars", ascending[2]: "routiners"}
+    names = {1: ["regulars"], 2: ["scouters", "routiners"], 3: ["scouters", "regulars", "routiners"]}
+    label_to_profile = dict(zip(ascending, names[len(ascending)]))
 
     profiles = [label_to_profile[label] for label in labels]
     table = stats_nw.with_columns(nw.new_series("profile", profiles, backend=stats_nw.implementation)).to_native()

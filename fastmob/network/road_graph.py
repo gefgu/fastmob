@@ -88,6 +88,23 @@ class RoadNetwork:
         )
         return cls(nodes_sorted.to_arrow(), edges.to_arrow(), handle)
 
+    def _node_ids(self, values: ArrayLike, name: str) -> pa.Array:
+        """Return node ids as ``int64``, raising a ValueError for an id the network does not have.
+
+        A negative id stands for an unsnapped point and is kept. The kernels abort on an id past the last node.
+
+        Examples
+        --------
+        >>> ids = network._node_ids([0, -1], "from_nodes")  # doctest: +SKIP
+        """
+        ids = pa.array(values, type=pa.int64())
+        largest = pc.max(ids).as_py()
+        if largest is not None and largest >= self.nodes_df.num_rows:
+            raise ValueError(
+                f"{name} contains node id {largest}, but the network has nodes 0 to {self.nodes_df.num_rows - 1}."
+            )
+        return ids
+
     def batch_distances(self, from_nodes: ArrayLike, to_nodes: ArrayLike) -> tuple[pa.Array, pa.Array]:
         """Measure the route length between many pairs of nodes.
 
@@ -121,7 +138,7 @@ class RoadNetwork:
         ([222.0, 0.0], [True, False])
         """
         distances, connected = self._handle.batch_distances(
-            pa.array(from_nodes, type=pa.int64()), pa.array(to_nodes, type=pa.int64())
+            self._node_ids(from_nodes, "from_nodes"), self._node_ids(to_nodes, "to_nodes")
         )
         return pa.array(distances), pa.array(connected)
 
@@ -163,7 +180,7 @@ class RoadNetwork:
         ([0, 0, 0], [0, 100, 200])
         """
         lats, lngs, cum_weight_ds, _connected, starts, ends = self._handle.batch_routes(
-            pa.array(from_nodes, type=pa.int64()), pa.array(to_nodes, type=pa.int64()), max_waypoints
+            self._node_ids(from_nodes, "from_nodes"), self._node_ids(to_nodes, "to_nodes"), max_waypoints
         )
         lats, lngs, cum_weight_ds = pa.array(lats), pa.array(lngs), pa.array(cum_weight_ds)
         starts, ends = pa.array(starts), pa.array(ends)

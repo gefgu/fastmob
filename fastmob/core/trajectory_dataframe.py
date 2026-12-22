@@ -637,7 +637,11 @@ class TrajDataFrame(BaseDataFrame):
             raise ImportError("geopandas is required for flow datasets: pip install fastmob[geo]") from exc
 
         frame = self.to_pandas()
-        frame = frame.sort_values([self.uid_col, self.datetime_col], kind="mergesort").reset_index(drop=True)
+        uid_col = self.uid_col
+        if uid_col is None:
+            uid_col = "__fastmob_user__"  # without a user column every point belongs to one user
+            frame = frame.assign(**{uid_col: 0})
+        frame = frame.sort_values([uid_col, self.datetime_col], kind="mergesort").reset_index(drop=True)
         points = gpd.GeoDataFrame(
             frame.copy(),
             geometry=gpd.points_from_xy(frame[self.lng_col], frame[self.lat_col]),
@@ -651,8 +655,8 @@ class TrajDataFrame(BaseDataFrame):
 
         joined = gpd.sjoin(points, tess[[TILE_ID, "geometry"]], how="left", predicate="within")
         joined["destination"] = joined[TILE_ID].shift(-1)
-        joined["next_uid"] = joined[self.uid_col].shift(-1)
-        flow = joined[joined[self.uid_col] == joined["next_uid"]].dropna(subset=[TILE_ID, "destination"])
+        joined["next_uid"] = joined[uid_col].shift(-1)
+        flow = joined[joined[uid_col] == joined["next_uid"]].dropna(subset=[TILE_ID, "destination"])
         flow = flow.groupby([TILE_ID, "destination"], dropna=True).size().reset_index(name="flow")
         flow = flow.rename(columns={TILE_ID: "origin"})
         if not self_loops:

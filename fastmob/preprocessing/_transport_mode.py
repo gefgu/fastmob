@@ -36,6 +36,27 @@ _FREQ_TRUNCATE_UNITS = {freq: unit for freq, unit in TEMPORAL_TRUNCATE_UNITS.ite
 
 _Wrapper = TypeVar("_Wrapper", "Staypoints", "Triplegs")
 
+_MS_PER_DAY = 86_400_000
+
+
+def _frequency_bucket(df: nw.DataFrame, column: str, freq: str) -> nw.Expr:
+    """Return the start of the ``freq`` period each datetime of ``column`` falls in; weeks start on Monday.
+
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"t": pd.to_datetime(["2020-01-08 15:00"])}), eager_only=True)
+    >>> str(df.select(_frequency_bucket(df, "t", "week")).to_native().iloc[0, 0])
+    '2020-01-06 00:00:00'
+    """
+    local = nw.col(column)
+    if getattr(df.schema[column], "time_zone", None) is not None:
+        local = local.dt.replace_time_zone(None)  # periods are those of the local calendar
+    if freq != "week":
+        return local.dt.truncate(_FREQ_TRUNCATE_UNITS[freq])
+    # Narwhals cannot truncate to weeks. 1970-01-01 was a Thursday, three days after a Monday.
+    days = local.dt.timestamp("ms") // _MS_PER_DAY
+    monday = (days + 3) // 7 * 7 - 3
+    return (monday * _MS_PER_DAY).cast(nw.Datetime("ms"))
+
 
 @overload
 def _as_native_and_wrapper(table: _Wrapper) -> tuple[IntoDataFrame, _Wrapper]: ...
@@ -212,9 +233,8 @@ def calculate_modal_split(
             raise ValueError("per_user=True requires triplegs to have a uid column")
         group_cols = [uid_col, *group_cols]
     if freq is not None:
-        unit = _FREQ_TRUNCATE_UNITS[freq]
         nw_df = _drop_null_datetimes(nw_df, "started_at")
-        nw_df = nw_df.with_columns(nw.col("started_at").dt.truncate(unit).alias("__freq_bucket__"))
+        nw_df = nw_df.with_columns(_frequency_bucket(nw_df, "started_at", freq).alias("__freq_bucket__"))
         group_cols = ["__freq_bucket__", *group_cols]
 
     if metric == "count":

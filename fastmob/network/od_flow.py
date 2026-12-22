@@ -61,7 +61,9 @@ def od_desire_lines(
     1.0
     """
     edge_from, edge_to, total_flow, dropped_flow = road_network._handle.route_edge_flows(
-        pa.array(from_nodes, type=pa.int64()), pa.array(to_nodes, type=pa.int64()), pa.array(flows, type=pa.float64())
+        road_network._node_ids(from_nodes, "from_nodes"),
+        road_network._node_ids(to_nodes, "to_nodes"),
+        pa.array(flows, type=pa.float64()),
     )
     edge_from, edge_to, total_flow = pa.array(edge_from), pa.array(edge_to), pa.array(total_flow)
 

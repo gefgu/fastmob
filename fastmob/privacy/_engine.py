@@ -9,13 +9,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 import narwhals as nw
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob._core import privacy_assess_risk
+from fastmob._core import latlng_to_h3_numpy, privacy_assess_risk
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
+    _decoded_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
@@ -88,6 +90,57 @@ def _uids(uid_values: pa.Array | pa.ChunkedArray | None, indices: ColumnLike) ->
     if uid_values is None:
         return [1] * len(indices)
     return pc.take(uid_values, pa.array(indices, type=pa.uint64()))
+
+
+def _stand_in_cells(df: nw.DataFrame, location_id_col: str, locations: Locations) -> pa.Array:
+    """Return one H3 cell per row that stands for its location in the global catalogue.
+
+    The kernel reads external location ids as H3 cells (it orders equally visited ones by cell centre) and aborts on
+    anything else, so the ids, of any type, are not passed to it. Each location gets a cell of its own instead, and
+    the cells' centres are in the order of the catalogue's centres. A row without a location gets the kernel's
+    invalid cell, which leaves it out.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Rows with a location id column.
+    location_id_col : str
+        That column.
+    locations : Locations
+        Global catalogue holding every id of the column.
+
+    Returns
+    -------
+    pyarrow.Array
+        ``uint64`` cells.
+
+    Raises
+    ------
+    ValueError
+        If an id is not in the catalogue.
+
+    Examples
+    --------
+    >>> cells = _stand_in_cells(df, "location_id", locations)  # doctest: +SKIP
+    """
+    catalogue = nw.from_native(locations.df, eager_only=True).sort(
+        locations.center_lat_col, locations.center_lng_col, locations.location_id_col
+    )
+    known = _decoded_arrow(catalogue.get_column(locations.location_id_col))
+    ids = _decoded_arrow(df.get_column(location_id_col))
+    if pa.types.is_floating(ids.type):
+        ids = pc.if_else(pc.is_nan(ids), None, ids)  # pandas keeps missing integers as NaN
+    absent = "Input contains location IDs absent from the global Locations catalogue"
+    try:
+        rows = pc.index_in(ids.cast(known.type), value_set=known, skip_nulls=True)
+    except (pa.ArrowInvalid, pa.ArrowNotImplementedError) as error:
+        raise ValueError(absent) from error
+    if rows.null_count != ids.null_count:
+        raise ValueError(absent)
+    # Resolution-15 cells are about a metre wide, so points 1e-4 degrees apart are in different ones.
+    lats = -80.0 + np.arange(len(known), dtype=np.float64) * 1e-4
+    cells = _as_arrow(latlng_to_h3_numpy(lats, np.zeros_like(lats), 15)).cast(pa.uint64())
+    return pc.fill_null(pc.take(cells, rows), pa.scalar(2**64 - 1, type=pa.uint64()))
 
 
 def _risk_table(
@@ -240,12 +293,7 @@ def assess_risk(
             raise ValueError("privacy risk assessment requires global Locations")
         if location_id_col not in df.columns:
             raise ValueError(f"Input data is missing global location-ID column {location_id_col!r}")
-        known = set(nw.from_native(locations.df, eager_only=True).get_column(locations.location_id_col).to_list())
-        present = set(df.get_column(location_id_col).drop_nulls().to_list())
-        if present - known:
-            raise ValueError("Input contains location IDs absent from the global Locations catalogue")
-        # The ids are kept as UInt64 because H3 cells do not fit the factorizer's UInt32 codes.
-        location_ids = pa.array(df.get_column(location_id_col).to_list(), type=pa.uint64())
+        location_ids = _stand_in_cells(df, location_id_col, locations)
         if force_instances:
             raise ValueError("force_instances is not supported with externally assigned global locations")
     time_keys = _time_keys(df, datetime_col, time_precision) if time_precision is not None else None
