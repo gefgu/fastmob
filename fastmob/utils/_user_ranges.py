@@ -16,8 +16,6 @@ a dataframe.
 
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -61,7 +59,7 @@ def _uid_arrow(df: nw.DataFrame, uid_col: str | None) -> pa.Array | pa.ChunkedAr
 def _build_indexed_user_ranges(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,
-    timestamps: Any | None = None,
+    timestamps: pa.Array | pa.ChunkedArray | None = None,
 ) -> tuple[pa.Array | pa.ChunkedArray | None, pa.Array, pa.Array]:
     """Group row numbers by user, optionally ordered by time within each user.
 
@@ -75,7 +73,7 @@ def _build_indexed_user_ranges(
         Number of rows.
     uid_values : pyarrow.Array, pyarrow.ChunkedArray or None
         Uid of each row, or None for a single user.
-    timestamps : array-like, optional
+    timestamps : pyarrow.Array or pyarrow.ChunkedArray, optional
         Arrow timestamps of each row. Without them rows keep their stored order within a user.
 
     Returns
@@ -123,9 +121,9 @@ def _build_indexed_user_ranges(
 def _build_presorted_user_ends(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,
-    timestamps: Any | None = None,
+    timestamps: pa.Array | pa.ChunkedArray | None = None,
     *,
-    coordinates: tuple[Any, Any] | None = None,
+    coordinates: tuple[pa.Array | pa.ChunkedArray, pa.Array | pa.ChunkedArray] | None = None,
     check_grouped: bool = False,
 ) -> tuple[pa.Array | pa.ChunkedArray | None, pa.Array] | None:
     """Find where each user's run of rows ends, or return None when the rows cannot be read in place.
@@ -144,9 +142,9 @@ def _build_presorted_user_ends(
         Number of rows.
     uid_values : pyarrow.Array, pyarrow.ChunkedArray or None
         Uid of each row, or None for a single user.
-    timestamps : array-like, optional
+    timestamps : pyarrow.Array or pyarrow.ChunkedArray, optional
         Arrow timestamps of each row. Pass them when the measure depends on row order.
-    coordinates : tuple of array-like, optional
+    coordinates : tuple of pyarrow arrays, optional
         ``(latitudes, longitudes)`` the kernel will read. The contiguous kernels sum coordinates without testing each
         row, so pass them for kernels that read coordinates.
     check_grouped : bool, optional
@@ -213,9 +211,9 @@ def _build_presorted_user_ends(
 def _build_user_ranges_auto(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,
-    timestamps: Any | None = None,
+    timestamps: pa.Array | pa.ChunkedArray | None = None,
     *,
-    coordinates: tuple[Any, Any] | None = None,
+    coordinates: tuple[pa.Array | pa.ChunkedArray, pa.Array | pa.ChunkedArray] | None = None,
 ) -> tuple[pa.Array | pa.ChunkedArray | None, pa.Array | None, pa.Array]:
     """Build user ranges, reading the rows in place when the data allows it.
 
@@ -229,10 +227,10 @@ def _build_user_ranges_auto(
         Number of rows.
     uid_values : pyarrow.Array, pyarrow.ChunkedArray or None
         Uid of each row, or None for a single user.
-    timestamps : array-like, optional
+    timestamps : pyarrow.Array or pyarrow.ChunkedArray, optional
         Arrow timestamps of each row. Pass them when the measure depends on row order (jump lengths); leave them out
         when it does not (radius of gyration).
-    coordinates : tuple of array-like, optional
+    coordinates : tuple of pyarrow arrays, optional
         ``(latitudes, longitudes)`` the kernel will read. The contiguous kernels sum coordinates without testing each
         row, while the indexed ones skip invalid rows, so a null or NaN coordinate forces the indexed result. Leave
         it out when the kernel reads no coordinates.
