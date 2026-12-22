@@ -343,14 +343,27 @@ def _fastmob_downloader(
     elif download_format == "tar":
         out_dir = cache_dir / f"{destination.name}_untarred"
         if not out_dir.exists():
-            out_dir.mkdir(parents=True, exist_ok=True)
-            with tarfile.open(destination) as archive:
-                archive.extractall(out_dir)
+            _extract_tar(destination, out_dir)
         files = _iter_files(out_dir)
     else:
         files = [destination]
 
     return [str(path) for path in files]
+
+
+def _extract_tar(path: Path, out_dir: Path) -> None:
+    """Unpack the tar file at ``path`` into ``out_dir``, refusing members that would reach outside it.
+
+    Nothing is left behind if a member is refused, so that a later call does not serve half an archive.
+    """
+    if not hasattr(tarfile, "data_filter"):
+        raise RuntimeError("Unpacking a tar download safely needs Python 3.9.17, 3.10.12, 3.11.4 or newer.")
+    with tarfile.open(path) as archive:
+        try:
+            archive.extractall(out_dir, filter="data")
+        except BaseException:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            raise
 
 
 def _download_file_name(url: str) -> str:
