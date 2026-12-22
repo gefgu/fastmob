@@ -1,6 +1,13 @@
+"""Shape similarity between two trajectories (dynamic time warping, Fréchet, Hausdorff, LCSS).
+
+``trajectory_distance(method=...)`` is the entry point: each side goes through `_single_sequence`, the method's
+``_prepare_*`` function supplies the settings, and the Rust kernel compares the two point sequences.
+"""
+
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -11,28 +18,33 @@ from fastmob.utils._common import (
     _prepare_trajectory,
 )
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
-def _prepare_dtw(**_: Any) -> tuple[str, dict]:
-    """@usedBy `trajectory_distance()` via `DISTANCE_METHODS["dtw"]`."""
+    from fastmob.core.base import BaseDataFrame
+
+
+def _prepare_dtw(**_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="dtw"``."""
     return "dtw", {}
 
 
-def _prepare_frechet(**_: Any) -> tuple[str, dict]:
-    """@usedBy `trajectory_distance()` via `DISTANCE_METHODS["frechet"]`."""
+def _prepare_frechet(**_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="frechet"``."""
     return "frechet", {}
 
 
-def _prepare_hausdorff(**_: Any) -> tuple[str, dict]:
-    """@usedBy `trajectory_distance()` via `DISTANCE_METHODS["hausdorff"]`."""
+def _prepare_hausdorff(**_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="hausdorff"``."""
     return "hausdorff", {}
 
 
-def _prepare_lcss(epsilon_km: float = 0.1, **_: Any) -> tuple[str, dict]:
-    """@usedBy `trajectory_distance()` via `DISTANCE_METHODS["lcss"]`."""
+def _prepare_lcss(epsilon_km: float = 0.1, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="lcss"``."""
     return "lcss", {"epsilon_km": epsilon_km}
 
 
-DISTANCE_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
+DISTANCE_METHODS: dict[str, Callable[..., tuple[str, dict[str, float]]]] = {
     "dtw": _prepare_dtw,
     "frechet": _prepare_frechet,
     "hausdorff": _prepare_hausdorff,
@@ -44,7 +56,7 @@ _ONE_USER = "trajectory_distance compares two single point-sequences"
 
 
 def _single_sequence(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     requirement: str,
     datetime_col: str | None = None,
@@ -111,8 +123,8 @@ def _single_sequence(
 
 
 def trajectory_distance(
-    traj_a: Any,
-    traj_b: Any,
+    traj_a: IntoDataFrame | BaseDataFrame,
+    traj_b: IntoDataFrame | BaseDataFrame,
     method: str = "dtw",
     *,
     datetime_col_a: str | None = None,
@@ -123,54 +135,48 @@ def trajectory_distance(
     lat_col_b: str | None = None,
     lng_col_b: str | None = None,
     uid_col_b: str | None = None,
-    **method_kwargs: Any,
+    **method_kwargs: float,
 ) -> float:
     """Compute a similarity/distance metric between two trajectories.
 
-    Compares exactly two whole point-sequences -- each side must be a single
-    user's trajectory (or have no user column at all), not a multi-user
-    dataframe. Point-to-point distances are computed via haversine, matching
-    every other fastmob measure's geographic-distance convention.
+    1. Clean and time-sort each trajectory; each side must be one user's (or have no user column).
+    2. Compare the two whole point sequences in Rust, with haversine distances between points.
 
     Parameters
     ----------
-    traj_a
-        Trajectory dataframes; any Narwhals-compatible eager backend, or a
-        ``TrajDataFrame``.
-    traj_b
-        Trajectory dataframes; any Narwhals-compatible eager backend, or a
-        ``TrajDataFrame``.
-    method:
-        ``"dtw"``, ``"frechet"``, or ``"hausdorff"`` return a distance in km
-        (``0`` = identical shape); ``"lcss"`` returns a similarity in
-        ``[0, 1]`` (``1`` = identical shape).
-    datetime_col_a
-        Explicit column overrides for `traj_a`; auto-detected when None.
-    lat_col_a
-        Explicit column overrides for `traj_a`; auto-detected when None.
-    lng_col_a
-        Explicit column overrides for `traj_a`; auto-detected when None.
-    uid_col_a
-        Explicit column overrides for `traj_a`; auto-detected when None.
-    datetime_col_b
-        Explicit column overrides for `traj_b`; auto-detected when None.
-    lat_col_b
-        Explicit column overrides for `traj_b`; auto-detected when None.
-    lng_col_b
-        Explicit column overrides for `traj_b`; auto-detected when None.
-    uid_col_b
-        Explicit column overrides for `traj_b`; auto-detected when None.
-    **method_kwargs:
-        Method-specific parameters, forwarded to the matching
-        ``DISTANCE_METHODS[method]`` preparer.
+    traj_a : dataframe or TrajDataFrame
+        First trajectory, in any eager Narwhals backend.
+    traj_b : dataframe or TrajDataFrame
+        Second trajectory.
+    method : str, optional
+        ``"dtw"`` (default), ``"frechet"`` or ``"hausdorff"`` return a distance in km (``0`` = identical shape);
+        ``"lcss"`` returns a similarity in ``[0, 1]`` (``1`` = identical shape).
+    datetime_col_a : str, optional
+        Datetime column of ``traj_a``; auto-detected when None.
+    lat_col_a : str, optional
+        Latitude column of ``traj_a``; auto-detected when None.
+    lng_col_a : str, optional
+        Longitude column of ``traj_a``; auto-detected when None.
+    uid_col_a : str, optional
+        User column of ``traj_a``; auto-detected when None.
+    datetime_col_b : str, optional
+        Datetime column of ``traj_b``; auto-detected when None.
+    lat_col_b : str, optional
+        Latitude column of ``traj_b``; auto-detected when None.
+    lng_col_b : str, optional
+        Longitude column of ``traj_b``; auto-detected when None.
+    uid_col_b : str, optional
+        User column of ``traj_b``; auto-detected when None.
+    **method_kwargs : float
+        Method settings; unknown keywords are ignored.
 
-        - ``lcss``: ``epsilon_km`` (default ``0.1``) -- two points are
-          considered a match when their haversine distance is within this
-          threshold.
+        - ``lcss``: ``epsilon_km`` (default ``0.1``) -- two points match when their haversine distance is within
+          this threshold.
 
     Returns
     -------
     float
+        The distance in km, or the LCSS similarity.
 
     Raises
     ------

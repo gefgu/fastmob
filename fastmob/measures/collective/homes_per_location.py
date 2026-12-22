@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -9,9 +9,14 @@ from fastmob.utils._common import _pick_existing_column
 
 from ..individual.home_location import home_location
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.trajectory_dataframe import TrajDataFrame
+
 
 def homes_per_location(
-    traj: Any,
+    traj: IntoDataFrame | TrajDataFrame,
     *,
     start_night: int = 22,
     end_night: int = 7,
@@ -19,7 +24,7 @@ def homes_per_location(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the number of users whose home is at each distinct location.
 
     The number of home locations at location :math:`j` is computed as
@@ -33,9 +38,12 @@ def homes_per_location(
     (see `home_location`) and :math:`U`
     is the set of all individuals.
 
+    1. Infer one home per user with `home_location`.
+    2. Count the users of each distinct home position.
+
     Parameters
     ----------
-    traj : dataframe
+    traj : dataframe or TrajDataFrame
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
     start_night : int, optional
@@ -53,10 +61,15 @@ def homes_per_location(
 
     Returns
     -------
-    pandas or Polars DataFrame
+    dataframe
         One row per distinct home location with columns
         ``[lat_col, lng_col, "n_homes"]``, sorted by descending count.
         The returned backend matches the input backend.
+
+    Raises
+    ------
+    ValueError
+        If the coordinate columns cannot be found, or their names are not among the recognised ones.
 
     Examples
     --------
@@ -99,33 +112,32 @@ def homes_per_location(
     visits_per_location : Total visit count per location across all users.
     home_location : Inferred home location from nighttime visits (individual measure).
     """
-    home_df = home_location(
-        traj,
-        start_night=start_night,
-        end_night=end_night,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
+    homes = nw.from_native(
+        home_location(
+            traj,
+            start_night=start_night,
+            end_night=end_night,
+            datetime_col=datetime_col,
+            lat_col=lat_col,
+            lng_col=lng_col,
+            uid_col=uid_col,
+        ),
+        eager_only=True,
     )
-
-    nw_home = nw.from_native(home_df, eager_only=True)
-
-    cols = nw_home.columns
-    detected_lat = _pick_existing_column(cols, LAT_CANDIDATES)
-    detected_lng = _pick_existing_column(cols, LNG_CANDIDATES)
-
-    if detected_lat is None or detected_lng is None:
+    # `home_location` keeps the input's column names but does not report them, so they are detected again.
+    home_lat = _pick_existing_column(homes.columns, LAT_CANDIDATES)
+    home_lng = _pick_existing_column(homes.columns, LNG_CANDIDATES)
+    if home_lat is None or home_lng is None:
         raise ValueError(
             f"Could not detect lat/lng columns in home_location result. "
             f"Looked for: lat={LAT_CANDIDATES}, lng={LNG_CANDIDATES}. "
-            f"Available columns: {cols}."
+            f"Available columns: {homes.columns}."
         )
-    result = (
-        nw_home.select([detected_lat, detected_lng])
-        .group_by([detected_lat, detected_lng])
+
+    return (
+        homes.select([home_lat, home_lng])
+        .group_by([home_lat, home_lng])
         .agg(nw.len().alias("n_homes"))
         .sort("n_homes", descending=True)
-    ).to_native()
-
-    return result
+        .to_native()
+    )

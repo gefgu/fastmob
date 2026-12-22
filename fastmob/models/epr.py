@@ -1,47 +1,45 @@
+"""Exploration and Preferential Return (EPR) trajectory generators.
+
+All four classes run the same way: `EPR.generate` (or `Ditras.generate`) reads the coordinates and relevances of
+a ``Locations`` catalogue, simulates every agent in Rust (``fastmob-core/src/models/epr.rs`` and ``ditras.rs``)
+and returns a `TrajDataFrame`.
+"""
+
 from __future__ import annotations
 
+import datetime
 import secrets
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob import _core
 from fastmob.constants import RELEVANCE
 from fastmob.core import Locations, TrajDataFrame
 from fastmob.utils._common import _present_mask
 
-from ._validation import require_positive_finite
+from ._outputs import _trajectory_frame
+from ._validation import require_model_locations, require_positive_finite
 from .gravity import Gravity
+from .markov_diary_generator import MarkovDiaryGenerator
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 
-def _tessellation_arrays(
-    locations: Locations, relevance_column: str | None
-) -> tuple[Any, Any, pa.Array, pa.Array, pa.Array]:
-    if not isinstance(locations, Locations):
-        raise TypeError(
-            "Spatial generation models require Locations(scope='global'); use Locations.from_tessellation(...) for legacy inputs"
-        )
-    prepared = locations.model_input()
-    nw_df = prepared.frame
-    lats = prepared.latitudes
-    lngs = prepared.longitudes
-    if relevance_column is None:
-        relevances = pa.array([1.0] * len(nw_df), type=pa.float64())
-    else:
-        relevances = prepared.values(relevance_column)
-        relevances = pc.if_else(_present_mask(relevances), relevances, 0.0)
-    return nw_df.to_native(), nw_df.implementation, lats, lngs, relevances
+def _require_starting_locations(starting_locations: Sequence[int] | None, n_agents: int) -> None:
+    """Raise ``IndexError`` when starting locations are given for fewer than ``n_agents`` agents."""
+    if starting_locations is not None and len(starting_locations) < n_agents:
+        raise IndexError("The number of starting locations is smaller than the number of agents.")
 
 
-def _trajectory_native_frame(agent_ids: Any, lats: Any, lngs: Any, timestamps: Any, backend: Any) -> Any:
-    values = {
-        "uid": pa.array(agent_ids),
-        "lat": pa.array(lats),
-        "lng": pa.array(lngs),
-        "datetime": pc.cast(pa.array(timestamps), pa.timestamp("s")),
-    }
-    return nw.from_dict(values, backend=backend).to_native()
+def _require_non_negative_seed(random_state: int | None) -> None:
+    """Raise ``ValueError`` for a negative seed, which the kernels cannot take."""
+    if random_state is not None and int(random_state) < 0:
+        raise ValueError("random_state must be a non-negative integer.")
 
 
 class EPR:
@@ -60,14 +58,15 @@ class EPR:
 
     **Action selection.** With probability :math:`P_{\\text{new}} = \\rho S^{-\\gamma}`,
     where :math:`S` is the number of distinct previously visited locations, the agent
-    explores a new location; otherwise it returns to a previously visited one.
+    explores; otherwise it returns to a previously visited location. While only one
+    location has been visited it always explores.
 
-    **Exploration.** The new location :math:`j \\neq i` is chosen with probability
+    **Exploration.** The destination :math:`j \\neq i` is chosen with probability
     proportional to the gravity-model score :math:`p_{ij}` derived from
-    ``gravity_singly``.
+    ``gravity_singly``. It may be a location visited before.
 
-    **Return.** A previously visited location :math:`i` is chosen with probability
-    :math:`\\Pi_i = f_i`, proportional to its visitation frequency.
+    **Return.** A previously visited location :math:`i`, other than the current one, is chosen with
+    probability proportional to its visitation frequency :math:`\\Pi_i = f_i`.
 
     This class is the base for `DensityEPR`, `SpatialEPR`, and
     `Ditras`.
@@ -89,10 +88,10 @@ class EPR:
     beta : float, optional
         Tail exponent :math:`\\beta` of the waiting-time distribution. The default
         is ``0.8`` [SKWB2010].
-    tau : int, optional
+    tau : float, optional
         Characteristic time scale :math:`\\tau` (in hours) of the waiting-time
         distribution. The default is ``17`` [SKWB2010].
-    min_wait_time_minutes : int, optional
+    min_wait_time_minutes : float, optional
         Minimum waiting time between two moves, in minutes. The default is ``20``.
 
     Attributes
@@ -105,14 +104,29 @@ class EPR:
         The return-penalty exponent :math:`\\gamma`.
     beta : float
         The waiting-time tail exponent :math:`\\beta`.
-    tau : int
+    tau : float
         The waiting-time scale :math:`\\tau` (in hours).
     min_wait_time : float
         Minimum waiting time in hours (``min_wait_time_minutes / 60``).
-    spatial_tessellation_ : DataFrame or None
-        The tessellation used in the last ``generate()`` call.
+    spatial_tessellation_ : dataframe or None
+        The table of locations used in the last ``generate()`` call.
     trajectories_ : list
-        Raw trajectory records produced by the last ``generate()`` call.
+        Always empty; the trajectories are only returned by ``generate()``.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Locations
+    >>> from fastmob.models import EPR
+    >>> places = pd.DataFrame({
+    ...     "tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1], "relevance": [1, 2, 3]
+    ... })
+    >>> trajectory = EPR().generate(
+    ...     pd.Timestamp("2020-01-01"), pd.Timestamp("2020-01-08"), Locations.from_tessellation(places),
+    ...     n_agents=2, random_state=0,
+    ... )
+    >>> list(trajectory.columns)
+    ['uid', 'datetime', 'lat', 'lng']
 
     References
     ----------
@@ -126,13 +140,13 @@ class EPR:
 
     def __init__(
         self,
-        name="EPR model",
-        rho=0.6,
-        gamma=0.21,
-        beta=0.8,
-        tau=17,
-        min_wait_time_minutes=20,
-    ):
+        name: str = "EPR model",
+        rho: float = 0.6,
+        gamma: float = 0.21,
+        beta: float = 0.8,
+        tau: float = 17,
+        min_wait_time_minutes: float = 20,
+    ) -> None:
         require_positive_finite("tau", tau)
         require_positive_finite("min_wait_time_minutes", min_wait_time_minutes)
         self._name = name
@@ -140,58 +154,64 @@ class EPR:
         self._gamma = gamma
         self._tau = tau
         self._beta = beta
-        self._spatial_tessellation = None
-        self.latitudes = None
-        self.longitudes = None
-        self.relevances = None
-        self.gravity_singly = None
         self._min_wait_time = min_wait_time_minutes / 60.0
-        self._trajectories_ = []
+        # Set by `generate`.
+        self._spatial_tessellation: IntoDataFrame | None = None
+        self.latitudes: pa.Array | None = None
+        self.longitudes: pa.Array | None = None
+        self.relevances: pa.Array | None = None
+        self.gravity_singly: Gravity | None = None
+        self._trajectories_: list = []
 
     @property
-    def name(self):
+    def name(self) -> str:
         return self._name
 
     @property
-    def rho(self):
+    def rho(self) -> float:
         return self._rho
 
     @property
-    def gamma(self):
+    def gamma(self) -> float:
         return self._gamma
 
     @property
-    def tau(self):
+    def tau(self) -> float:
         return self._tau
 
     @property
-    def beta(self):
+    def beta(self) -> float:
         return self._beta
 
     @property
-    def min_wait_time(self):
+    def min_wait_time(self) -> float:
         return self._min_wait_time
 
     @property
-    def spatial_tessellation_(self):
+    def spatial_tessellation_(self) -> IntoDataFrame | None:
         return self._spatial_tessellation
 
     @property
-    def trajectories_(self):
+    def trajectories_(self) -> list:
         return self._trajectories_
 
     def generate(
         self,
-        start_date,
-        end_date,
-        spatial_tessellation,
-        gravity_singly=None,
-        n_agents=1,
-        starting_locations=None,
-        relevance_column=RELEVANCE,
-        random_state=None,
-    ):
+        start_date: datetime.datetime,
+        end_date: datetime.datetime,
+        spatial_tessellation: Locations,
+        gravity_singly: Gravity | None = None,
+        n_agents: int = 1,
+        starting_locations: Sequence[int] | None = None,
+        relevance_column: str | None = RELEVANCE,
+        random_state: int | None = None,
+    ) -> TrajDataFrame:
         """Simulate agents from ``start_date`` to ``end_date``.
+
+        1. Check the arguments and pick the gravity model (`_set_gravity`).
+        2. Read coordinates and relevances from the locations (`_load_locations`).
+        3. Simulate all agents in parallel in Rust (``fastmob-core/src/models/epr.rs``).
+        4. Sort the rows by agent and time.
 
         Parameters
         ----------
@@ -199,9 +219,8 @@ class EPR:
             Start time of the simulation.
         end_date : pandas.Timestamp or datetime
             End time of the simulation.
-        spatial_tessellation : DataFrame or GeoDataFrame
-            Division of the territory into locations. Must include either a
-            ``geometry`` column or explicit ``lat`` / ``lng`` columns.
+        spatial_tessellation : Locations
+            Global catalogue of the places agents can visit.
         gravity_singly : Gravity or None, optional
             A singly constrained `Gravity` model used to derive
             origin–destination trip probabilities. If ``None``, a default
@@ -210,20 +229,23 @@ class EPR:
         n_agents : int, optional
             Number of agents to simulate. The default is ``1``.
         starting_locations : list of int or None, optional
-            One starting tessellation index per agent. Length must equal
-            ``n_agents``. If ``None``, starting locations are chosen uniformly
+            Row position in the locations of each agent's start, at least one per
+            agent. If ``None``, starting locations are chosen uniformly
             at random. The default is ``None``.
-        relevance_column : str, optional
-            Name of the column in ``spatial_tessellation`` used as location
-            relevance for the gravity model. The default is ``"relevance"``.
+        relevance_column : str or None, optional
+            Column of the locations used as relevance for the gravity model; missing
+            values count as 0. None treats all locations as equally relevant. The
+            default is ``"relevance"``.
         random_state : int or None, optional
             Seed for the random number generator, enabling reproducible results.
             The default is ``None`` (non-deterministic).
+
         Returns
         -------
-        DataFrame
+        TrajDataFrame
             Synthetic trajectories with columns ``uid``, ``datetime``, ``lat``,
-            and ``lng``. One row per recorded position.
+            and ``lng``, one row per recorded position, in the backend of the
+            locations. ``parameters`` records the arguments.
 
         Raises
         ------
@@ -231,26 +253,76 @@ class EPR:
             If ``starting_locations`` is provided and has fewer entries than
             ``n_agents``.
         TypeError
-            If ``gravity_singly`` is not a `Gravity` instance.
+            If ``gravity_singly`` is not a `Gravity` instance, or ``spatial_tessellation`` is not a
+            ``Locations`` catalogue.
         AttributeError
             If ``gravity_singly`` is a `Gravity` instance but its
             ``gravity_type`` is not ``"singly constrained"``.
+        ValueError
+            If ``random_state`` is negative or the relevance column is missing.
         """
-        if starting_locations is not None and len(starting_locations) < n_agents:
-            raise IndexError("The number of starting locations is smaller than the number of agents.")
+        _require_starting_locations(starting_locations, n_agents)
+        self._set_gravity(gravity_singly)
+        parameters = self._run_parameters(
+            start_date, end_date, gravity_singly, n_agents, relevance_column, random_state
+        )
+        _require_non_negative_seed(random_state)
+
+        self._trajectories_ = []
+        backend = self._load_locations(spatial_tessellation, relevance_column)
+        agent_ids, lats, lngs, timestamps = _core.model_epr_simulate_agents_arrow(
+            self.latitudes,
+            self.longitudes,
+            self.relevances,
+            float(self._rho),
+            float(self._gamma),
+            float(self._beta),
+            float(self._tau),
+            float(self._min_wait_time),
+            int(start_date.timestamp()),
+            int(end_date.timestamp()),
+            *self._gravity_kernel_args(),
+            int(n_agents),
+            None if random_state is None else int(random_state),
+            None if starting_locations is None else pa.array(starting_locations, type=pa.int64()),
+        )
+        return _trajectory_frame(pa.array(agent_ids), lats, lngs, timestamps, backend, parameters=parameters)
+
+    def _set_gravity(self, gravity_singly: Gravity | None) -> None:
+        """Store the gravity model that drives exploration, creating the default one when None."""
         if gravity_singly is None:
             self.gravity_singly = Gravity(gravity_type="singly constrained")
-        elif isinstance(gravity_singly, Gravity):
-            if gravity_singly.gravity_type == "singly constrained":
-                self.gravity_singly = gravity_singly
-            else:
-                raise AttributeError(
-                    "Argument `gravity_singly` should be a skmob.models.gravity.Gravity object with argument `gravity_type` equal to 'singly constrained'."
-                )
-        else:
+            return
+        if not isinstance(gravity_singly, Gravity):
             raise TypeError("Argument `gravity_singly` should be of type skmob.models.gravity.Gravity.")
+        if gravity_singly.gravity_type != "singly constrained":
+            raise AttributeError(
+                "Argument `gravity_singly` should be a skmob.models.gravity.Gravity object with argument "
+                "`gravity_type` equal to 'singly constrained'."
+            )
+        self.gravity_singly = gravity_singly
 
-        parameters = {
+    def _gravity_kernel_args(self) -> tuple[str, float, float, float]:
+        """The gravity model as the kernels take it: deterrence type and argument, origin and destination exponent."""
+        gravity = self.gravity_singly
+        return (
+            gravity.deterrence_func_type,
+            float(gravity.deterrence_func_args[0]),
+            float(gravity.origin_exp),
+            float(gravity.destination_exp),
+        )
+
+    def _run_parameters(
+        self,
+        start_date: datetime.datetime,
+        end_date: datetime.datetime,
+        gravity_singly: Gravity | None,
+        n_agents: int,
+        relevance_column: str | None,
+        random_state: int | None,
+    ) -> dict[str, Any]:
+        """Record a run for the result's ``parameters``, in the layout scikit-mobility uses."""
+        return {
             "model": {
                 "class": self.__class__.__init__,
                 "generate": {
@@ -264,66 +336,26 @@ class EPR:
             }
         }
 
-        if random_state is not None and int(random_state) < 0:
-            raise ValueError("random_state must be a non-negative integer.")
+    def _load_locations(self, locations: Locations, relevance_column: str | None) -> nw.Implementation:
+        """Keep the Arrow columns the kernels read and return the dataframe library of the locations.
 
-        self._trajectories_ = []
-        self._spatial_tessellation, output_backend, self.latitudes, self.longitudes, self.relevances = (
-            _tessellation_arrays(spatial_tessellation, relevance_column)
-        )
-
-        start_values = None if starting_locations is None else pa.array(starting_locations, type=pa.int64())
-
-        rows = self._epr_generate_parallel(
-            start_date,
-            end_date,
-            n_agents,
-            random_state=None if random_state is None else int(random_state),
-            starting_locations=start_values,
-            output_backend=output_backend,
-        )
-        return TrajDataFrame(
-            nw.from_native(rows, eager_only=True)
-            .sort(["uid", "datetime"])
-            .select(["uid", "datetime", "lat", "lng"])
-            .to_native(),
-            parameters=parameters,
-        )
-
-    def _epr_generate_parallel(
-        self,
-        start_date,
-        end_date,
-        n_agents,
-        *,
-        random_state=None,
-        starting_locations=None,
-        output_backend=None,
-    ):
-        from fastmob import _core
-
-        start_ts = int(start_date.timestamp())
-        end_ts = int(end_date.timestamp())
-        agent_ids, lats_out, lngs_out, timestamps = _core.model_epr_simulate_agents_arrow(
-            self.latitudes,
-            self.longitudes,
-            self.relevances,
-            float(self._rho),
-            float(self._gamma),
-            float(self._beta),
-            float(self._tau),
-            float(self._min_wait_time),
-            start_ts,
-            end_ts,
-            self.gravity_singly.deterrence_func_type,
-            float(self.gravity_singly.deterrence_func_args[0]),
-            float(self.gravity_singly.origin_exp),
-            float(self.gravity_singly.destination_exp),
-            int(n_agents),
-            random_state,
-            starting_locations,
-        )
-        return _trajectory_native_frame(agent_ids, lats_out, lngs_out, timestamps, output_backend)
+        1. Set ``latitudes``, ``longitudes`` and ``spatial_tessellation_``.
+        2. Set ``relevances``: all 1 without a ``relevance_column``, otherwise that column with missing values as 0.
+        """
+        prepared = require_model_locations(locations)
+        frame = prepared.frame
+        latitudes = prepared.latitudes
+        longitudes = prepared.longitudes
+        if relevance_column is None:
+            relevances = pa.array([1.0] * len(frame), type=pa.float64())
+        else:
+            relevances = prepared.values(relevance_column)
+            relevances = pc.if_else(_present_mask(relevances), relevances, 0.0)
+        self._spatial_tessellation = frame.to_native()
+        self.latitudes = latitudes
+        self.longitudes = longitudes
+        self.relevances = relevances
+        return frame.implementation
 
 
 class DensityEPR(EPR):
@@ -350,8 +382,7 @@ class DensityEPR(EPR):
         p_{ij} = \\frac{n_i n_j}{r_{ij}^2}
 
     where :math:`n_{i(j)}` is the relevance of location :math:`i(j)` and
-    :math:`r_{ij}` is their Haversine distance. The set of visited locations
-    :math:`S` grows by 1.
+    :math:`r_{ij}` is their Haversine distance.
 
     **Return.** A previously visited location :math:`i` is chosen with probability
     proportional to its visitation frequency: :math:`\\Pi_i = f_i`.
@@ -369,10 +400,10 @@ class DensityEPR(EPR):
     beta : float, optional
         Waiting-time tail exponent :math:`\\beta`. The default is ``0.8``
         [SKWB2010].
-    tau : int, optional
+    tau : float, optional
         Waiting-time scale :math:`\\tau` in hours. The default is ``17``
         [SKWB2010].
-    min_wait_time_minutes : int, optional
+    min_wait_time_minutes : float, optional
         Minimum waiting time between moves, in minutes. The default is ``20``.
 
     Attributes
@@ -385,19 +416,20 @@ class DensityEPR(EPR):
         The return-penalty exponent :math:`\\gamma`.
     beta : float
         The waiting-time tail exponent :math:`\\beta`.
-    tau : int
+    tau : float
         The waiting-time scale :math:`\\tau` (in hours).
     min_wait_time : float
         Minimum waiting time in hours.
 
     Notes
     -----
-    ``spatial_tessellation`` accepts any eager dataframe (pandas, polars, …). If
-    a ``relevance`` column is absent, all locations are treated as equally relevant.
+    The places are given as a global ``Locations`` catalogue with a relevance column. Pass
+    ``relevance_column=None`` to `generate` to treat all locations as equally relevant.
 
     Examples
     --------
     >>> import pandas as pd
+    >>> from fastmob.core import Locations
     >>> from fastmob.models import DensityEPR
     >>> tessellation = pd.DataFrame({
     ...     "tile_id": [0, 1, 2, 3],
@@ -407,8 +439,10 @@ class DensityEPR(EPR):
     ... })
     >>> start = pd.Timestamp("2020-01-01 08:00:00")
     >>> end   = pd.Timestamp("2020-01-14 08:00:00")
-    >>> tdf = DensityEPR().generate(start, end, tessellation, n_agents=2, random_state=0)
-    >>> print(tdf.head())
+    >>> locations = Locations.from_tessellation(tessellation)
+    >>> trajectory = DensityEPR().generate(start, end, locations, n_agents=2, random_state=0)
+    >>> list(trajectory.columns)
+    ['uid', 'datetime', 'lat', 'lng']
 
     References
     ----------
@@ -427,13 +461,13 @@ class DensityEPR(EPR):
 
     def __init__(
         self,
-        name="Density EPR model",
-        rho=0.6,
-        gamma=0.21,
-        beta=0.8,
-        tau=17,
-        min_wait_time_minutes=20,
-    ):
+        name: str = "Density EPR model",
+        rho: float = 0.6,
+        gamma: float = 0.21,
+        beta: float = 0.8,
+        tau: float = 17,
+        min_wait_time_minutes: float = 20,
+    ) -> None:
         super().__init__(
             rho=rho,
             gamma=gamma,
@@ -445,45 +479,18 @@ class DensityEPR(EPR):
 
     def generate(
         self,
-        start_date,
-        end_date,
-        spatial_tessellation,
-        gravity_singly=None,
-        n_agents=1,
-        starting_locations=None,
-        relevance_column=RELEVANCE,
-        random_state=None,
-    ):
+        start_date: datetime.datetime,
+        end_date: datetime.datetime,
+        spatial_tessellation: Locations,
+        gravity_singly: Gravity | None = None,
+        n_agents: int = 1,
+        starting_locations: Sequence[int] | None = None,
+        relevance_column: str | None = RELEVANCE,
+        random_state: int | None = None,
+    ) -> TrajDataFrame:
         """Simulate agents from ``start_date`` to ``end_date``.
 
-        Parameters
-        ----------
-        start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
-        end_date : pandas.Timestamp or datetime
-            End time of the simulation.
-        spatial_tessellation : DataFrame or GeoDataFrame
-            Division of the territory into locations. Must include either a
-            ``geometry`` column or explicit ``lat`` / ``lng`` columns.
-        gravity_singly : Gravity or None, optional
-            A singly constrained `Gravity` model for the exploration phase.
-            If ``None``, a default ``Gravity(gravity_type="singly constrained")``
-            is used. The default is ``None``.
-        n_agents : int, optional
-            Number of agents to simulate. The default is ``1``.
-        starting_locations : list of int or None, optional
-            One tessellation index per agent as the starting position. If ``None``,
-            chosen uniformly at random. The default is ``None``.
-        relevance_column : str, optional
-            Column in ``spatial_tessellation`` used as location relevance for the
-            gravity model. The default is ``"relevance"``.
-        random_state : int or None, optional
-            Random seed for reproducibility. The default is ``None``.
-        Returns
-        -------
-        DataFrame
-            Synthetic trajectories with columns ``uid``, ``datetime``, ``lat``,
-            and ``lng``.
+        Same arguments and result as `EPR.generate`.
         """
         return super().generate(
             start_date,
@@ -511,9 +518,9 @@ class SpatialEPR(EPR):
     where :math:`S` is the number of distinct previously visited locations, the agent
     explores a new location; otherwise it returns to a previously visited one.
 
-    **Exploration.** If the agent at location :math:`i` explores, the unvisited
-    destination :math:`j \\neq i` is selected inversely proportional to squared
-    distance only:
+    **Exploration.** If the agent at location :math:`i` explores, the destination
+    :math:`j \\neq i`, visited before or not, is selected by distance only. With the default
+    gravity model that is inversely proportional to squared distance:
 
     .. math::
 
@@ -535,10 +542,10 @@ class SpatialEPR(EPR):
     beta : float, optional
         Waiting-time tail exponent :math:`\\beta`. The default is ``0.8``
         [SKWB2010].
-    tau : int, optional
+    tau : float, optional
         Waiting-time scale :math:`\\tau` in hours. The default is ``17``
         [SKWB2010].
-    min_wait_time_minutes : int, optional
+    min_wait_time_minutes : float, optional
         Minimum waiting time between moves, in minutes. The default is ``20``.
 
     Attributes
@@ -551,20 +558,20 @@ class SpatialEPR(EPR):
         The return-penalty exponent :math:`\\gamma`.
     beta : float
         The waiting-time tail exponent :math:`\\beta`.
-    tau : int
+    tau : float
         The waiting-time scale :math:`\\tau` (in hours).
     min_wait_time : float
         Minimum waiting time in hours.
 
     Notes
     -----
-    ``spatial_tessellation`` accepts any eager dataframe (pandas, polars, …). The
-    ``relevance_column`` parameter is accepted for API compatibility but is **not
-    used** — all location relevances are treated as equal in the spatial phase.
+    The places are given as a global ``Locations`` catalogue. It needs no relevance column: all locations
+    are treated as equally relevant.
 
     Examples
     --------
     >>> import pandas as pd
+    >>> from fastmob.core import Locations
     >>> from fastmob.models import SpatialEPR
     >>> tessellation = pd.DataFrame({
     ...     "tile_id": [0, 1, 2, 3],
@@ -573,8 +580,10 @@ class SpatialEPR(EPR):
     ... })
     >>> start = pd.Timestamp("2020-01-01 08:00:00")
     >>> end   = pd.Timestamp("2020-01-14 08:00:00")
-    >>> tdf = SpatialEPR().generate(start, end, tessellation, n_agents=2, random_state=0)
-    >>> print(tdf.head())
+    >>> locations = Locations.from_tessellation(tessellation)
+    >>> trajectory = SpatialEPR().generate(start, end, locations, n_agents=2, random_state=0)
+    >>> list(trajectory.columns)
+    ['uid', 'datetime', 'lat', 'lng']
 
     References
     ----------
@@ -593,13 +602,13 @@ class SpatialEPR(EPR):
 
     def __init__(
         self,
-        name="Spatial EPR model",
-        rho=0.6,
-        gamma=0.21,
-        beta=0.8,
-        tau=17,
-        min_wait_time_minutes=20,
-    ):
+        name: str = "Spatial EPR model",
+        rho: float = 0.6,
+        gamma: float = 0.21,
+        beta: float = 0.8,
+        tau: float = 17,
+        min_wait_time_minutes: float = 20,
+    ) -> None:
         super().__init__(
             rho=rho,
             gamma=gamma,
@@ -611,41 +620,18 @@ class SpatialEPR(EPR):
 
     def generate(
         self,
-        start_date,
-        end_date,
-        spatial_tessellation,
-        gravity_singly=None,
-        n_agents=1,
-        starting_locations=None,
-        random_state=None,
-    ):
+        start_date: datetime.datetime,
+        end_date: datetime.datetime,
+        spatial_tessellation: Locations,
+        gravity_singly: Gravity | None = None,
+        n_agents: int = 1,
+        starting_locations: Sequence[int] | None = None,
+        random_state: int | None = None,
+    ) -> TrajDataFrame:
         """Simulate agents from ``start_date`` to ``end_date``.
 
-        Parameters
-        ----------
-        start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
-        end_date : pandas.Timestamp or datetime
-            End time of the simulation.
-        spatial_tessellation : DataFrame or GeoDataFrame
-            Division of the territory into locations.
-        gravity_singly : Gravity or None, optional
-            A singly constrained `Gravity` model. The relevance column is
-            ignored; only distances affect exploration probabilities. If ``None``,
-            a default ``Gravity(gravity_type="singly constrained")`` is created.
-            The default is ``None``.
-        n_agents : int, optional
-            Number of agents to simulate. The default is ``1``.
-        starting_locations : list of int or None, optional
-            One tessellation index per agent as the starting position. The default
-            is ``None`` (chosen uniformly at random).
-        random_state : int or None, optional
-            Random seed for reproducibility. The default is ``None``.
-        Returns
-        -------
-        DataFrame
-            Synthetic trajectories with columns ``uid``, ``datetime``, ``lat``,
-            and ``lng``.
+        Same arguments and result as `EPR.generate`, without ``relevance_column``: only distances affect where
+        agents explore.
         """
         return super().generate(
             start_date,
@@ -698,17 +684,21 @@ class Ditras(EPR):
 
     Notes
     -----
-    ``spatial_tessellation`` accepts any eager dataframe (pandas, polars, …). The
-    diary generator must be fitted via `MarkovDiaryGenerator.fit` before
-    passing it to this class.
+    The places are given as a global ``Locations`` catalogue. Fit the diary generator with
+    `MarkovDiaryGenerator.fit` first: with an unfitted one every agent stays at home.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> from fastmob.models import Ditras
-    >>> from fastmob.models import MarkovDiaryGenerator
-    >>> # Build a minimal diary generator (normally trained on real trajectories)
-    >>> mdg = MarkovDiaryGenerator()
+    >>> from fastmob.core import Locations
+    >>> from fastmob.models import Ditras, MarkovDiaryGenerator
+    >>> visits = pd.DataFrame({
+    ...     "uid": 1,
+    ...     "datetime": pd.date_range("2020-01-01", periods=48, freq="h"),
+    ...     "location": ([0] * 8 + [1] * 9 + [0] * 7) * 2,
+    ... })
+    >>> diary_generator = MarkovDiaryGenerator()
+    >>> diary_generator.fit(visits, n_individuals=1)
     >>> tessellation = pd.DataFrame({
     ...     "tile_id": [0, 1, 2, 3],
     ...     "lat": [40.71, 41.88, 37.77, 33.44],
@@ -717,11 +707,10 @@ class Ditras(EPR):
     ... })
     >>> start = pd.Timestamp("2020-01-01 08:00:00")
     >>> end   = pd.Timestamp("2020-01-14 08:00:00")
-    >>> ditras = Ditras(mdg)
-    >>> tdf = ditras.generate(start, end, tessellation,
-    ...                       relevance_column="relevance", n_agents=2,
-    ...                       random_state=0)
-    >>> print(tdf.head())
+    >>> locations = Locations.from_tessellation(tessellation)
+    >>> trajectory = Ditras(diary_generator).generate(start, end, locations, n_agents=2, random_state=0)
+    >>> list(trajectory.columns)
+    ['uid', 'datetime', 'lat', 'lng']
 
     References
     ----------
@@ -734,25 +723,35 @@ class Ditras(EPR):
     DensityEPR, MarkovDiaryGenerator
     """
 
-    def __init__(self, diary_generator, name="Ditras model", rho=0.3, gamma=0.21):
+    def __init__(
+        self,
+        diary_generator: MarkovDiaryGenerator,
+        name: str = "Ditras model",
+        rho: float = 0.3,
+        gamma: float = 0.21,
+    ) -> None:
         super().__init__(rho=rho, gamma=gamma)
         self._diary_generator = diary_generator
         self._name = name
-        self._rho = rho
-        self._gamma = gamma
 
     def generate(
         self,
-        start_date,
-        end_date,
-        spatial_tessellation,
-        gravity_singly=None,
-        n_agents=1,
-        starting_locations=None,
-        relevance_column=RELEVANCE,
-        random_state=None,
-    ):
+        start_date: datetime.datetime,
+        end_date: datetime.datetime,
+        spatial_tessellation: Locations,
+        gravity_singly: Gravity | None = None,
+        n_agents: int = 1,
+        starting_locations: Sequence[int] | None = None,
+        relevance_column: str | None = RELEVANCE,
+        random_state: int | None = None,
+    ) -> TrajDataFrame:
         """Simulate agents from ``start_date`` to ``end_date``.
+
+        1. Check the arguments and pick the gravity model.
+        2. Read coordinates and relevances from the locations.
+        3. Draw one mobility diary per agent from the diary generator.
+        4. Simulate all agents in parallel in Rust (``fastmob-core/src/models/ditras.rs``).
+        5. Sort the rows by agent and time.
 
         Parameters
         ----------
@@ -760,9 +759,8 @@ class Ditras(EPR):
             Start time of the simulation.
         end_date : pandas.Timestamp or datetime
             End time of the simulation.
-        spatial_tessellation : DataFrame or GeoDataFrame
-            Division of the territory into locations. Must include either a
-            ``geometry`` column or explicit ``lat`` / ``lng`` columns.
+        spatial_tessellation : Locations
+            Global catalogue of the places agents can visit.
         gravity_singly : Gravity or None, optional
             A singly constrained `Gravity` model for the exploration phase.
             If ``None``, a default ``Gravity(gravity_type="singly constrained")``
@@ -770,55 +768,41 @@ class Ditras(EPR):
         n_agents : int, optional
             Number of agents to simulate. The default is ``1``.
         starting_locations : list of int or None, optional
-            One tessellation index per agent as the starting (home) location. If
+            Row position in the locations of each agent's home. If
             ``None``, chosen uniformly at random. The default is ``None``.
-        relevance_column : str, optional
-            Column in ``spatial_tessellation`` used as location relevance for the
-            gravity exploration phase. The default is ``"relevance"``.
+        relevance_column : str or None, optional
+            Column of the locations used as relevance for the gravity exploration phase;
+            None treats all locations as equally relevant. The default is ``"relevance"``.
         random_state : int or None, optional
             Random seed for reproducibility. The default is ``None``.
+
         Returns
         -------
-        DataFrame
+        TrajDataFrame
             Synthetic trajectories with columns ``uid``, ``datetime``, ``lat``,
-            and ``lng``.
+            and ``lng``, in the backend of the locations.
+
+        Raises
+        ------
+        IndexError
+            If ``starting_locations`` has fewer entries than ``n_agents``.
+        TypeError
+            If ``gravity_singly`` is not a `Gravity` instance, or ``spatial_tessellation`` is not a
+            ``Locations`` catalogue.
+        AttributeError
+            If ``gravity_singly`` is not singly constrained.
+        ValueError
+            If ``random_state`` is negative or the relevance column is missing.
         """
-        from fastmob import _core
-
-        if starting_locations is not None and len(starting_locations) < n_agents:
-            raise IndexError("The number of starting locations is smaller than the number of agents.")
-        if random_state is not None and int(random_state) < 0:
-            raise ValueError("random_state must be a non-negative integer.")
-        if gravity_singly is None:
-            self.gravity_singly = Gravity(gravity_type="singly constrained")
-        elif isinstance(gravity_singly, Gravity):
-            if gravity_singly.gravity_type != "singly constrained":
-                raise AttributeError(
-                    "Argument `gravity_singly` should be a skmob.models.gravity.Gravity object "
-                    "with argument `gravity_type` equal to 'singly constrained'."
-                )
-            self.gravity_singly = gravity_singly
-        else:
-            raise TypeError("Argument `gravity_singly` should be of type skmob.models.gravity.Gravity.")
-
-        parameters = {
-            "model": {
-                "class": self.__class__.__init__,
-                "generate": {
-                    "start_date": start_date,
-                    "end_date": end_date,
-                    "gravity_singly": gravity_singly,
-                    "n_agents": n_agents,
-                    "relevance_column": relevance_column,
-                    "random_state": random_state,
-                },
-            }
-        }
+        _require_starting_locations(starting_locations, n_agents)
+        _require_non_negative_seed(random_state)
+        self._set_gravity(gravity_singly)
+        parameters = self._run_parameters(
+            start_date, end_date, gravity_singly, n_agents, relevance_column, random_state
+        )
 
         self._trajectories_ = []
-        self._spatial_tessellation, output_backend, self.latitudes, self.longitudes, self.relevances = (
-            _tessellation_arrays(spatial_tessellation, relevance_column)
-        )
+        backend = self._load_locations(spatial_tessellation, relevance_column)
 
         start_ts = int(start_date.timestamp())
         end_ts = int(end_date.timestamp())
@@ -826,9 +810,10 @@ class Ditras(EPR):
         slot_seconds = 86400 // slots_per_day
         total_slots = (end_ts - start_ts) // slot_seconds
 
-        # Batch-generate diaries — pass None if unfitted; Rust builds home-only CDF fallback
+        # An unfitted generator passes None, for which Rust builds a stay-at-home chain.
         diary_seed = int(random_state) if random_state is not None else secrets.randbits(31)
-        flat_ts, flat_locs, d_starts, d_ends = _core.markov_diary_batch_generate_arrow(
+        # The diary of agent `i` is the slice `diary_starts[i]:diary_ends[i]` of the two flat arrays.
+        diary_timestamps, diary_locations, diary_starts, diary_ends = _core.markov_diary_batch_generate_arrow(
             self._diary_generator._cdf_matrix_flat,
             total_slots,
             start_ts,
@@ -836,18 +821,15 @@ class Ditras(EPR):
             diary_seed,
             slots_per_day,
         )
-        agent_ids, lats_out, lngs_out, timestamps = _core.model_ditras_simulate_agents_arrow(
+        agent_ids, lats, lngs, timestamps = _core.model_ditras_simulate_agents_arrow(
             self.latitudes,
             self.longitudes,
             self.relevances,
-            flat_ts,
-            flat_locs,
-            pa.array(d_starts, type=pa.int64()),
-            pa.array(d_ends, type=pa.int64()),
-            self.gravity_singly.deterrence_func_type,
-            float(self.gravity_singly.deterrence_func_args[0]),
-            float(self.gravity_singly.origin_exp),
-            float(self.gravity_singly.destination_exp),
+            diary_timestamps,
+            diary_locations,
+            pa.array(diary_starts, type=pa.int64()),
+            pa.array(diary_ends, type=pa.int64()),
+            *self._gravity_kernel_args(),
             float(self._rho),
             float(self._gamma),
             start_ts,
@@ -856,12 +838,4 @@ class Ditras(EPR):
             None if random_state is None else int(random_state),
             None if starting_locations is None else pa.array(starting_locations, type=pa.int64()),
         )
-
-        rows = _trajectory_native_frame(agent_ids, lats_out, lngs_out, timestamps, output_backend)
-        return TrajDataFrame(
-            nw.from_native(rows, eager_only=True)
-            .sort(["uid", "datetime"])
-            .select(["uid", "datetime", "lat", "lng"])
-            .to_native(),
-            parameters=parameters,
-        )
+        return _trajectory_frame(pa.array(agent_ids), lats, lngs, timestamps, backend, parameters=parameters)

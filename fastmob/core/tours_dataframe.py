@@ -9,7 +9,7 @@ stateful per-user tour scan runs in the Rust hierarchy kernel.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 
@@ -17,14 +17,19 @@ from fastmob._core import tours_from_trips
 from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _as_arrow,
-    _factorize_arrow_values,
     _list_column_from_offsets,
     _narwhals_safe_value,
-    _uint32_series,
     _values_to_list,
 )
 
-from .base import BaseDataFrame
+from ._hierarchy_common import _UID_CODE_COL, _uid_labels_by_code, _with_interval_datetimes, _with_uid_codes
+from .base import BaseDataFrame, _require_columns
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from .staypoints_dataframe import Staypoints
+    from .trips_dataframe import Trips
 
 _REQUIRED_COLUMNS = ["tour_id", "started_at", "finished_at"]
 
@@ -47,32 +52,34 @@ class Tours(BaseDataFrame):
         When True (default), check that required columns are present.
     """
 
-    def __init__(self, df: Any, uid_col: str | None = None, validate: bool = True):
+    def __init__(self, df: IntoDataFrame, uid_col: str | None = None, validate: bool = True) -> None:
         super().__init__(df)
         self.uid_col = uid_col
         if validate:
-            nw_df = nw.from_native(df, eager_only=True)
-            missing = [col for col in _REQUIRED_COLUMNS if col not in nw_df.columns]
-            if missing:
-                raise ValueError(f"Tours is missing required columns: {missing}")
+            _require_columns(nw.from_native(df, eager_only=True), _REQUIRED_COLUMNS, "Tours")
 
     @staticmethod
-    def from_trips(trips: Any, staypoints_with_location: Any) -> Tours:
+    def from_trips(trips: Trips, staypoints_with_location: Staypoints) -> Tours:
         """Group consecutive trips into tours.
 
-        See `fastmob.core.trips_dataframe.Trips.generate_tours`.
+        1. Look up the location of each trip's origin and destination staypoint.
+        2. Order the trips by user and start time.
+        3. Scan each user's trips in Rust: a tour starts at a trip with a known origin location and ends at the first
+           trip from there on that arrives at that location. The search resumes after it, so tours never overlap.
+        4. Build one row per tour.
 
         Parameters
         ----------
         trips : Trips
-            Trip summaries to scan chronologically.
+            Trip summaries to scan.
         staypoints_with_location : Staypoints
-            Staypoints carrying ``staypoint_id`` and ``location_id`` columns.
+            Staypoints carrying ``staypoint_id`` and ``location_id`` columns, see
+            `Staypoints.generate_user_locations`.
 
         Returns
         -------
         Tours
-            Round-trip summaries with an anchor location and journey IDs.
+            Round trips with their anchor location and the trip ids of each journey.
 
         Raises
         ------
@@ -99,25 +106,7 @@ class Tours(BaseDataFrame):
         if not uid_col:
             tl_nw = tl_nw.with_columns(nw.lit(0, dtype=nw.Int64).alias(group_key))
 
-        sp_lookup = sp_nw.select(
-            nw.col("staypoint_id").cast(nw.Int64),
-            nw.col("location_id").cast(nw.Int64),
-        )
-        origin_lookup = sp_lookup.rename(
-            {"staypoint_id": "__origin_staypoint_key__", "location_id": "__origin_location_id__"}
-        )
-        destination_lookup = sp_lookup.rename(
-            {"staypoint_id": "__destination_staypoint_key__", "location_id": "__destination_location_id__"}
-        )
-        tl_nw = tl_nw.with_columns(
-            nw.col("origin_staypoint_id").fill_null(NULL_I64).cast(nw.Int64).alias("__origin_staypoint_key__"),
-            nw.col("destination_staypoint_id")
-            .fill_null(NULL_I64)
-            .cast(nw.Int64)
-            .alias("__destination_staypoint_key__"),
-        )
-        tl_nw = tl_nw.join(origin_lookup, on="__origin_staypoint_key__", how="left")
-        tl_nw = tl_nw.join(destination_lookup, on="__destination_staypoint_key__", how="left")
+        tl_nw = _with_endpoint_locations(tl_nw, sp_nw)
         tl_nw = tl_nw.sort([group_key, "started_at"]).with_columns(
             nw.col("trip_id").cast(nw.Int64),
             nw.col("started_at").cast(nw.Datetime("us")).dt.timestamp("us").cast(nw.Int64).alias("__started_at_us__"),
@@ -125,20 +114,8 @@ class Tours(BaseDataFrame):
             nw.col("__origin_location_id__").fill_null(NULL_I64).cast(nw.Int64),
             nw.col("__destination_location_id__").fill_null(NULL_I64).cast(nw.Int64),
         )
-        if uid_col:
-            uid_code_col = "__fastmob_uid_codes__"
-            codes, _ = _factorize_arrow_values(tl_nw.get_column(group_key), sort=False, labels=False)
-            tl_nw = tl_nw.with_columns(_uint32_series(tl_nw, codes, uid_code_col))
-            code_to_uid = dict(
-                zip(
-                    tl_nw.get_column(uid_code_col).to_list(),
-                    tl_nw.get_column(group_key).to_list(),
-                )
-            )
-        else:
-            uid_code_col = "__fastmob_uid_codes__"
-            tl_nw = tl_nw.with_columns(nw.lit(0, dtype=nw.UInt32).alias(uid_code_col))
-            code_to_uid = {}
+        tl_nw = _with_uid_codes(tl_nw, uid_col)
+        code_to_uid = _uid_labels_by_code(tl_nw, group_key) if uid_col else {}
 
         (
             out_uid_codes,
@@ -148,7 +125,7 @@ class Tours(BaseDataFrame):
             journey_offsets,
             flat_journey,
         ) = tours_from_trips(
-            _as_arrow(tl_nw.get_column(uid_code_col)),
+            _as_arrow(tl_nw.get_column(_UID_CODE_COL)),
             _as_arrow(tl_nw.get_column("trip_id")),
             _as_arrow(tl_nw.get_column("__started_at_us__")),
             _as_arrow(tl_nw.get_column("__finished_at_us__")),
@@ -167,11 +144,7 @@ class Tours(BaseDataFrame):
         if uid_col:
             out_dict[uid_col] = [code_to_uid[code] for code in uid_codes_list]
 
-        out = nw.from_dict(out_dict, backend=tl_nw.implementation).with_columns(
-            nw.col("__started_at_us__").cast(nw.Datetime("us")).alias("started_at"),
-            nw.col("__finished_at_us__").cast(nw.Datetime("us")).alias("finished_at"),
-        )
-        out = out.drop("__started_at_us__", "__finished_at_us__")
+        out = _with_interval_datetimes(nw.from_dict(out_dict, backend=tl_nw.implementation))
         column_order = ([uid_col] if uid_col else []) + [
             "tour_id",
             "started_at",
@@ -180,3 +153,26 @@ class Tours(BaseDataFrame):
             "journey",
         ]
         return Tours(out.select(column_order).to_native(), uid_col=uid_col)
+
+
+def _with_endpoint_locations(trips_nw: nw.DataFrame, staypoints_nw: nw.DataFrame) -> nw.DataFrame:
+    """Add ``__origin_location_id__``/``__destination_location_id__`` from each trip's two staypoints.
+
+    Staypoint ids are joined with missing ones filled by ``NULL_I64``, so both sides have an ``int64`` key.
+    """
+    sp_lookup = staypoints_nw.select(
+        nw.col("staypoint_id").cast(nw.Int64),
+        nw.col("location_id").cast(nw.Int64),
+    )
+    origin_lookup = sp_lookup.rename(
+        {"staypoint_id": "__origin_staypoint_key__", "location_id": "__origin_location_id__"}
+    )
+    destination_lookup = sp_lookup.rename(
+        {"staypoint_id": "__destination_staypoint_key__", "location_id": "__destination_location_id__"}
+    )
+    trips_nw = trips_nw.with_columns(
+        nw.col("origin_staypoint_id").fill_null(NULL_I64).cast(nw.Int64).alias("__origin_staypoint_key__"),
+        nw.col("destination_staypoint_id").fill_null(NULL_I64).cast(nw.Int64).alias("__destination_staypoint_key__"),
+    )
+    trips_nw = trips_nw.join(origin_lookup, on="__origin_staypoint_key__", how="left")
+    return trips_nw.join(destination_lookup, on="__destination_staypoint_key__", how="left")

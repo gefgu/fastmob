@@ -23,15 +23,17 @@ if TYPE_CHECKING:
 class Positionfixes(TrajDataFrame):
     """Semantic alias for `TrajDataFrame` at the base of the
     Positionfixes -> Staypoints -> Triplegs -> Trips -> Tours hierarchy.
+
+    Takes the same parameters as `TrajDataFrame`.
     """
 
     def generate_staypoints(self, **kwargs: Any) -> Staypoints:
         """Detect stop locations, returning them as a typed `Staypoints` level.
 
-        Thin wrapper around `fastmob.preprocessing.stay_locations`: renames
-        its ``datetime``/``leaving_datetime`` output columns to
-        ``started_at``/``finished_at`` and records the stop-detection
-        parameters used (so `generate_triplegs` can reuse them by default).
+        1. Detect the stops with `fastmob.preprocessing.stay_locations`.
+        2. Rename its ``datetime``/``leaving_datetime`` columns to ``started_at``/``finished_at``.
+        3. Number the stops in a ``staypoint_id`` column.
+        4. Record ``kwargs`` on the result, so that `generate_triplegs` detects the same stops.
 
         Parameters
         ----------
@@ -78,11 +80,7 @@ class Positionfixes(TrajDataFrame):
         stops_nw = nw.from_native(stops, eager_only=True).rename(
             {self.datetime_col: "started_at", "leaving_datetime": "finished_at"}
         )
-        # A stable identity for each staypoint, assigned once here and
-        # carried through as an ordinary data column by every later
-        # operation (generate_user_locations' cluster() resort, create_activity_flag,
-        # ...) -- Trips.generate_trips needs it to record which staypoint
-        # brackets each trip.
+        # Assigned here, once, so that it survives later re-sorting: Trips records each trip's staypoints by it.
         stops_nw = stops_nw.with_row_index("staypoint_id")
         return Staypoints(
             stops_nw.to_native(),
@@ -102,6 +100,8 @@ class Positionfixes(TrajDataFrame):
     ) -> Triplegs:
         """Derive movement segments (triplegs) between staypoints.
 
+        See `Triplegs.from_positionfixes` for the steps.
+
         Parameters
         ----------
         staypoints : Staypoints
@@ -109,8 +109,7 @@ class Positionfixes(TrajDataFrame):
             via `generate_staypoints`, so stop-detection parameters
             match).
         gap_threshold_min : float, optional
-            Reserved for future gap-based tripleg splitting; unused by the
-            current ``"between_staypoints"`` method. Default ``15.0``.
+            Accepted for a future gap-based splitting; has no effect.
         **stop_kwargs
             Stop-detection parameter overrides forwarded to
             `fastmob.preprocessing.segment` (``stop_radius_km``,
@@ -124,10 +123,21 @@ class Positionfixes(TrajDataFrame):
 
         Examples
         --------
+        >>> import pandas as pd
+        >>> from fastmob import Positionfixes
+        >>> start = pd.Timestamp("2024-01-01")
+        >>> minutes = [0, 10, 20, 30, 35, 39, 40, 50, 60, 70]
+        >>> lngs = [0.0, 0.0, 0.0, 0.0, 0.05, 0.09, 0.1, 0.1, 0.1, 0.1]
+        >>> fixes = Positionfixes(pd.DataFrame({
+        ...     "uid": "u1",
+        ...     "datetime": [start + pd.Timedelta(minutes=m) for m in minutes],
+        ...     "lat": 0.0,
+        ...     "lng": lngs,
+        ... }))
         >>> staypoints = fixes.generate_staypoints(minutes_for_a_stop=20, spatial_radius_km=0.2)
         >>> triplegs = fixes.generate_triplegs(staypoints)
         >>> triplegs.df[["tripleg_id", "duration_s"]].to_dict("records")
-        [{'tripleg_id': 1, 'duration_s': 540.0}]
+        [{'tripleg_id': 1, 'duration_s': 300.0}]
         """
         from .triplegs_dataframe import Triplegs
 

@@ -9,7 +9,7 @@ trajectory into a per-user summary like the measures under
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
@@ -23,10 +23,15 @@ from fastmob.integration._columns import (
 )
 from fastmob.utils._common import _as_arrow, _decoded_arrow, _detect_trajectory_columns, _timestamp_arrow
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.base import BaseDataFrame
+
 
 def join_with_events(
-    traj: Any,
-    events_df: Any,
+    traj: IntoDataFrame | BaseDataFrame,
+    events_df: IntoDataFrame,
     *,
     lat_col: str | None = None,
     lng_col: str | None = None,
@@ -37,7 +42,7 @@ def join_with_events(
     event_id_col: str = "event_id",
     event_type_col: str = "event_type",
     time_window_s: float = 900.0,
-) -> Any:
+) -> IntoDataFrame:
     """Join each trajectory point with the nearest event within a time window.
 
     Mirrors PyMove's ``join_with_events``: among events whose timestamp

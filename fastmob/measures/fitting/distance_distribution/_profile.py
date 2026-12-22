@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyarrow as pa
 
-from ._likelihood import _Grid, _neg_ll
+from ._likelihood import _neg_ll
 from ._optimise import _nelder_mead
 from ._transforms import _BOUND_MARGIN, _at_edge, _position, _to_params, _to_unconstrained, _value_at
 
@@ -87,7 +87,7 @@ class _Profile:
         self.fit = fit
         self.index = names.index(parameter)
         self.spec = specs[self.index]
-        self.grid = _Grid(fit.xmin, fit.xmax, len(fit.counts))
+        self.grid, _ = fit._grid()
         self.mle = np.array([fit.parameters[n] for n in names])
         self.free = [sp for i, sp in enumerate(specs) if i != self.index]
         self.rng = np.random.default_rng(0)

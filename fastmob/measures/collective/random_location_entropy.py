@@ -1,31 +1,39 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
-from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _detect_trajectory_columns, _with_datetime_column
+from ._location_entropy import _location_visits, _single_user_entropy
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.trajectory_dataframe import TrajDataFrame
 
 
 def random_location_entropy(
-    traj: Any,
+    traj: IntoDataFrame | TrajDataFrame,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the random entropy for each distinct location across all users.
 
     Random location entropy is \\(\\log_2(n)\\), where \\(n\\) is the number of
     distinct users who visited the location.  A location is a unique exact
     ``(lat, lng)`` pair, as in scikit-mobility.
 
+    1. Keep the rows with a datetime and a position, and cast the coordinates to ``Float64``.
+    2. Count the distinct users of each location.
+    3. Take the base-2 logarithm of the count.
+
     Parameters
     ----------
-    traj : dataframe
+    traj : dataframe or TrajDataFrame
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
         A user-ID column is optional; when absent all rows are treated as
@@ -41,8 +49,8 @@ def random_location_entropy(
 
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per distinct ``(lat, lng)`` location with columns
+    dataframe
+        One row per distinct ``(lat, lng)`` location, sorted by it, with columns
         ``[lat_col, lng_col, "random_entropy"]``.
         The returned backend matches the input backend.
 
@@ -84,44 +92,18 @@ def random_location_entropy(
     --------
     uncorrelated_location_entropy : Location entropy weighted by visitor frequency.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
+    df, lat_col, lng_col, uid_col = _location_visits(
+        traj, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
     )
-    # Narrow to only the columns this measure touches before the null-drop/
-    # cast pass -- avoids materializing/casting the caller's full (possibly
-    # much wider, e.g. visit-shaped) trajectory frame for an op that only
-    # ever needs datetime/uid/lat/lng. Same drop_nulls subset (datetime,
-    # lat, lng -- not uid) and same conditional Float64 cast as the shared
-    # _prepare_trajectory helper this replaces, so output is unchanged.
-    select_cols = [datetime_col, lat_col, lng_col] + ([uid_col] if uid_col is not None else [])
-    df = df.select(select_cols)
-    df = _with_datetime_column(df, datetime_col)
-    if df.schema[lat_col] != nw.Float64 or df.schema[lng_col] != nw.Float64:
-        df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
-    df = df.drop_nulls(subset=[datetime_col, lat_col, lng_col])
-
     if uid_col is None:
-        # Single user: each location is visited by exactly 1 user -> entropy = 0.
-        locs = df.select([lat_col, lng_col]).unique().sort([lat_col, lng_col])
-        result = locs.with_columns(nw.lit(0.0).alias("random_entropy"))
-        return result.to_native()
+        return _single_user_entropy(df, lat_col, lng_col, "random_entropy").to_native()
 
-    # Count distinct users per (lat, lng) location.
-    grouped = (
+    users_per_location = (
         df.select([uid_col, lat_col, lng_col])
-        .unique()  # one row per (uid, lat, lng) combination
+        .unique()
         .group_by([lat_col, lng_col])
         .agg(nw.col(uid_col).n_unique().alias("__n_users__"))
         .sort([lat_col, lng_col])
     )
-
-    result = grouped.with_columns((nw.col("__n_users__").log() / math.log(2)).alias("random_entropy")).select(
-        [lat_col, lng_col, "random_entropy"]
-    )
-
-    return result.to_native()
+    entropy = (nw.col("__n_users__").log() / math.log(2)).alias("random_entropy")
+    return users_per_location.with_columns(entropy).select([lat_col, lng_col, "random_entropy"]).to_native()

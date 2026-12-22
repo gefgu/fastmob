@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -14,9 +14,14 @@ from fastmob.utils._common import (
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.trajectory_dataframe import TrajDataFrame
+
 
 def mean_square_displacement(
-    traj: Any,
+    traj: IntoDataFrame | TrajDataFrame,
     *,
     days: int = 0,
     hours: int = 1,
@@ -41,9 +46,14 @@ def mean_square_displacement(
     reference position (first recorded point) of individual :math:`i`, and
     :math:`r^{(i)}(t)` is their position at time offset :math:`t`.
 
+    1. Group the row numbers by user, in time order.
+    2. In Rust, take each user's first position and their last one at most ``t`` after it, skipping rows without a
+       time or a finite position.
+    3. Average the squared haversine distance between the two over the users that have such rows.
+
     Parameters
     ----------
-    traj : dataframe
+    traj : dataframe or TrajDataFrame
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
     days : int, optional
@@ -66,8 +76,7 @@ def mean_square_displacement(
     -------
     float
         Mean square displacement in km².  Returns 0.0 when the trajectory is
-        empty or every user's displacement window is trivially at the start.
-
+        empty or no user moves within the time offset.
 
     Examples
     --------
@@ -118,14 +127,19 @@ def mean_square_displacement(
         nw.col(lat_col).cast(nw.Float64),
         nw.col(lng_col).cast(nw.Float64),
     )
-
     if len(df) == 0:
         return 0.0
 
-    timestamps_data = _timestamp_arrow(df, datetime_col, as_ms=True)
-    timestamp_arrow = _timestamp_arrow(df, datetime_col)
-    _uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamp_arrow)
+    # The kernel reads milliseconds; the time ordering reads the timestamps themselves.
+    timestamps_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
+    timestamps = _timestamp_arrow(df, datetime_col)
+    _, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamps)
 
-    lats_data = _as_arrow(df.get_column(lat_col))
-    lngs_data = _as_arrow(df.get_column(lng_col))
-    return mean_square_displacement_indexed(lats_data, lngs_data, timestamps_data, indices, ends, delta_s)
+    return mean_square_displacement_indexed(
+        _as_arrow(df.get_column(lat_col)),
+        _as_arrow(df.get_column(lng_col)),
+        timestamps_ms,
+        indices,
+        ends,
+        delta_s,
+    )

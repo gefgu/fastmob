@@ -1,18 +1,15 @@
-"""Generic grouped-comparison engine backing ``BaseDataFrame.compare_to()``.
+"""Grouped comparison of one column between two dataframes, behind ``BaseDataFrame.compare_to()``.
 
-Replaces the earlier per-grouping-semantic wrapper functions
-(``column_distribution_wasserstein_distance``, ``visits_per_user_wasserstein_distance``,
-``dwell_time_wasserstein_distance``, ...): grouping is just "an existing column",
-and the metric is a pluggable callable. Fine for a handful of groups
-(``day_period``, ``purpose``, weekday); not intended for high-cardinality grouping
-(e.g. ``group_col="uid"`` with thousands of users) -- pre-aggregate first in that
-case, then compare the aggregate.
+A group is simply an existing column and the metric is a pluggable function. Each group filters both frames once, so
+this suits a handful of groups (day period, purpose, weekday), not thousands (such as ``group_col="uid"``):
+aggregate first in that case, then compare the aggregates.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -20,22 +17,34 @@ from fastmob.utils._common import _detect_required_column, _finite_arrow_array
 
 from .metrics import wasserstein_distance
 
+if TYPE_CHECKING:
+    import pyarrow as pa
+    from narwhals.typing import IntoDataFrame
+
 
 @dataclass(frozen=True)
 class ComparisonResult:
-    """Result of `compare_to`: an overall value and, if grouped, a per-group breakdown."""
+    """Result of `compare_to`.
+
+    Parameters
+    ----------
+    overall : float
+        The metric over all values or, when grouped, its mean over the groups.
+    groups : list of (label, float) or None
+        The metric of each group, or None when not grouped or no group could be compared.
+    """
 
     overall: float
-    groups: list[tuple[Any, float]] | None = None
+    groups: list[tuple[Hashable, float]] | None = None
 
 
 def compare_to(
-    df1: Any,
-    df2: Any,
+    df1: IntoDataFrame,
+    df2: IntoDataFrame,
     value_col: str,
     *,
     group_col: str | None = None,
-    metric: Callable[[Any, Any], float] | None = None,
+    metric: Callable[[pa.Array | pa.ChunkedArray, pa.Array | pa.ChunkedArray], float] | None = None,
 ) -> ComparisonResult:
     """Compare ``value_col`` between two dataframes, optionally grouped by ``group_col``.
 
@@ -91,7 +100,7 @@ def compare_to(
     labels2 = set(n2.get_column(group_col).unique().to_list())
     labels = sorted((labels1 & labels2) - {None}, key=str)
 
-    groups: list[tuple[Any, float]] = []
+    groups: list[tuple[Hashable, float]] = []
     for label in labels:
         v1 = _finite_arrow_array(n1.filter(nw.col(group_col) == label).get_column(value_col))
         v2 = _finite_arrow_array(n2.filter(nw.col(group_col) == label).get_column(value_col))

@@ -42,8 +42,9 @@ def fetch_rail_network(
         Overture Maps release id, for example ``"2026-10-21.0"``. Old releases are removed from the public bucket,
         so choose a current one.
     classes : list of str, optional
-        Overture rail classes to keep (default: light rail, standard gauge, subway and tram).
-    speed_kmh_by_class : dict, optional
+        Overture rail classes to keep (default: ``fastmob.constants.DEFAULT_RAIL_CLASSES``: subway, tram, light rail,
+        monorail and standard gauge).
+    speed_kmh_by_class : dict of str to float, optional
         Speed in km/h for each class, used to compute travel times.
     default_speed_kmh : float, optional
         Speed for a class not in ``speed_kmh_by_class``. Default 35.

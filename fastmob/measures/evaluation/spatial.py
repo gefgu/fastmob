@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
+import pyarrow as pa
 
 from fastmob.utils._common import _as_arrow, _detect_required_column
 
@@ -13,31 +14,63 @@ try:
 except ImportError:  # Built without the optional SIMD/wass backend.
     _stvd_emd = None
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
 _TIME_CANDIDATES = ["time_bin", "time", "hour", "timestamp"]
 _WEIGHT_CANDIDATES = ["mean_volume", "volume", "weight", "count", "density"]
 _LAT_CANDIDATES = ["center_lat", "lat", "latitude"]
 _LNG_CANDIDATES = ["center_lng", "lng", "lon", "longitude"]
 
 
-def _route_and_call(
-    arrays_a: tuple[nw.Series, nw.Series, nw.Series, nw.Series],
-    arrays_b: tuple[nw.Series, nw.Series, nw.Series, nw.Series],
-    alpha: float,
-    cyclical_period: float,
-    reg: float,
-    max_iter: int,
-    tol: float | None,
-) -> float:
-    if _stvd_emd is None:
-        raise ImportError("stvd_emd requires fastmob to be built with the optional stvd-emd feature")
+def _kernel_columns(
+    df: nw.DataFrame,
+    time_col: str,
+    lat_col: str,
+    lng_col: str,
+    weight_col: str,
+) -> tuple[pa.Array, pa.Array, pa.Array, pa.Array]:
+    """Return one distribution's columns in the order the kernel takes them.
 
-    args = [_as_arrow(x) for x in (*arrays_a, *arrays_b)]
-    return _stvd_emd(*args, alpha, cyclical_period, reg, max_iter, tol)
+    1. Turn each ``"HH:MM"`` time into minutes since midnight.
+    2. Cast coordinates and weights to ``Float64``.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        The distribution.
+    time_col : str
+        Column of ``"HH:MM"`` strings.
+    lat_col : str
+        Latitude column.
+    lng_col : str
+        Longitude column.
+    weight_col : str
+        Weight column.
+
+    Returns
+    -------
+    tuple of pyarrow.Array
+        Latitudes, longitudes, times in minutes and weights.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"t": ["01:30"], "lat": [0], "lng": [0], "w": [1]}), eager_only=True)
+    >>> _kernel_columns(df, "t", "lat", "lng", "w")[2].to_pylist()
+    [90.0]
+    """
+    time = df.get_column(time_col)
+    minutes = time.str.slice(0, 2).cast(nw.Float64) * 60 + time.str.slice(3, 5).cast(nw.Float64)
+    lats = df.get_column(lat_col).cast(nw.Float64)
+    lngs = df.get_column(lng_col).cast(nw.Float64)
+    weights = df.get_column(weight_col).cast(nw.Float64)
+    return _as_arrow(lats), _as_arrow(lngs), _as_arrow(minutes), _as_arrow(weights)
 
 
 def stvd_emd(
-    dist_a: Any,
-    dist_b: Any,
+    dist_a: IntoDataFrame,
+    dist_b: IntoDataFrame,
     alpha: float = 10.0,
     cyclical_period: float = 1440.0,
     *,
@@ -62,43 +95,54 @@ def stvd_emd(
     points at times ``t1``/``t2`` contribute ``2 * r * sin(d_theta / 2)``
     metres, where ``r = alpha * cyclical_period / (2*pi)``,
     ``theta = 2*pi*(t / cyclical_period)``, and ``d_theta`` is the shortest
-    angular difference between the two times.
+    angular difference between the two times. The cost of a pair is the
+    hypotenuse of the two distances, and only nearby pairs are considered.
+
+    1. Resolve the four columns on ``dist_a``; ``dist_b`` must use the same names.
+    2. Turn the time bins into minutes since midnight.
+    3. Solve the transport problem in Rust, with the weights of each side normalised to sum to 1.
 
     Parameters
     ----------
-    dist_a
+    dist_a : dataframe
         Any Narwhals-compatible eager DataFrame (pandas, polars, …).
-    dist_b
-        Any Narwhals-compatible eager DataFrame (pandas, polars, …).
-    alpha:
+    dist_b : dataframe
+        The other distribution, with the same column names.
+    alpha : float, optional
         Space-time tradeoff: 1 minute equals ``alpha`` metres. Default ``10.0``.
-    cyclical_period:
+    cyclical_period : float, optional
         Wrap-around period in minutes. Default ``1440`` (one day).
-    time_col:
+    time_col : str, optional
         Explicit time column name. Auto-detected when ``None``.
-    weight_col:
+    weight_col : str, optional
         Explicit weight column name. Auto-detected when ``None``.
-    lat_col
-        Explicit latitude/longitude column names. Auto-detected when ``None``.
-    lng_col
-        Explicit latitude/longitude column names. Auto-detected when ``None``.
-    reg:
+    lat_col : str, optional
+        Explicit latitude column name. Auto-detected when ``None``.
+    lng_col : str, optional
+        Explicit longitude column name. Auto-detected when ``None``.
+    reg : float, optional
         Sinkhorn entropic regularization strength (same units as the cost
         matrix, metres). Smaller values approximate exact optimal transport
         more closely but are more prone to numerical underflow. Default
         ``0.01``.
-    max_iter:
+    max_iter : int, optional
         Maximum number of Sinkhorn dual-update iterations. Default ``200``.
-    tol:
-        Optional marginal-constraint convergence tolerance. When set, the
-        solver stops early once the dual updates converge to within ``tol``
-        instead of always running ``max_iter`` rounds. Default ``None``
-        (always run the full ``max_iter``, matching prior behavior).
+    tol : float, optional
+        Marginal-constraint convergence tolerance. When set, the solver stops
+        early once the error is below ``tol``, and fails if it never is.
+        Default ``None``: run exactly ``max_iter`` rounds.
 
     Returns
     -------
     float
         Spatio-temporal Wasserstein distance in metres.
+
+    Raises
+    ------
+    ImportError
+        If fastmob was built without the ``stvd-emd`` feature.
+    ValueError
+        If a column is missing, a distribution is empty or has invalid values, or ``tol`` is not reached.
 
     Examples
     --------
@@ -126,41 +170,16 @@ def stvd_emd(
     nw_a = nw.from_native(dist_a, eager_only=True)
     nw_b = nw.from_native(dist_b, eager_only=True)
 
-    cols_b = nw_b.columns
+    time_col = _detect_required_column(nw_a, time_col, _TIME_CANDIDATES)
+    weight_col = _detect_required_column(nw_a, weight_col, _WEIGHT_CANDIDATES)
+    lat_col = _detect_required_column(nw_a, lat_col, _LAT_CANDIDATES)
+    lng_col = _detect_required_column(nw_a, lng_col, _LNG_CANDIDATES)
+    for column, role in [(time_col, "time"), (weight_col, "weight"), (lat_col, "latitude"), (lng_col, "longitude")]:
+        if column not in nw_b.columns:
+            raise ValueError(f"Column {column!r} ({role}) not found in dist_b")
 
-    tc = _detect_required_column(nw_a, time_col, _TIME_CANDIDATES)
-    wc = _detect_required_column(nw_a, weight_col, _WEIGHT_CANDIDATES)
-    lac = _detect_required_column(nw_a, lat_col, _LAT_CANDIDATES)
-    lnc = _detect_required_column(nw_a, lng_col, _LNG_CANDIDATES)
-
-    for col, role in [(tc, "time"), (wc, "weight"), (lac, "latitude"), (lnc, "longitude")]:
-        if col not in cols_b:
-            raise ValueError(f"Column {col!r} ({role}) not found in dist_b")
-
-    def prepare_arrays(
-        df: nw.DataFrame,
-        time_col: str,
-        lat_col: str,
-        lng_col: str,
-        weight_col: str,
-    ) -> tuple[nw.Series, nw.Series, nw.Series, nw.Series]:
-        t_col = df.get_column(time_col)
-        times = t_col.str.slice(0, 2).cast(nw.Float64) * 60 + t_col.str.slice(3, 5).cast(nw.Float64)
-        lats = df.get_column(lat_col).cast(nw.Float64)
-        lngs = df.get_column(lng_col).cast(nw.Float64)
-        weights = df.get_column(weight_col).cast(nw.Float64)
-
-        return lats, lngs, times, weights
-
-    arrays_a = prepare_arrays(nw_a, tc, lac, lnc, wc)
-    arrays_b = prepare_arrays(nw_b, tc, lac, lnc, wc)
-
-    return _route_and_call(
-        arrays_a,
-        arrays_b,
-        alpha,
-        cyclical_period,
-        reg,
-        max_iter,
-        tol,
-    )
+    columns_a = _kernel_columns(nw_a, time_col, lat_col, lng_col, weight_col)
+    columns_b = _kernel_columns(nw_b, time_col, lat_col, lng_col, weight_col)
+    if _stvd_emd is None:
+        raise ImportError("stvd_emd requires fastmob to be built with the optional stvd-emd feature")
+    return _stvd_emd(*columns_a, *columns_b, alpha, cyclical_period, reg, max_iter, tol)

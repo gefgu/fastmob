@@ -1,10 +1,16 @@
-"""Shared execution adapter for Rust-backed privacy risk functions."""
+"""The code path behind every privacy risk measure.
+
+Each public function in `fastmob.privacy` only names its attack and calls `assess_risk`, which prepares the columns,
+runs the Rust kernel ``privacy_assess_risk`` and builds the result with `_risk_table` or `_instance_table`.
+"""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Literal
 
 import narwhals as nw
+import pyarrow as pa
+import pyarrow.compute as pc
 
 from fastmob._core import privacy_assess_risk
 from fastmob.core.base import unwrap_native
@@ -16,12 +22,40 @@ from fastmob.utils._common import (
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+if TYPE_CHECKING:
+    from collections.abc import Hashable
+
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob._core import PrivacyRiskResult
+    from fastmob.core.base import BaseDataFrame
+    from fastmob.core.locations_dataframe import Locations
+    from fastmob.utils._common import ColumnLike
+
+AttackName = Literal[
+    "location", "sequence", "time", "unique_location", "frequency", "probability", "proportion", "home_work"
+]
+
+# Row index the kernel gives to an element that stands for a place rather than for one input row.
 _NO_ROW = (1 << 64) - 1
 
+_TIME_KEY_FORMATS = {
+    "year": "%Y",
+    "month": "%Y%m",
+    "day": "%Y%m%d",
+    "hour": "%Y%m%d%H",
+    "minute": "%Y%m%d%H%M",
+    "second": "%Y%m%d%H%M%S",
+}
 
-def _target_indices(df: nw.DataFrame, uid_col: str | None, uid_values: Any, targets: Any) -> Any:
-    import pyarrow as pa
 
+def _target_indices(
+    df: nw.DataFrame,
+    uid_col: str | None,
+    uid_values: pa.Array | pa.ChunkedArray | None,
+    targets: list[Hashable] | IntoDataFrame | None,
+) -> pa.Array:
+    """Turn the requested users into their positions in ``uid_values``; unknown ids are dropped."""
     if uid_col is None:
         return pa.array([0] if len(df) else [], type=pa.uint64())
     if targets is None:
@@ -34,68 +68,59 @@ def _target_indices(df: nw.DataFrame, uid_col: str | None, uid_values: Any, targ
     return pa.array([positions[value] for value in target_uids if value in positions], type=pa.uint64())
 
 
-def _time_keys(df: nw.DataFrame, datetime_col: str, precision: str) -> Any:
-    formats = {
-        "year": "%Y",
-        "month": "%Y%m",
-        "day": "%Y%m%d",
-        "hour": "%Y%m%d%H",
-        "minute": "%Y%m%d%H%M",
-        "second": "%Y%m%d%H%M%S",
-    }
+def _time_keys(df: nw.DataFrame, datetime_col: str, precision: str) -> pa.Array:
+    """Encode each row's time, truncated to ``precision``, as an integer code the kernel can compare."""
     normalized = precision.lower()
-    if normalized not in formats:
+    if normalized not in _TIME_KEY_FORMATS:
         raise ValueError("time_precision must be one of: Year, Month, Day, Hour, Minute, Second")
     values = df.with_columns(
-        nw.col(datetime_col).dt.to_string(formats[normalized]).alias("__privacy_time_key__")
+        nw.col(datetime_col).dt.to_string(_TIME_KEY_FORMATS[normalized]).alias("__privacy_time_key__")
     ).get_column("__privacy_time_key__")
     codes, _ = _factorize_arrow_values(values, sort=False, labels=False)
     return codes
 
 
-def _uids(uid_values: Any, indices: Any) -> Any:
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
+def _uids(uid_values: pa.Array | pa.ChunkedArray | None, indices: ColumnLike) -> list[int] | pa.Array | pa.ChunkedArray:
+    """Look up the user id of each position; without a user column everybody is user 1."""
     if uid_values is None:
         return [1] * len(indices)
     return pc.take(uid_values, pa.array(indices, type=pa.uint64()))
 
 
-def _result(
+def _risk_table(
     df: nw.DataFrame,
-    result: Any,
-    *,
-    uid_values: Any,
+    result: PrivacyRiskResult,
+    uid_values: pa.Array | pa.ChunkedArray | None,
+    uid_col: str | None,
+) -> IntoDataFrame:
+    """Build the one-row-per-user result (``force_instances=False``), sorted by user."""
+    output_uid = uid_col or "uid"
+    columns = {output_uid: _uids(uid_values, result.user_indices), "risk": result.risks}
+    return nw.from_dict(columns, backend=df.implementation).sort(output_uid).to_native()
+
+
+def _instance_table(
+    df: nw.DataFrame,
+    result: PrivacyRiskResult,
+    uid_values: pa.Array | pa.ChunkedArray | None,
     uid_col: str | None,
     lat_col: str,
     lng_col: str,
     datetime_col: str | None,
-    force_instances: bool,
-) -> Any:
-    output_uid = uid_col or "uid"
-    if not force_instances:
-        return (
-            nw.from_dict(
-                {output_uid: _uids(uid_values, result.user_indices), "risk": result.risks},
-                backend=df.implementation,
-            )
-            .sort(output_uid)
-            .to_native()
-        )
+) -> IntoDataFrame:
+    """Build the one-row-per-instance-element result (``force_instances=True``).
 
-    columns: dict[str, Any] = {
+    ``datetime_col`` is None for the attacks that do not use time; otherwise each element gets the time of the input
+    row it came from.
+    """
+    output_uid = uid_col or "uid"
+    columns = {
         lat_col: result.force_lats,
         lng_col: result.force_lngs,
     }
     if datetime_col is not None:
         values = df.get_column(datetime_col).to_list()
-        columns[datetime_col] = [
-            None
-            if int(index.as_py() if hasattr(index, "as_py") else index) == _NO_ROW
-            else values[int(index.as_py() if hasattr(index, "as_py") else index)]
-            for index in result.row_indices
-        ]
+        columns[datetime_col] = [None if row == _NO_ROW else values[row] for row in result.row_indices.to_pylist()]
     columns.update(
         {
             output_uid: _uids(uid_values, result.force_user_indices),
@@ -108,11 +133,11 @@ def _result(
 
 
 def assess_risk(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     knowledge_length: int,
     *,
-    attack: str,
-    targets: Any = None,
+    attack: AttackName,
+    targets: list[Hashable] | IntoDataFrame | None = None,
     force_instances: bool = False,
     tolerance: float = 0.0,
     time_precision: str | None = None,
@@ -122,9 +147,69 @@ def assess_risk(
     uid_col: str | None = None,
     require_datetime: bool = False,
     h3_resolution: int = 12,
-    locations: Any | None = None,
+    locations: Locations | None = None,
     location_id_col: str = "location_id",
-) -> Any:
+) -> IntoDataFrame:
+    """Run one re-identification attack and return its result table.
+
+    1. Check the numeric arguments and resolve the column names.
+    2. With ``locations``, check the trajectory's location ids against the catalogue.
+    3. Group the rows by user, in time order for the ``"sequence"`` attack, and encode the visit times when
+       ``time_precision`` is given.
+    4. Call the Rust kernel, which turns coordinates into H3 cells (unless ids were given), lists what an attacker
+       could know about each target and counts the users compatible with it.
+    5. Build the table with `_risk_table` or `_instance_table`.
+
+    Parameters
+    ----------
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    knowledge_length : int
+        How many items the attacker knows (at least 1). Ignored by ``"home_work"``.
+    attack : str
+        What an item is; one of `AttackName`.
+    targets : list or dataframe, optional
+        Users to assess; None assesses every user.
+    force_instances : bool, optional
+        Return every knowledge instance instead of one risk per user.
+    tolerance : float, optional
+        Relative error allowed on counts, probabilities or proportions.
+    time_precision : str, optional
+        Truncation of the visit times, for the ``"time"`` attack.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+    require_datetime : bool, optional
+        Whether the attack needs a datetime column.
+    h3_resolution : int, optional
+        H3 resolution of a place.
+    locations : Locations, optional
+        Global catalogue whose ids replace the H3 cells.
+    location_id_col : str, optional
+        Column of ``traj`` with those ids.
+
+    Returns
+    -------
+    DataFrame
+        See `fastmob.privacy.location_risk`.
+
+    Raises
+    ------
+    ValueError
+        For an out-of-range argument, or location ids or a catalogue that cannot be used.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({"uid": ["a", "a", "b"], "lat": [0.0, 1.0, 0.0], "lng": [0.0, 1.0, 0.0]})
+    >>> assess_risk(traj, 2, attack="location")["risk"].tolist()
+    [1.0, 0.5]
+    """
     if knowledge_length < 1:
         raise ValueError("knowledge_length must be greater than zero")
     if not 0.0 <= tolerance <= 1.0:
@@ -151,11 +236,7 @@ def assess_risk(
         present = set(df.get_column(location_id_col).drop_nulls().to_list())
         if present - known:
             raise ValueError("Input contains location IDs absent from the global Locations catalogue")
-        # Global privacy locations are H3 cells, not dense factorized codes.
-        # Keep this true UInt64 domain intact; only optional time keys use the
-        # factorizer's UInt32 representation.
-        import pyarrow as pa
-
+        # The ids are kept as UInt64 because H3 cells do not fit the factorizer's UInt32 codes.
         location_ids = pa.array(df.get_column(location_id_col).to_list(), type=pa.uint64())
         if force_instances:
             raise ValueError("force_instances is not supported with externally assigned global locations")
@@ -181,13 +262,8 @@ def assess_risk(
         h3_resolution=h3_resolution,
         location_ids=location_ids,
     )
-    return _result(
-        df,
-        result,
-        uid_values=uid_values,
-        uid_col=uid_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        datetime_col=datetime_col if require_datetime else None,
-        force_instances=force_instances,
+    if not force_instances:
+        return _risk_table(df, result, uid_values, uid_col)
+    return _instance_table(
+        df, result, uid_values, uid_col, lat_col, lng_col, datetime_col if require_datetime else None
     )

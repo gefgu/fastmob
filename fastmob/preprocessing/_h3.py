@@ -1,6 +1,8 @@
+"""Convert between coordinates and H3 cells."""
+
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
@@ -9,18 +11,21 @@ from fastmob._core import h3_to_latlng_arrow as _h3_to_latlng_arrow
 from fastmob._core import latlng_to_h3_arrow as _latlng_to_h3_arrow
 from fastmob._core import latlng_to_h3_numpy as _latlng_to_h3_numpy
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import _as_arrow, _backend_values, _is_arrow_backed, _pick_existing_column
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 
 def latlng_to_h3(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     resolution: int = 9,
     *,
     lat_col: str | None = None,
     lng_col: str | None = None,
     output_col: str = "h3_cell",
-) -> Any:
+) -> IntoDataFrame:
     """Convert each row's (lat, lng) to an H3 cell index, Rust-accelerated.
 
     Rows with a non-finite or out-of-range coordinate (or a real Arrow null,
@@ -31,15 +36,15 @@ def latlng_to_h3(
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    resolution:
-        H3 resolution, 0-15.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    output_col:
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    resolution : int, optional
+        H3 resolution, 0-15. Default 9.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    output_col : str, optional
         Name of the new column holding the H3 cell index.
 
     Returns
@@ -71,11 +76,8 @@ def latlng_to_h3(
     raw_cells = convert(_backend_values(df.get_column(lat_col)), _backend_values(df.get_column(lng_col)), resolution)
     cells = _as_arrow(raw_cells)
 
-    # `.alias(...)` is required, not just `new_series(output_col, ...)`: when
-    # `cells` is an Arrow-native array (Polars/PyArrow backends), the backend
-    # series constructor can pick up that array's own (empty) field name
-    # instead of the `name` argument -- `.alias` forces the name at the
-    # Narwhals level regardless of what the underlying object thinks its name is.
+    # `.alias` is needed as well as the name argument: for an Arrow array the backend's series constructor can
+    # keep the array's own (empty) field name.
     new_col = nw.new_series(output_col, cells, backend=df.implementation).alias(output_col)
     result = df.with_columns(new_col)
     return result.to_native()
@@ -85,36 +87,37 @@ latlng_to_h3.__module__ = "fastmob.preprocessing"
 
 
 def h3_to_latlng(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     h3_col: str = "h3_cell",
     lat_col: str = "center_lat",
     lng_col: str = "center_lng",
-) -> Any:
+) -> IntoDataFrame:
     """Convert each H3 cell to its geographic center coordinates.
 
     Null or invalid H3 cells produce null latitude and longitude values.
 
     Parameters
     ----------
-    traj:
-        Dataframe containing an H3 cell column; any Narwhals-compatible eager
-        backend.
-    h3_col:
-        Name of the input column containing native unsigned integer H3 cell
-        indexes.
-    lat_col
-        Names of the output columns containing the cell-center latitude and
-        longitude.
-    lng_col
-        Names of the output columns containing the cell-center latitude and
-        longitude.
+    traj : dataframe or TrajDataFrame
+        Dataframe with an H3 cell column; any eager Narwhals backend.
+    h3_col : str, optional
+        Input column of integer H3 cell indexes.
+    lat_col : str, optional
+        Output column for the latitude of each cell centre.
+    lng_col : str, optional
+        Output column for the longitude of each cell centre.
 
     Returns
     -------
     DataFrame
         `traj` with the two centroid columns added, in the same backend as
         input.
+
+    Raises
+    ------
+    ValueError
+        When ``h3_col`` is missing or does not hold integers.
 
     Examples
     --------
@@ -123,7 +126,7 @@ def h3_to_latlng(
     >>> cells = latlng_to_h3(pd.DataFrame({"lat": [37.769377], "lng": [-122.388519]}))
     >>> result = h3_to_latlng(cells)
     >>> round(result["center_lat"].iloc[0], 5)
-    37.76929
+    37.76927
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     if h3_col not in df.columns:

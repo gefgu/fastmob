@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import inspect
 import math
-from typing import Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
@@ -17,7 +18,7 @@ from fastmob._core import (
     timestamps_ms_all_valid,
 )
 from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
@@ -26,6 +27,9 @@ from fastmob.utils._common import (
     _uint32_series,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_user_ranges_auto, _uid_arrow
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 __all__ = [
     "segment",
@@ -37,9 +41,11 @@ __all__ = [
     "segment_by_value_change",
 ]
 
+_MS_PER_DAY = 86_400_000
+
 
 def segment_by_angle_change(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     min_angle: float = 45.0,
     min_speed_kmh: float = 0.0,
     *,
@@ -47,7 +53,7 @@ def segment_by_angle_change(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Add ``segment_id``, starting a segment where the heading turns by at least ``min_angle`` degrees.
 
     Points whose incoming speed is below ``min_speed_kmh`` are not evaluated. Same as
@@ -55,14 +61,20 @@ def segment_by_angle_change(
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
     min_angle : float, default 45.0
         Minimum bearing change, in degrees, between the running reference heading and a point's incoming heading.
     min_speed_kmh : float, default 0.0
         Minimum incoming speed, in km/h, for a point to be evaluated at all.
-    datetime_col, lat_col, lng_col, uid_col
-        Explicit column name overrides; auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
 
     Returns
     -------
@@ -75,26 +87,32 @@ def segment_by_angle_change(
 
 
 def segment_by_observation_gap(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     gap_s: float = 3600.0,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Add ``segment_id``, starting a segment where consecutive observations are more than ``gap_s`` seconds apart.
 
     Same as ``segment(traj, method="observation_gap", ...)``.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
     gap_s : float, default 3600.0
         Time gap, in seconds, above which a new segment starts.
-    datetime_col, lat_col, lng_col, uid_col
-        Explicit column name overrides; auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
 
     Returns
     -------
@@ -107,7 +125,7 @@ def segment_by_observation_gap(
 
 
 def segment_by_speed(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     speed_kmh: float = 0.0,
     max_speed_kmh: float = math.inf,
     duration_s: float = 300.0,
@@ -116,7 +134,7 @@ def segment_by_speed(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Add ``segment_id``, bracketing every non-moving run that lasts at least ``duration_s`` seconds.
 
     A point is moving when its incoming speed lies in ``[speed_kmh, max_speed_kmh]``. Same as
@@ -124,8 +142,8 @@ def segment_by_speed(
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
     speed_kmh : float, default 0.0
         Lower speed bound, in km/h, of a moving point.
     max_speed_kmh : float, default inf
@@ -133,8 +151,14 @@ def segment_by_speed(
     duration_s : float, default 300.0
         Minimum duration, in seconds, a non-moving run must span to bracket a new segment; shorter runs are folded
         into the surrounding segment.
-    datetime_col, lat_col, lng_col, uid_col
-        Explicit column name overrides; auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
 
     Returns
     -------
@@ -147,7 +171,7 @@ def segment_by_speed(
 
 
 def segment_by_stop(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     stop_radius_km: float = 0.2,
     minutes_for_a_stop: float = 20.0,
     no_data_for_minutes: float = 1e12,
@@ -157,7 +181,7 @@ def segment_by_stop(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Add ``segment_id``, giving each detected stop its own segment between the moving segments around it.
 
     The stop parameters match `stay_locations`; ``min_speed_kmh=None`` disables end-trimming. Same as
@@ -165,8 +189,8 @@ def segment_by_stop(
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
     stop_radius_km : float, default 0.2
         Radius, in km, within which points count as one stop.
     minutes_for_a_stop : float, default 20.0
@@ -175,8 +199,14 @@ def segment_by_stop(
         Observation gap, in minutes, that ends a stop.
     min_speed_kmh : float or None, default None
         Speed, in km/h, used to trim the ends of a stop; ``None`` disables trimming.
-    datetime_col, lat_col, lng_col, uid_col
-        Explicit column name overrides; auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
 
     Returns
     -------
@@ -195,26 +225,32 @@ def segment_by_stop(
 
 
 def segment_by_value_change(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     col_name: str,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Add ``segment_id``, starting a segment wherever the value of ``col_name`` changes between consecutive rows.
 
     Same as ``segment(traj, method="value_change", col_name=...)``.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
     col_name : str
         Column whose changes between consecutive rows start a new segment.
-    datetime_col, lat_col, lng_col, uid_col
-        Explicit column name overrides; auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
 
     Returns
     -------
@@ -234,14 +270,14 @@ def segment_by_value_change(
 
 
 def segment_by_temporal(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     mode: str = "day",
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Add ``segment_id``, starting a segment whenever the datetime crosses an hour, day, week, month or year boundary.
 
     Runs the ``value_change`` kernel on the datetime truncated to ``mode``. Same as
@@ -249,12 +285,18 @@ def segment_by_temporal(
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
     mode : {"hour", "day", "week", "month", "year"}, default "day"
         Calendar unit whose boundaries start a new segment; weeks start on Monday.
-    datetime_col, lat_col, lng_col, uid_col
-        Explicit column name overrides; auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
 
     Returns
     -------
@@ -275,10 +317,7 @@ def segment_by_temporal(
     )
 
 
-_MS_PER_DAY = 86_400_000
-
-
-def _temporal_bucket_ids(df: Any, datetime_col: str, temporal_unit: str) -> Any:
+def _temporal_bucket_ids(df: nw.DataFrame, datetime_col: str, temporal_unit: str) -> pa.Array | pa.ChunkedArray:
     """Integer ids that change whenever the datetime crosses a ``temporal_unit`` boundary."""
     if temporal_unit != "1w":
         truncated = df.with_columns(nw.col(datetime_col).dt.truncate(temporal_unit).alias(datetime_col))
@@ -294,7 +333,7 @@ def _temporal_bucket_ids(df: Any, datetime_col: str, temporal_unit: str) -> Any:
 
 
 def _segment_dataframe(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     config: SegmentConfig,
     datetime_col: str | None,
     lat_col: str | None,
@@ -303,11 +342,49 @@ def _segment_dataframe(
     *,
     bucket_col: str | None = None,
     temporal_unit: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Run one segmentation kernel over every user and return the frame with ``segment_id`` added.
 
-    ``bucket_col`` or ``temporal_unit`` feed the ``value_change`` kernel: the ids it compares are the dense codes of
-    that column, or the datetime truncated to that unit.
+    1. Resolve the columns and read coordinates and times as Arrow.
+    2. For ``value_change``, build the ids it compares: dense codes of ``bucket_col``, or the datetime truncated to
+       ``temporal_unit``.
+    3. Group the rows by user in time order, reading them in place when they already are.
+    4. Call the presorted or the indexed Rust kernel and attach its ids.
+
+    Parameters
+    ----------
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    config : SegmentConfig
+        Method and settings of the Rust kernel.
+    datetime_col : str or None
+        Datetime column; auto-detected when None.
+    lat_col : str or None
+        Latitude column; auto-detected when None.
+    lng_col : str or None
+        Longitude column; auto-detected when None.
+    uid_col : str or None
+        User column; auto-detected when None.
+    bucket_col : str, optional
+        Column whose changes ``value_change`` splits on.
+    temporal_unit : str, optional
+        Truncation unit (for example ``"1d"``) whose changes ``value_change`` splits on.
+
+    Returns
+    -------
+    DataFrame
+        ``traj`` with ``segment_id``, rows unchanged.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({
+    ...     "datetime": pd.to_datetime(["2020-01-01 00:00", "2020-01-01 00:01", "2020-01-01 05:00"]),
+    ...     "lat": [0.0] * 3, "lng": [0.0] * 3,
+    ... })
+    >>> config = SegmentConfig(method="observation_gap", gap_s=3600.0)
+    >>> _segment_dataframe(traj, config, None, None, None, None)["segment_id"].tolist()
+    [0, 0, 1]
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
@@ -360,49 +437,43 @@ def _segment_dataframe(
 
 
 def segment(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     method: str = "value_change",
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-    **method_kwargs: Any,
-) -> Any:
+    **method_kwargs: object,
+) -> IntoDataFrame:
     """Partition a trajectory into segments using a named algorithm.
 
-    Unlike `simplify`/`filter` (which drop rows), `segment` never changes
-    row count: it adds an integer ``segment_id`` column aligned 1:1 with the
-    input, restarting at ``0`` for each user. Every shipped method is ported
-    from MovingPandas' ``trajectory_splitter.py`` module, adapted to
-    fastmob's hard row-preservation contract — where MovingPandas' splitters
-    drop short/parked/gap rows entirely (e.g. a ``min_length`` cutoff, or
-    every row strictly inside a detected stop), fastmob folds those rows
-    forward into a neighboring segment (or, for ``stop``, gives them their
-    own bracketed segment) instead of dropping them. This is a deliberate,
-    documented semantic difference, not a bug — see each method's Rust
-    kernel docstring for the exact adaptation.
+    1. Pick the ``segment_by_*`` function for ``method`` and pass it the keywords it accepts.
+    2. It runs one Rust kernel over each user's rows, in time order (`_segment_dataframe`).
 
-    Each user's rows are taken in time order: rows that already are (grouped by user, with finite coordinates and
-    real timestamps) are read in place, anything else is regrouped and sorted by time first.
+    Unlike `simplify`/`filter`, `segment` never drops rows: it adds an integer ``segment_id`` column, restarting at
+    ``0`` for each user. The methods are ported from MovingPandas' ``trajectory_splitter.py``; where its splitters
+    drop short, parked or gap rows, these keep them, in a neighbouring segment or (``stop``) in their own.
+
+    Rows already grouped by user and in time order, with finite coordinates and real timestamps, are read in place;
+    anything else is regrouped and sorted first.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    method:
-        Name of the segmentation algorithm to run. One of
-        ``"angle_change"``, ``"observation_gap"``, ``"speed"``, ``"stop"``,
-        ``"value_change"`` (default), or ``"temporal"``.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
-    **method_kwargs:
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    method : str, optional
+        ``"angle_change"``, ``"observation_gap"``, ``"speed"``, ``"stop"``, ``"value_change"`` (default) or
+        ``"temporal"``.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+    **method_kwargs : object
         Method-specific parameters. Keywords that the chosen method does not
         take are ignored. Each method is also available as its own function
         (``segment_by_angle_change``, ``segment_by_observation_gap``,
@@ -425,9 +496,9 @@ def segment(
         - ``stop``: ``stop_radius_km`` (default ``0.2``), ``minutes_for_a_stop``
           (default ``20.0``), ``no_data_for_minutes`` (default ``1e12``),
           ``min_speed_kmh`` (default ``None``, disabling end-trimming) — same
-          stop-detection parameters as `stay_locations`; every row inside a
-          detected stop's window becomes its own segment, bracketed by the
-          moving segments before and after it.
+          stop-detection parameters as `stay_locations`; the rows of each
+          detected stop form their own segment, between the moving segments
+          before and after it.
         - ``value_change``: ``col_name`` (required) — name of the column
           whose consecutive-value changes start a new segment.
         - ``temporal``: ``mode`` (default ``"day"``) — one of ``"hour"``,
@@ -470,7 +541,7 @@ def segment(
     - [GJH2020] Graser, A., Jankowski, P., & Heistermann, M. (2020).
       MovingPandas. <a href="https://github.com/movingpandas/movingpandas">https://github.com/movingpandas/movingpandas</a>
     """
-    methods = {
+    methods: dict[str, Callable[..., IntoDataFrame]] = {
         "angle_change": segment_by_angle_change,
         "observation_gap": segment_by_observation_gap,
         "speed": segment_by_speed,

@@ -2,65 +2,103 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
-import pyarrow as pa
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
 from fastmob._core import trajectory_predictability_batch as _trajectory_predictability_batch_rust
 from fastmob.constants import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _pick_existing_column
-from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
+from fastmob.utils._common import _pick_existing_column
+
+from ._shared import _location_sequences, _visit_user_frame
 
 
-def _sort_visits(
-    df: nw.DataFrame,
+def _ordered_visits(
+    visits: IntoDataFrame,
     user_id_col: str | None,
+    location_id_col: str | None,
     timestamp_col: str | None,
-) -> nw.DataFrame:
-    """Sort visits chronologically while keeping user trajectories together."""
-    if user_id_col and timestamp_col:
-        return df.sort([user_id_col, timestamp_col])
-    if timestamp_col:
-        return df.sort(timestamp_col)
-    return df
+) -> tuple[nw.DataFrame, str | None, str | None]:
+    """Resolve the visit columns and put each user's visits together, in time order.
 
-
-# ---------------------------------------------------------------------------
-# Public measures
-# ---------------------------------------------------------------------------
-
-
-def trajectory_entropy(
-    visits: Any,
-    user_id_col: str | None = None,
-    location_id_col: str | None = None,
-    timestamp_col: str | None = None,
-    normalized: bool = True,
-) -> Any:
-    """Compute Kontoyiannis entropy of mobility trajectories per user.
+    1. Detects the columns not named.
+    2. Sorts by ``[user, timestamp]``, or by the timestamp alone without a user column. Without a
+       timestamp column the rows keep their order, so they must already be grouped by user.
+    3. Drops visits with a null location.
 
     Parameters
     ----------
     visits : dataframe
-        A DataFrame (any Narwhals-compatible backend) with visit rows.
-    user_id_col : str or None, optional
-        Column name for the user ID. Auto-detected if None.
-    location_id_col : str or None, optional
-        Column name for the location ID. Auto-detected if None.
-    timestamp_col : str or None, optional
-        Column name for ordering visits. Auto-detected if None; when no
-        timestamp column is found the row order is preserved.
-    normalized : bool, optional
-        When True (default), divide raw entropy by ``log2(n)`` and clip to
-        ``[0, 1]``. When False, return raw Kontoyiannis bits.
+        Visits in any eager Narwhals backend.
+    user_id_col : str or None
+        User-ID column; auto-detected when None.
+    location_id_col : str or None
+        Location-ID column; auto-detected when None.
+    timestamp_col : str or None
+        Column ordering the visits; auto-detected when None.
 
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[user_id_col, "entropy"]``.
-        The returned backend matches the input backend.
+    df : narwhals.DataFrame
+        The ordered visits.
+    user_id_col : str or None
+        Resolved user-ID column.
+    location_id_col : str or None
+        Resolved location-ID column.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> visits = pd.DataFrame({"user_id": [2, 1], "location_id": ["a", "b"]})
+    >>> df, user_id_col, location_id_col = _ordered_visits(visits, None, None, None)
+    >>> df.get_column(user_id_col).to_list(), location_id_col
+    ([2, 1], 'location_id')
+    """
+    df = nw.from_native(visits, eager_only=True)
+
+    user_id_col = user_id_col or _pick_existing_column(df.columns, USER_ID_CANDIDATES)
+    location_id_col = location_id_col or _pick_existing_column(df.columns, LOCATION_CANDIDATES)
+    timestamp_col = timestamp_col or _pick_existing_column(df.columns, TIMESTAMP_CANDIDATES)
+
+    if timestamp_col:
+        df = df.sort([user_id_col, timestamp_col] if user_id_col else timestamp_col)
+    if location_id_col:
+        df = df.filter(~nw.col(location_id_col).is_null())
+    return df, user_id_col, location_id_col
+
+
+def trajectory_entropy(
+    visits: IntoDataFrame,
+    user_id_col: str | None = None,
+    location_id_col: str | None = None,
+    timestamp_col: str | None = None,
+    normalized: bool = True,
+) -> IntoDataFrame:
+    """Compute Kontoyiannis entropy of mobility trajectories per user.
+
+    1. Resolves the columns, orders each user's visits in time and drops null locations.
+    2. Replaces the location ids by integer codes.
+    3. Runs the Rust Kontoyiannis estimator (``real_entropy_users``) on each user's sequence.
+
+    Parameters
+    ----------
+    visits : dataframe
+        Visits in any eager Narwhals backend.
+    user_id_col : str, optional
+        User-ID column; auto-detected when None. Without one the whole frame is one individual.
+    location_id_col : str, optional
+        Location-ID column; auto-detected when None.
+    timestamp_col : str, optional
+        Column ordering the visits; auto-detected when None. Without one the row order is kept.
+    normalized : bool, optional
+        When True (default), divide the entropy by ``log2`` of the user's number of visits and
+        clip to ``[0, 1]``. When False, return bits.
+
+    Returns
+    -------
+    dataframe
+        One row per user with columns ``[user_id_col, "entropy"]`` (without the user column for a
+        single individual), in the input's backend.
 
     Examples
     --------
@@ -89,68 +127,45 @@ def trajectory_entropy(
          u1      0.8
          u2      1.0
     """
-    nw_df = nw.from_native(visits, eager_only=True)
-
-    user_id_col = user_id_col or _pick_existing_column(nw_df.columns, USER_ID_CANDIDATES)
-    location_id_col = location_id_col or _pick_existing_column(nw_df.columns, LOCATION_CANDIDATES)
-    timestamp_col = timestamp_col or _pick_existing_column(nw_df.columns, TIMESTAMP_CANDIDATES)
-
-    df = _sort_visits(nw_df, user_id_col, timestamp_col)
-    if location_id_col:
-        df = df.filter(~nw.col(location_id_col).is_null())
-
-    location_ids = (
-        _factorize_arrow_values(_as_arrow(df.get_column(location_id_col)), sort=False, labels=False)[0]
-        if location_id_col
-        else pa.array([], type=pa.uint64())
-    )
-
-    if user_id_col:
-        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_col))
-        entropies = _real_entropy_users_rust(location_ids, ends, normalized)
-        return nw.from_dict(
-            {user_id_col: uid_values.to_pylist(), "entropy": entropies},
-            backend=df.implementation,
-        ).to_native()
-
-    _, ends = _build_presorted_user_ends(len(df), None)
-    entropies = _real_entropy_users_rust(location_ids, ends, normalized)
-    return nw.from_dict(
-        {"entropy": entropies},
-        backend=df.implementation,
-    ).to_native()
+    df, user_id_col, location_id_col = _ordered_visits(visits, user_id_col, location_id_col, timestamp_col)
+    location_codes, user_ids, ends = _location_sequences(df, user_id_col, location_id_col)
+    entropies = _real_entropy_users_rust(location_codes, ends, normalized)
+    return _visit_user_frame(df, user_id_col, user_ids, {"entropy": entropies})
 
 
 def trajectory_predictability(
-    visits: Any,
+    visits: IntoDataFrame,
     user_id_col: str | None = None,
     location_id_col: str | None = None,
     timestamp_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Compute per-user maximum predictability via Fano's inequality.
 
-    Follows the Song et al. (2010) approach: estimate real entropy using
-    Kontoyiannis (1998), then solve Fano's inequality for the maximum
-    predictability upper bound.
+    Follows Song et al. (2010): estimate the real entropy with the Kontoyiannis (1998)
+    estimator, then solve Fano's inequality for the maximum predictability.
+
+    1. Resolves the columns, orders each user's visits in time and drops null locations.
+    2. Replaces the location ids by integer codes.
+    3. Runs ``trajectory_predictability_batch`` in Rust, which does both steps of the method for
+       each user.
 
     Parameters
     ----------
     visits : dataframe
-        A DataFrame (any Narwhals-compatible backend) with visit rows.
-    user_id_col : str or None, optional
-        Column name for the user ID. Auto-detected if None.
-    location_id_col : str or None, optional
-        Column name for the location ID. Auto-detected if None.
-    timestamp_col : str or None, optional
-        Column name for ordering visits. Auto-detected if None.
+        Visits in any eager Narwhals backend.
+    user_id_col : str, optional
+        User-ID column; auto-detected when None. Without one the whole frame is one individual.
+    location_id_col : str, optional
+        Location-ID column; auto-detected when None.
+    timestamp_col : str, optional
+        Column ordering the visits; auto-detected when None. Without one the row order is kept.
 
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns
-        ``[user_id_col, "real_entropy", "predictability",
-        "n_unique_locations", "n_steps"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[user_id_col, "real_entropy", "predictability",
+        "n_unique_locations", "n_steps"]`` (without the user column for a single individual),
+        in the input's backend.
 
     Examples
     --------
@@ -179,49 +194,19 @@ def trajectory_predictability(
          u1         1.600           0.333                   3        4
          u2         1.585           0.500                   2        3
     """
-    nw_df = nw.from_native(visits, eager_only=True)
-
-    user_id_col = user_id_col or _pick_existing_column(nw_df.columns, USER_ID_CANDIDATES)
-    location_id_col = location_id_col or _pick_existing_column(nw_df.columns, LOCATION_CANDIDATES)
-    timestamp_col = timestamp_col or _pick_existing_column(nw_df.columns, TIMESTAMP_CANDIDATES)
-
-    df = _sort_visits(nw_df, user_id_col, timestamp_col)
-    if location_id_col:
-        df = df.filter(~nw.col(location_id_col).is_null())
-
-    location_ids = (
-        _factorize_arrow_values(_as_arrow(df.get_column(location_id_col)), sort=False, labels=False)[0]
-        if location_id_col
-        else pa.array([], type=pa.uint64())
-    )
-
-    if user_id_col:
-        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_col))
-        real_entropies, predictabilities, n_unique_locations, n_steps = _trajectory_predictability_batch_rust(
-            location_ids,
-            ends,
-        )
-        return nw.from_dict(
-            {
-                user_id_col: uid_values.to_pylist(),
-                "real_entropy": real_entropies,
-                "predictability": predictabilities,
-                "n_unique_locations": n_unique_locations,
-                "n_steps": n_steps,
-            },
-            backend=df.implementation,
-        ).to_native()
-
-    _, ends = _build_presorted_user_ends(len(df), None)
+    df, user_id_col, location_id_col = _ordered_visits(visits, user_id_col, location_id_col, timestamp_col)
+    location_codes, user_ids, ends = _location_sequences(df, user_id_col, location_id_col)
     real_entropies, predictabilities, n_unique_locations, n_steps = _trajectory_predictability_batch_rust(
-        location_ids, ends
+        location_codes, ends
     )
-    return nw.from_dict(
+    return _visit_user_frame(
+        df,
+        user_id_col,
+        user_ids,
         {
             "real_entropy": real_entropies,
             "predictability": predictabilities,
             "n_unique_locations": n_unique_locations,
             "n_steps": n_steps,
         },
-        backend=df.implementation,
-    ).to_native()
+    )

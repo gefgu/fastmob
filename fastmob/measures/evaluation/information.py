@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pyarrow as pa
 
 from fastmob._core import kullback_leibler_divergence as _kullback_leibler_divergence
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
-def information_gain(true, pred) -> float:
+
+def information_gain(true: ArrayLike, pred: ArrayLike) -> float:
     """Return the information gain (KL divergence variant) of true over pred.
 
     \\[
@@ -17,17 +22,19 @@ def information_gain(true, pred) -> float:
 
     where \\(N = \\sum_i y_i\\).
 
+    Only ``true`` is scaled by its total; ``pred`` is used as given, unlike in `kullback_leibler_divergence`.
+
     Parameters
     ----------
-    true:
+    true : array-like
         Ground truth target values (must be positive).
-    pred:
+    pred : array-like
         Estimated target values (must be positive).
 
     Returns
     -------
     float
-        Information gain value; 0.0 when the distributions are identical.
+        Information gain; 0.0 when ``pred`` equals ``true`` or when ``true`` sums to 0.
 
     Examples
     --------
@@ -45,27 +52,33 @@ def information_gain(true, pred) -> float:
     return float(np.sum((t / n) * np.log(t / p)))
 
 
-def kullback_leibler_divergence(true, pred) -> float:
+def kullback_leibler_divergence(true: ArrayLike, pred: ArrayLike) -> float:
     """Return the Kullback–Leibler divergence \\(D_\\mathrm{KL}(\\mathrm{true}\\,\\|\\,\\mathrm{pred})\\).
 
     \\[
     D_\\mathrm{KL}(P \\,\\|\\, Q) = \\sum_k p_k \\log\\left(\\frac{p_k}{q_k}\\right)
     \\]
 
-    Inputs are normalized to probability distributions before evaluation,
-    matching the historical ``scipy.stats.entropy(true, pred)`` behavior.
+    Inputs are normalized to probability distributions before evaluation, as
+    ``scipy.stats.entropy(true, pred)`` does.
 
     Parameters
     ----------
-    true:
-        Probability distribution P (reference).
-    pred:
-        Probability distribution Q (approximation).
+    true : array-like
+        Probability distribution P (reference), or raw counts.
+    pred : array-like
+        Probability distribution Q (approximation), or raw counts, of the same length.
 
     Returns
     -------
     float
-        KL divergence; 0.0 when the distributions are identical.
+        KL divergence; 0.0 when the distributions are identical, infinity when ``true`` has mass where
+        ``pred`` has none.
+
+    Raises
+    ------
+    ValueError
+        If the inputs have different lengths.
 
     Examples
     --------

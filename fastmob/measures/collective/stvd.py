@@ -11,7 +11,7 @@ catalogue, then compare the two results with ``stvd_emd``.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
@@ -19,27 +19,77 @@ import pyarrow.compute as pc
 
 from fastmob._core import mean_area_volume_arrow as _mean_area_volume_arrow
 from fastmob.constants import END_TIMESTAMP_CANDIDATES, LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.core.locations_dataframe import Locations
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.utils._common import (
     _as_arrow,
+    _empty_like,
     _factorize_arrow_values,
     _pick_existing_column,
     _strip_time_zone,
     _with_datetime_column,
 )
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
-def _mean_area_volume_native(
+    from fastmob.core.locations_dataframe import Locations
+
+
+def _hhmm(minutes: pa.Array) -> pa.Array:
+    """Format minutes since midnight as ``"HH:MM"`` strings.
+
+    Uses Arrow compute functions: the output (areas x time bins) can reach millions of rows, where formatting row by
+    row in Python was measured to cost about as much as the Rust aggregation.
+    """
+    hours = pc.divide(minutes, 60)
+    remainder = pc.subtract(minutes, pc.multiply(hours, 60))
+    return pc.binary_join_element_wise(
+        pc.utf8_zfill(pc.cast(hours, pa.string()), 2),
+        pc.utf8_zfill(pc.cast(remainder, pa.string()), 2),
+        ":",
+    )
+
+
+def _aggregate_mean_area_volume(
     nw_df: nw.DataFrame,
     area_col: str,
     user_id_col: str,
     start_col: str,
     end_col: str,
-) -> Any:
-    """Aggregate via the Arrow/Rust kernel. Only the compact result is
-    materialized in Python so the historical string-based ordering is
-    preserved exactly.
+) -> IntoDataFrame:
+    """Run the Rust aggregation on a non-empty visit table and build the result.
+
+    1. Parse both timestamps and keep their local clock time, in microseconds.
+    2. Replace areas and users by codes and aggregate them in Rust.
+    3. Map the area codes back, format the time bins and sort by ``(str(area), time_bin)``.
+
+    Parameters
+    ----------
+    nw_df : narwhals.DataFrame
+        One row per stay.
+    area_col : str
+        Area column.
+    user_id_col : str
+        User-ID column.
+    start_col : str
+        Stay start column.
+    end_col : str
+        Stay end column.
+
+    Returns
+    -------
+    dataframe
+        ``area``, ``time_bin`` and ``mean_volume`` in the backend of ``nw_df``.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> stay = pd.to_datetime(["2020-01-01 08:00"])
+    >>> visits = nw.from_native(
+    ...     pd.DataFrame({"area": ["home"], "uid": [1], "start": stay, "end": stay}), eager_only=True
+    ... )
+    >>> _aggregate_mean_area_volume(visits, "area", "uid", "start", "end")["time_bin"].tolist()
+    ['08:00']
     """
     nw_df = _strip_time_zone(_with_datetime_column(nw_df, start_col), start_col)
     nw_df = _strip_time_zone(_with_datetime_column(nw_df, end_col), end_col)
@@ -48,31 +98,17 @@ def _mean_area_volume_native(
         nw.col(end_col).cast(nw.Datetime("us")),
     )
 
-    area_values = _as_arrow(nw_df.get_column(area_col))
-    user_values = _as_arrow(nw_df.get_column(user_id_col))
+    area_codes, area_labels = _factorize_arrow_values(_as_arrow(nw_df.get_column(area_col)), sort=False)
+    user_codes, _ = _factorize_arrow_values(_as_arrow(nw_df.get_column(user_id_col)), sort=False, labels=False)
     starts = _as_arrow(nw_df.get_column(start_col))
     ends = _as_arrow(nw_df.get_column(end_col))
-
-    area_codes, area_labels = _factorize_arrow_values(area_values, sort=False)
-    user_codes, _ = _factorize_arrow_values(user_values, sort=False, labels=False)
     raw_areas, raw_minutes, raw_means = _mean_area_volume_arrow(area_codes, user_codes, starts, ends)
+
     areas = pc.take(area_labels, _as_arrow(raw_areas)).to_pylist()
+    time_bins = _hhmm(_as_arrow(raw_minutes)).to_pylist()
     means = _as_arrow(raw_means).to_pylist()
-
-    # Vectorized "HH:MM" formatting: output cardinality (area x time-bin) can
-    # reach the millions at scale, and a per-row f-string loop was measured to
-    # cost roughly as much as the Rust aggregation kernel itself at that size.
-    minutes_arr = _as_arrow(raw_minutes)
-    hours = pc.divide(minutes_arr, 60)
-    remainder_minutes = pc.subtract(minutes_arr, pc.multiply(hours, 60))
-    time_bins = pc.binary_join_element_wise(
-        pc.utf8_zfill(pc.cast(hours, pa.string()), 2),
-        pc.utf8_zfill(pc.cast(remainder_minutes, pa.string()), 2),
-        ":",
-    ).to_pylist()
-
-    rows = list(zip(areas, time_bins, means))
-    rows.sort(key=lambda row: (str(row[0]), row[1]))
+    # Sorted in Python: areas order by their string form, whatever their type.
+    rows = sorted(zip(areas, time_bins, means), key=lambda row: (str(row[0]), row[1]))
     return nw.from_dict(
         {
             "area": [row[0] for row in rows],
@@ -84,20 +120,20 @@ def _mean_area_volume_native(
 
 
 def mean_area_volume(
-    visits: Any,
+    visits: IntoDataFrame,
     *,
     area_col: str | None = None,
     user_id_col: str | None = None,
     start_col: str | None = None,
     end_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Mean user volume per area and 10-minute time bin, averaged across days of the week.
 
     For each area the function:
 
     1. Expands each stay into 10-minute presence slots.
     2. Counts unique users per slot per calendar date.
-    3. Averages counts over dates for each day-of-week.
+    3. Averages counts over dates for each day-of-week (the dates of that weekday on which the area was visited).
     4. Averages the 7 day-of-week means (missing days contribute 0).
 
     Parameters
@@ -115,7 +151,7 @@ def mean_area_volume(
 
     Returns
     -------
-    pandas or Polars DataFrame
+    dataframe
         Same backend as input. Columns: ``area``, ``time_bin`` (``"HH:MM"``),
         ``mean_volume``. Rows where ``mean_volume == 0`` are excluded.
         Sorted by ``(area, time_bin)``.
@@ -128,7 +164,8 @@ def mean_area_volume(
     Notes
     -----
     - A stay where ``start == end`` produces exactly one bin (the floored start).
-    - A stay where ``start > end`` produces no bins and is silently skipped.
+    - A stay that ends in an earlier 10-minute slot than it starts in produces
+      no bins and is silently skipped.
     - Stays spanning midnight are handled correctly: bins are attributed to the
       date on which each bin falls.
 
@@ -183,20 +220,17 @@ def mean_area_volume(
         raise ValueError(f"Could not detect required column(s): {missing}. Available columns: {cols}")
 
     if len(nw_df) == 0:
-        return nw.from_dict(
-            {"area": [], "time_bin": [], "mean_volume": []},
-            backend=nw_df.implementation,
-        ).to_native()
+        return _empty_like(nw_df, ["area", "time_bin", "mean_volume"])
 
-    return _mean_area_volume_native(nw_df, area_col, user_id_col, start_col, end_col)
+    return _aggregate_mean_area_volume(nw_df, area_col, user_id_col, start_col, end_col)
 
 
 def build_stvd(
-    staypoints: Staypoints | Any,
+    staypoints: Staypoints | IntoDataFrame,
     locations: Locations,
     *,
     location_id_col: str = "location_id",
-) -> Any:
+) -> IntoDataFrame:
     """Aggregate staypoints against a global Locations catalogue into an STVD frame.
 
     Combines `mean_area_volume` (per-location, per-time-bin mean visitor volume) with
@@ -205,6 +239,10 @@ def build_stvd(
     consumes directly. Call this once per side against the *same* ``locations`` catalogue so
     the two resulting distributions are defined over the same physical places, then compare
     them with ``stvd_emd``.
+
+    1. Validate the staypoints' location IDs against the catalogue.
+    2. Aggregate them with `mean_area_volume`, using the location as the area.
+    3. Join each location's centroid.
 
     Parameters
     ----------
@@ -256,7 +294,7 @@ def build_stvd(
        location_id time_bin  mean_volume  center_lat  center_lng
     0            1    08:00     0.285714         0.0         0.0
     """
-    sp = staypoints if isinstance(staypoints, Staypoints) else Staypoints(staypoints)
+    sp = Staypoints.coerce(staypoints)
     locations.require_global()
     locations.validate_staypoint_assignments(sp.df, user_id_col=sp.uid_col, location_id_col=location_id_col)
 

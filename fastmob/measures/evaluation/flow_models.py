@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 import narwhals as nw
 import numpy as np
@@ -14,9 +14,49 @@ from fastmob.constants import DESTINATION, FLOW, ORIGIN
 from fastmob.measures.evaluation.cpc import common_part_of_commuters, common_part_of_links
 from fastmob.utils._common import _as_arrow, _poisson_deviance, _present_mask
 
+if TYPE_CHECKING:
+    from fastmob.core.flow_dataframe import FlowDataFrame
 
-def _pairs(flows: Any) -> pa.Table:
-    """Origin-destination pairs and their flow, without self-loops and with one row per pair."""
+
+class _Scores(TypedDict):
+    """The scores of one model, in the column order of `compare_flow_models` (after ``model``)."""
+
+    n_pairs: int
+    observed_flow: float
+    model_flow: float
+    cpc: float
+    cpl: float
+    r_squared: float
+    spearman: float
+    poisson_deviance: float
+    pseudo_r_squared: float
+
+
+def _summed_pairs(flows: FlowDataFrame) -> pa.Table:
+    """Reduce a flow table to one row per origin-destination pair.
+
+    1. Count a NaN flow as zero.
+    2. Drop self-loops and pairs with a missing (null or NaN) end, which name no link.
+    3. Sum the flows of each pair.
+
+    Parameters
+    ----------
+    flows : FlowDataFrame
+        Flows with ``origin``, ``destination`` and ``flow`` columns.
+
+    Returns
+    -------
+    pyarrow.Table
+        Columns ``origin``, ``destination`` and ``flow``.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob import FlowDataFrame
+    >>> table = pd.DataFrame({"origin": ["a", "a", "b"], "destination": ["b", "b", "b"], "flow": [1, 2, 4]})
+    >>> _summed_pairs(FlowDataFrame(table, tile_id="tile_id")).to_pylist()
+    [{'origin': 'a', 'destination': 'b', 'flow': 3.0}]
+    """
     frame = nw.from_native(flows.df, eager_only=True)
     table = pa.table(
         {
@@ -25,7 +65,6 @@ def _pairs(flows: Any) -> pa.Table:
             "flow": pc.cast(_as_arrow(frame.get_column(FLOW)), pa.float64()),
         }
     )
-    # A pair with a missing (null or NaN) end names no link, and a missing flow counts as zero.
     table = table.set_column(2, "flow", pc.if_else(pc.is_nan(table["flow"]), 0.0, table["flow"]))
     table = table.filter(
         pc.and_(
@@ -40,20 +79,95 @@ def _pairs(flows: Any) -> pa.Table:
     )
 
 
+def _catalogue_pairs(observed: FlowDataFrame, id_type: pa.DataType) -> pa.Table:
+    """Return every ordered pair of different locations of the catalogue of ``observed``."""
+    if getattr(observed, "locations", None) is None:
+        raise ValueError('pairs="catalogue" needs observed flows with a locations catalogue; use pairs="union"')
+    ids = np.asarray(observed.locations.model_input().location_ids().to_list())
+    origin, destination = np.meshgrid(ids, ids, indexing="ij")
+    off_diagonal = ~np.eye(len(ids), dtype=bool)
+    return pa.table(
+        {
+            "origin": pa.array(origin[off_diagonal]).cast(id_type),
+            "destination": pa.array(destination[off_diagonal]).cast(id_type),
+        }
+    )
+
+
 def _ranks(values: np.ndarray) -> np.ndarray:
+    """Return the 0-based rank of each value, tied values getting the average of their ranks."""
     order = np.argsort(values, kind="stable")
     ranks = np.empty(len(values))
     ranks[order] = np.arange(len(values))
     sorted_values = values[order]
     start = 0
-    for end in np.flatnonzero(np.diff(sorted_values)) + 1:  # average the ranks of ties
+    for end in np.flatnonzero(np.diff(sorted_values)) + 1:
         ranks[order[start:end]] = (start + end - 1) / 2.0
         start = end
     ranks[order[start:]] = (start + len(values) - 1) / 2.0
     return ranks
 
 
-def compare_flow_models(observed: Any, models: Mapping[str, Any] | Any, pairs: str = "catalogue") -> pa.Table:
+def _score(observed: pa.Table, predicted: pa.Table, universe: pa.Table) -> _Scores:
+    """Score one model on the pairs of ``universe``.
+
+    1. Align the observed and predicted flows on the pairs, with 0 where a table has none.
+    2. Compute the deviance, against that of predicting the mean observed flow everywhere.
+    3. Compute the correlations, which are NaN when either side is constant.
+    4. Compute CPC and CPL.
+
+    Parameters
+    ----------
+    observed : pyarrow.Table
+        Observed pairs, from `_summed_pairs`.
+    predicted : pyarrow.Table
+        The model's pairs, from `_summed_pairs`.
+    universe : pyarrow.Table
+        The distinct ``origin``, ``destination`` pairs to score on.
+
+    Returns
+    -------
+    _Scores
+        The scores.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> flows = pa.table({"origin": ["a", "b"], "destination": ["b", "a"], "flow": [1.0, 2.0]})
+    >>> _score(flows, flows, flows.select(["origin", "destination"]))["poisson_deviance"]
+    0.0
+    """
+    keys = ["origin", "destination"]
+    joined = universe.join(observed.rename_columns([*keys, "observed"]), keys=keys, join_type="left outer").join(
+        predicted.rename_columns([*keys, "predicted"]), keys=keys, join_type="left outer"
+    )
+    y = np.nan_to_num(joined["observed"].to_numpy(zero_copy_only=False).astype(float))
+    mu = np.nan_to_num(joined["predicted"].to_numpy(zero_copy_only=False).astype(float))
+
+    # A model flow of 0 on a pair with observed flow would make the deviance infinite.
+    deviance = _poisson_deviance(y, np.clip(mu, 1e-12, None))
+    null_deviance = _poisson_deviance(y, np.clip(np.full_like(y, y.mean()), 1e-12, None))
+    varying = y.std() > 0 and mu.std() > 0
+    r = np.corrcoef(y, mu)[0, 1] if varying else float("nan")
+    rho = np.corrcoef(_ranks(y), _ranks(mu))[0, 1] if varying else float("nan")
+    return _Scores(
+        n_pairs=len(y),
+        observed_flow=float(y.sum()),
+        model_flow=float(mu.sum()),
+        cpc=float(common_part_of_commuters(observed, predicted)),
+        cpl=float(common_part_of_links(observed, predicted)),
+        r_squared=float(r * r),
+        spearman=float(rho),
+        poisson_deviance=deviance,
+        pseudo_r_squared=1.0 - deviance / null_deviance if null_deviance > 0 else float("nan"),
+    )
+
+
+def compare_flow_models(
+    observed: FlowDataFrame,
+    models: FlowDataFrame | Mapping[str, FlowDataFrame],
+    pairs: Literal["catalogue", "union"] = "catalogue",
+) -> pa.Table:
     """Score one or several flow models against observed origin-destination flows.
 
     Every model is scored on the same set of pairs, leaving out self-loops, and a pair that is missing from a table
@@ -71,6 +185,10 @@ def compare_flow_models(observed: Any, models: Mapping[str, Any] | Any, pairs: s
     flows is scored in-sample: compare it with a parameter-free model, or score it on flows that were held out,
     before concluding that it is better.
 
+    1. Sum each table to one flow per pair, without self-loops.
+    2. Build the set of pairs to score on.
+    3. Score each model on those pairs.
+
     Parameters
     ----------
     observed : FlowDataFrame
@@ -83,7 +201,7 @@ def compare_flow_models(observed: Any, models: Mapping[str, Any] | Any, pairs: s
     Returns
     -------
     pyarrow.Table
-        One row per model with ``model``, ``n_pairs`` (pairs in the union), ``observed_flow`` and
+        One row per model with ``model``, ``n_pairs`` (pairs scored), ``observed_flow`` and
         ``model_flow`` (totals), ``cpc`` (common part of commuters, 0 to 1), ``cpl`` (common part of links),
         ``r_squared`` (squared Pearson correlation of the pair flows), ``spearman`` (rank correlation),
         ``poisson_deviance`` and ``pseudo_r_squared`` (one minus the deviance over the deviance of a model that
@@ -121,69 +239,16 @@ def compare_flow_models(observed: Any, models: Mapping[str, Any] | Any, pairs: s
         raise TypeError("every model must be a FlowDataFrame")
     if pairs not in ("catalogue", "union"):
         raise ValueError('pairs must be "catalogue" or "union"')
-    obs_pairs = _pairs(observed)
-    model_pairs = {name: _pairs(model) for name, model in named.items()}
-    keys = [obs_pairs.select(["origin", "destination"])] + [
-        t.select(["origin", "destination"]) for t in model_pairs.values()
-    ]
-    if pairs == "catalogue":
-        if getattr(observed, "locations", None) is None:
-            raise ValueError('pairs="catalogue" needs observed flows with a locations catalogue; use pairs="union"')
-        ids = np.asarray(observed.locations.model_input().location_ids().to_list())
-        grid_origin, grid_destination = np.meshgrid(ids, ids, indexing="ij")
-        off_diagonal = ~np.eye(len(ids), dtype=bool)
-        kind = obs_pairs["origin"].type
-        keys.append(
-            pa.table(
-                {
-                    "origin": pa.array(grid_origin[off_diagonal]).cast(kind),
-                    "destination": pa.array(grid_destination[off_diagonal]).cast(kind),
-                }
-            )
-        )
-    universe = pa.concat_tables(keys).group_by(["origin", "destination"]).aggregate([])
-    observed_full = universe.join(
-        obs_pairs.rename_columns(["origin", "destination", "observed"]),
-        keys=["origin", "destination"],
-        join_type="left outer",
-    )
-    out: dict[str, list] = {
-        k: []
-        for k in (
-            "model",
-            "n_pairs",
-            "observed_flow",
-            "model_flow",
-            "cpc",
-            "cpl",
-            "r_squared",
-            "spearman",
-            "poisson_deviance",
-            "pseudo_r_squared",
-        )
-    }
-    for name, pred_pairs in model_pairs.items():
-        joined = observed_full.join(
-            pred_pairs.rename_columns(["origin", "destination", "predicted"]),
-            keys=["origin", "destination"],
-            join_type="left outer",
-        )
-        y = np.nan_to_num(joined["observed"].to_numpy(zero_copy_only=False).astype(float))
-        mu = np.nan_to_num(joined["predicted"].to_numpy(zero_copy_only=False).astype(float))
 
-        # A model flow of 0 on a pair with observed flow would make the deviance infinite.
-        dev = _poisson_deviance(y, np.clip(mu, 1e-12, None))
-        null = _poisson_deviance(y, np.clip(np.full_like(y, y.mean()), 1e-12, None))
-        r = np.corrcoef(y, mu)[0, 1] if y.std() > 0 and mu.std() > 0 else float("nan")
-        rho = np.corrcoef(_ranks(y), _ranks(mu))[0, 1] if y.std() > 0 and mu.std() > 0 else float("nan")
-        out["model"].append(name)
-        out["n_pairs"].append(len(y))
-        out["observed_flow"].append(float(y.sum()))
-        out["model_flow"].append(float(mu.sum()))
-        out["cpc"].append(float(common_part_of_commuters(obs_pairs, pred_pairs)))
-        out["cpl"].append(float(common_part_of_links(obs_pairs, pred_pairs)))
-        out["r_squared"].append(float(r * r))
-        out["spearman"].append(float(rho))
-        out["poisson_deviance"].append(dev)
-        out["pseudo_r_squared"].append(1.0 - dev / null if null > 0 else float("nan"))
-    return pa.table(out)
+    observed_pairs = _summed_pairs(observed)
+    model_pairs = {name: _summed_pairs(model) for name, model in named.items()}
+    candidates = [table.select(["origin", "destination"]) for table in (observed_pairs, *model_pairs.values())]
+    if pairs == "catalogue":
+        candidates.append(_catalogue_pairs(observed, observed_pairs["origin"].type))
+    universe = pa.concat_tables(candidates).group_by(["origin", "destination"]).aggregate([])
+
+    scores = [_score(observed_pairs, predicted, universe) for predicted in model_pairs.values()]
+    columns = {"model": list(model_pairs)}
+    for key in _Scores.__annotations__:
+        columns[key] = [score[key] for score in scores]
+    return pa.table(columns)

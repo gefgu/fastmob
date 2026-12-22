@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -13,6 +13,9 @@ from ._likelihood import _Grid, _ks
 from ._optimise import _fit_counts, _starts
 from ._results import DistributionFit
 from ._transforms import _at_edge, _to_params
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike, DTypeLike
 
 
 class _Binned(NamedTuple):
@@ -45,7 +48,16 @@ class _Binned(NamedTuple):
     codes: np.ndarray | None
 
 
-def _prepare(values: Any, xmin: float | None, xmax: float | None, bins: int, groups: Any = None) -> _Binned:
+def _flat_array(values: ArrayLike, dtype: DTypeLike | None = None) -> np.ndarray:
+    """Return an array-like or a column of any backend as a 1-D NumPy array."""
+    if hasattr(values, "to_numpy"):
+        values = values.to_numpy()
+    return np.asarray(values, dtype=dtype).ravel()
+
+
+def _prepare(
+    values: ArrayLike, xmin: float | None, xmax: float | None, bins: int, groups: ArrayLike | None = None
+) -> _Binned:
     """Clean the input values and count them into geometric bins.
 
     1. Keep the finite, positive values, with their group labels.
@@ -82,12 +94,10 @@ def _prepare(values: Any, xmin: float | None, xmax: float | None, bins: int, gro
     >>> binned.xmin, binned.xmax, int(binned.counts.sum()), binned.n_excluded
     (1.0, 99.0, 99, 2)
     """
-    if hasattr(values, "to_numpy"):
-        values = values.to_numpy()
-    raw = np.asarray(values, dtype=float).ravel()
+    raw = _flat_array(values, float)
     label = None
     if groups is not None:
-        label = np.asarray(groups.to_numpy() if hasattr(groups, "to_numpy") else groups).ravel()
+        label = _flat_array(groups)
         if len(label) != len(raw):
             raise ValueError("groups must have one entry per value")
     finite = np.isfinite(raw)
@@ -255,8 +265,64 @@ def _gof_p_value(
     return (exceed + 1) / (n_gof + 1)
 
 
+class _Uncertainty(NamedTuple):
+    """Bootstrap uncertainty by parameter name, NaN where there is none.
+
+    Parameters
+    ----------
+    std_errors : dict
+        Standard errors.
+    ci_low : dict
+        Lower ends of the percentile intervals.
+    ci_high : dict
+        Upper ends of the percentile intervals.
+    """
+
+    std_errors: dict[str, float]
+    ci_low: dict[str, float]
+    ci_high: dict[str, float]
+
+
+def _summarise_draws(specs: list[_Param], draws: np.ndarray | None, confidence: float) -> _Uncertainty:
+    """Turn bootstrap estimates into standard errors and percentile intervals.
+
+    1. Start with NaN for every parameter.
+    2. Without draws, stop there. Otherwise take each column's standard deviation (NaN for a single draw) and
+       its ``(1 - confidence) / 2`` quantiles.
+
+    Parameters
+    ----------
+    specs : list of _Param
+        The parameters, one per column of ``draws``.
+    draws : numpy.ndarray or None
+        ``(n_bootstrap, n_parameters)`` estimates, or None without a bootstrap.
+    confidence : float
+        Confidence level of the intervals.
+
+    Returns
+    -------
+    _Uncertainty
+        The errors and interval ends.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> _summarise_draws([_Param("beta", 1.0, 3.0)], np.array([[1.0], [2.0], [3.0]]), 0.5).ci_low
+    {'beta': 1.5}
+    """
+    uncertainty = _Uncertainty(*({s.name: math.nan for s in specs} for _ in range(3)))
+    if draws is None:
+        return uncertainty
+    alpha = (1.0 - confidence) / 2.0
+    for i, s in enumerate(specs):
+        uncertainty.std_errors[s.name] = float(draws[:, i].std(ddof=1)) if len(draws) > 1 else math.nan
+        uncertainty.ci_low[s.name] = float(np.quantile(draws[:, i], alpha))
+        uncertainty.ci_high[s.name] = float(np.quantile(draws[:, i], 1.0 - alpha))
+    return uncertainty
+
+
 def fit_distance_distribution(
-    values: Any,
+    values: ArrayLike,
     family: str = "truncated_powerlaw",
     *,
     xmin: float | None = None,
@@ -265,7 +331,7 @@ def fit_distance_distribution(
     n_bootstrap: int = 100,
     confidence: float = 0.95,
     n_gof: int = 0,
-    groups: Any = None,
+    groups: ArrayLike | None = None,
     max_cutoff: float | None = None,
     bounds: dict[str, tuple[float, float]] | None = None,
     likelihood: str = "grouped",
@@ -287,6 +353,11 @@ def fit_distance_distribution(
     ``r0``. A parameter that
     ends on the edge of its search range is listed in ``at_bound``; for the truncated power law this
     typically means that the data have no cutoff.
+
+    1. Keep the positive finite values and count them into the bins (`_prepare`).
+    2. Maximise the likelihood from several random starting points (`_fit_counts`).
+    3. Bootstrap the standard errors and intervals, then the goodness-of-fit p-value, when asked.
+    4. Mark the parameters that ended on the edge of their range, which get no error or interval.
 
     Parameters
     ----------
@@ -392,16 +463,10 @@ def fit_distance_distribution(
     k = len(specs)
     ks = _ks(binned.counts, mass)
 
-    ci_low = {s.name: math.nan for s in specs}
-    ci_high = dict(ci_low)
-    std_errors = dict(ci_low)
+    draws = None
     if n_bootstrap > 0:
         draws = _bootstrap_parameters(family, specs, grid, binned, u, exact, n_bootstrap, rng)
-        alpha = (1.0 - confidence) / 2.0
-        for i, s in enumerate(specs):
-            std_errors[s.name] = float(draws[:, i].std(ddof=1)) if n_bootstrap > 1 else math.nan
-            ci_low[s.name] = float(np.quantile(draws[:, i], alpha))
-            ci_high[s.name] = float(np.quantile(draws[:, i], 1.0 - alpha))
+    std_errors, ci_low, ci_high = _summarise_draws(specs, draws, confidence)
 
     p_value = _gof_p_value(family, specs, grid, mass, n, u, ks, n_gof, rng) if n_gof > 0 else None
 

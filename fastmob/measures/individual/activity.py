@@ -1,14 +1,14 @@
-"""Activity transition matrix measure."""
+"""Measures of what people do: activity counts, hour-of-day profile and transitions."""
 
 from __future__ import annotations
 
 import warnings
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal, NamedTuple
 
 import narwhals as nw
 import numpy as np
-import pyarrow as pa
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import (
     activity_counts,
@@ -16,39 +16,86 @@ from fastmob._core import (
     daily_activity_percentages,
 )
 from fastmob.constants import ACTIVITY_CANDIDATES, DAY_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _pick_existing_column
+from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _pick_existing_column, _with_datetime_column
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
-_WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday"}
-_WEEKENDS = {"saturday", "sunday"}
+# Day names, lower-cased, that each `day_filter` value keeps.
+_DAY_FILTERS = {
+    "weekdays": {"monday", "tuesday", "wednesday", "thursday", "friday"},
+    "weekends": {"saturday", "sunday"},
+}
+# Wider than `fastmob.constants.END_TIMESTAMP_CANDIDATES`: departure-style names count here too.
 _END_TIMESTAMP_CANDIDATES = ["end_timestamp", "leaving_datetime", "end_time", "stop_timestamp"]
 
 
-def _allowed_days(day_filter: str | None) -> set[str] | None:
-    if day_filter == "weekdays":
-        return _WEEKDAYS
-    if day_filter == "weekends":
-        return _WEEKENDS
-    return None
+class DailyActivityDistribution(NamedTuple):
+    """Result of `daily_activity_distribution`."""
+
+    matrix: np.ndarray
+    """Percentages, one row per activity and one column per time bin."""
+    activities: list[Any]
+    """Activity of each matrix row."""
+    n_bins: int
+    """Number of time bins in a day."""
 
 
-def _apply_day_filter(
+def _select_visit_columns(
     df: nw.DataFrame,
+    columns: list[str | None],
+    *,
     day_col: str | None,
     day_filter: str | None,
 ) -> nw.DataFrame:
-    allowed_days = _allowed_days(day_filter)
+    """Keep the columns an activity measure reads, and the rows on the requested days.
+
+    1. Selects the named ``columns``, plus ``day_col`` when ``day_filter`` needs it. When none is
+       named, keeps the first column so the number of visits is not lost.
+    2. With ``day_filter`` ``"weekdays"`` or ``"weekends"``, keeps the rows whose day name
+       (case-insensitive) belongs to it. Any other value keeps every row.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Visits.
+    columns : list of str or None
+        Column names to keep; None entries are ignored.
+    day_col : str or None
+        Column of day-of-week names.
+    day_filter : str or None
+        ``"weekdays"``, ``"weekends"`` or None.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        The selected rows and columns.
+
+    Raises
+    ------
+    ValueError
+        When ``day_filter`` is requested without a day column.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"purpose": ["A", "B"], "day": ["Monday", "Sunday"]}), eager_only=True)
+    >>> _select_visit_columns(df, ["purpose"], day_col="day", day_filter="weekends").rows()
+    [('B', 'Sunday')]
+    """
+    allowed_days = _DAY_FILTERS.get(day_filter)
+    wanted = [*columns, day_col if allowed_days else None]
+    names = list(dict.fromkeys(name for name in wanted if name)) or df.columns[:1]
+    selected = df.select(names)
+
     if allowed_days is None:
-        return df
+        return selected
     if day_col is None:
         raise ValueError(
             "day_col could not be auto-detected and is required when day_filter is set. "
-            f"Tried: {DAY_CANDIDATES}. Available columns: {df.columns}"
+            f"Tried: {DAY_CANDIDATES}. Available columns: {selected.columns}"
         )
-    days = df.get_column(day_col).to_list()
-    keep = [str(day).lower() in allowed_days for day in days]
+    keep = [str(day).lower() in allowed_days for day in selected.get_column(day_col).to_list()]
     return (
-        df.with_columns(nw.new_series("__fastmob_keep__", keep, backend=df.implementation))
+        selected.with_columns(nw.new_series("__fastmob_keep__", keep, backend=selected.implementation))
         .filter(nw.col("__fastmob_keep__"))
         .drop("__fastmob_keep__")
     )
@@ -59,6 +106,39 @@ def _with_activity_fallback(
     activity_col: str | None,
     unknown_label: str,
 ) -> tuple[nw.DataFrame, str]:
+    """Return ``df`` with a complete activity column, warning when ``unknown_label`` had to be used.
+
+    1. Without an activity column, adds one holding ``unknown_label`` in every row.
+    2. Otherwise replaces null activities with ``unknown_label``.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Visits.
+    activity_col : str or None
+        Activity column, or None when there is none.
+    unknown_label : str
+        Label for visits without an activity.
+
+    Returns
+    -------
+    df : narwhals.DataFrame
+        The completed visits.
+    activity_col : str
+        Name of the activity column to read.
+
+    Warns
+    -----
+    UserWarning
+        When the column is missing or has nulls.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"purpose": ["HOME"]}), eager_only=True)
+    >>> _with_activity_fallback(df, "purpose", "UNKNOWN")[1]
+    'purpose'
+    """
     if activity_col is None or activity_col not in df.columns:
         warnings.warn(
             f"activity column could not be found; using {unknown_label!r} for all visits",
@@ -79,26 +159,56 @@ def _with_activity_fallback(
     return df, activity_col
 
 
-def _kernel_result(values: Any) -> np.ndarray:
-    return np.asarray(_as_arrow(values))
-
-
-def _activity_counts(codes: pa.Array, n_activities: int) -> np.ndarray:
-    return _kernel_result(activity_counts(codes, n_activities)).astype(np.uint64, copy=False)
-
-
 def visit_purpose_distribution(
-    visits: Any,
+    visits: IntoDataFrame,
     activity_col: str | None = None,
     normalize: bool = True,
     day_col: str | None = None,
-    day_filter: str | None = None,
+    day_filter: Literal["weekdays", "weekends"] | None = None,
     unknown_label: str = "UNKNOWN",
-) -> Any:
+) -> IntoDataFrame:
     """Compute visit-purpose counts and percentages.
 
-    Missing activity columns and null activity values are recoverable: the
-    affected visits are labelled with ``unknown_label`` and a warning is emitted.
+    1. Resolves the columns, keeps the requested days and labels missing activities.
+    2. Encodes the activities as integers and counts each one in Rust (``activity_counts``).
+    3. Orders the activities by count, most frequent first (ties by name).
+
+    Parameters
+    ----------
+    visits : dataframe
+        Visits in any eager Narwhals backend.
+    activity_col : str, optional
+        Activity or purpose column; auto-detected when None.
+    normalize : bool, optional
+        When True (default), ``"percentage"`` is the share of all visits in percent. When False,
+        it repeats the count as a float.
+    day_col : str, optional
+        Day-of-week name column; auto-detected when None.
+    day_filter : {"weekdays", "weekends"}, optional
+        Keep only Monday to Friday, or Saturday and Sunday. Default None keeps every day.
+    unknown_label : str, optional
+        Label for visits without an activity; using it emits a ``UserWarning``.
+
+    Returns
+    -------
+    dataframe
+        One row per activity with columns ``["activity", "count", "percentage"]``, in the
+        input's backend.
+
+    Raises
+    ------
+    ValueError
+        When ``day_filter`` is requested but no day-of-week column can be found.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.measures.individual import visit_purpose_distribution
+    >>> visits = pd.DataFrame({"purpose": ["HOME", "WORK", "HOME", "HOME"]})
+    >>> print(visit_purpose_distribution(visits).to_string(index=False))
+    activity  count  percentage
+        HOME      3        75.0
+        WORK      1        25.0
     """
     nw_df = nw.from_native(visits, eager_only=True)
 
@@ -107,33 +217,20 @@ def visit_purpose_distribution(
     if day_col is None:
         day_col = _pick_existing_column(nw_df.columns, DAY_CANDIDATES)
 
-    work_cols = []
-    if activity_col:
-        work_cols.append(activity_col)
-    if day_col and _allowed_days(day_filter) is not None:
-        work_cols.append(day_col)
-    work_cols = list(dict.fromkeys(work_cols))
+    df = _select_visit_columns(nw_df, [activity_col], day_col=day_col, day_filter=day_filter)
+    df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
-    if work_cols:
-        df = nw_df.select(work_cols)
-    elif nw_df.columns:
-        df = nw_df.select([nw_df.columns[0]])
-    else:
-        df = nw_df.select([])
-    df = _apply_day_filter(df, day_col, day_filter)
-    df, resolved_activity_col = _with_activity_fallback(df, activity_col, unknown_label)
-
-    codes, labels = _factorize_arrow_values(df.get_column(resolved_activity_col), sort=True)
+    codes, labels = _factorize_arrow_values(df.get_column(activity_col), sort=True)
     categories = labels.to_pylist()
-    category_counts = _activity_counts(codes, len(categories))
+    category_counts = np.asarray(_as_arrow(activity_counts(codes, len(categories))))
     order = sorted(range(len(categories)), key=lambda index: (-int(category_counts[index]), str(categories[index])))
-    labels = [categories[index] for index in order]
+    activities = [categories[index] for index in order]
     counts = [int(category_counts[index]) for index in order]
     total = sum(counts)
     percentages = [(count / total) * 100.0 if normalize and total else float(count) for count in counts]
 
     output = {
-        "activity": labels,
+        "activity": activities,
         "count": counts,
         "percentage": percentages,
     }
@@ -141,43 +238,70 @@ def visit_purpose_distribution(
 
 
 def daily_activity_distribution(
-    visits: Any,
+    visits: IntoDataFrame,
     activity_col: str | None = None,
     start_time_col: str | None = None,
     end_time_col: str | None = None,
     bin_size_minutes: int = 10,
     day_col: str | None = None,
-    day_filter: str | None = None,
+    day_filter: Literal["weekdays", "weekends"] | None = None,
     unknown_label: str = "UNKNOWN",
-) -> tuple[np.ndarray, list[Any], int]:
+) -> DailyActivityDistribution:
     """Return how activity purposes are spread over the hours of the day.
 
-    Each visit is spread over fixed time bins between its start and end times. For every bin the result is the
-    percentage of the activity observed in that bin that falls in each purpose (the purposes of one bin sum to
-    100).
+    Each visit is spread over fixed time bins between its start and end times. For every bin the
+    result is the percentage of the activity observed in that bin that falls in each purpose.
+
+    1. Resolves the columns, keeps the requested days and labels missing activities.
+    2. Reads each start and end as a minute of the day. Visits with a null start are skipped; a
+       missing end means the end of the day (minute 1439).
+    3. In Rust (``daily_activity_percentages``), counts each visit in every bin from its start to
+       its end, both included, wrapping past midnight when the end is earlier than the start.
 
     Parameters
     ----------
     visits : dataframe
         Visits with an activity (purpose) column and start and end timestamps.
     activity_col : str, optional
-        Column names; auto-detected when ``None``.
+        Activity or purpose column; auto-detected when None.
     start_time_col : str, optional
-        Column names; auto-detected when ``None``.
+        Visit start column; auto-detected when None.
     end_time_col : str, optional
-        Column names; auto-detected when ``None``.
+        Visit end column; auto-detected when None.
     bin_size_minutes : int, optional
-        Width of the time bins in minutes. Default 10.
-    day_col : optional
-        Restrict the computation to the visits of one day-of-week value.
-    day_filter : optional
-        Restrict the computation to the visits of one day-of-week value.
+        Width of the time bins in minutes, a divisor of 1440. Default 10.
+    day_col : str, optional
+        Day-of-week name column; auto-detected when None.
+    day_filter : {"weekdays", "weekends"}, optional
+        Keep only Monday to Friday, or Saturday and Sunday. Default None keeps every day.
+    unknown_label : str, optional
+        Label for visits without an activity; using it emits a ``UserWarning``.
 
     Returns
     -------
-    tuple
-        ``(matrix, activities, bins)``: ``matrix`` has one row per purpose and one column per time bin, in
-        percent; ``activities`` lists the purposes (the rows); ``bins`` is the number of bins in a day.
+    DailyActivityDistribution
+        A ``(matrix, activities, n_bins)`` named tuple: ``matrix`` has one row per activity and
+        one column per time bin, in percent, so each column sums to 100 (NaN in bins without any
+        visit); ``activities`` names the rows.
+
+    Raises
+    ------
+    ValueError
+        When ``bin_size_minutes`` is not a divisor of 1440, no start column is found, or
+        ``day_filter`` is requested without a day column.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.measures.individual import daily_activity_distribution
+    >>> visits = pd.DataFrame({
+    ...     "purpose": ["HOME", "WORK", "HOME"],
+    ...     "start_timestamp": pd.to_datetime(["2020-01-01 00:00", "2020-01-01 13:00", "2020-01-01 18:00"]),
+    ...     "end_timestamp": pd.to_datetime(["2020-01-01 11:00", "2020-01-01 17:00", "2020-01-01 23:00"]),
+    ... })
+    >>> matrix, activities, n_bins = daily_activity_distribution(visits, bin_size_minutes=720)
+    >>> activities, n_bins, matrix.tolist()
+    (['HOME', 'WORK'], 2, [[100.0, 50.0], [0.0, 50.0]])
     """
     if bin_size_minutes <= 0 or 1440 % bin_size_minutes != 0:
         raise ValueError("bin_size_minutes must be a positive divisor of 1440")
@@ -195,20 +319,12 @@ def daily_activity_distribution(
             f"Tried: {TIMESTAMP_CANDIDATES}. Available columns: {nw_df.columns}"
         )
 
-    work_cols = [start_time_col]
-    if activity_col:
-        work_cols.append(activity_col)
-    if end_time_col:
-        work_cols.append(end_time_col)
-    if day_col and _allowed_days(day_filter) is not None:
-        work_cols.append(day_col)
-    work_cols = list(dict.fromkeys(work_cols))
+    df = _select_visit_columns(
+        nw_df, [start_time_col, activity_col, end_time_col], day_col=day_col, day_filter=day_filter
+    )
+    df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
-    df = nw_df.select(work_cols)
-    df = _apply_day_filter(df, day_col, day_filter)
-    df, resolved_activity_col = _with_activity_fallback(df, activity_col, unknown_label)
-
-    codes, labels = _factorize_arrow_values(df.get_column(resolved_activity_col), sort=True)
+    codes, labels = _factorize_arrow_values(df.get_column(activity_col), sort=True)
     categories = labels.to_pylist()
     n_bins = 1440 // bin_size_minutes
     start_minutes, valid_rows = _minute_of_day_and_validity(df, start_time_col, default_minute=0)
@@ -220,86 +336,105 @@ def daily_activity_distribution(
     start_series = nw.new_series("start_minutes", start_minutes, dtype=nw.Int64, backend=df.implementation)
     end_series = nw.new_series("end_minutes", end_minutes, dtype=nw.Int64, backend=df.implementation)
     valid_series = nw.new_series("valid_rows", valid_rows, dtype=nw.Boolean, backend=df.implementation)
-    flat = _kernel_result(
-        daily_activity_percentages(
-            codes,
-            _as_arrow(start_series),
-            _as_arrow(end_series),
-            _as_arrow(valid_series),
-            len(categories),
-            bin_size_minutes,
-        )
+    flat = daily_activity_percentages(
+        codes,
+        _as_arrow(start_series),
+        _as_arrow(end_series),
+        _as_arrow(valid_series),
+        len(categories),
+        bin_size_minutes,
     )
-    activity_matrix_pct = np.asarray(flat, dtype=float).reshape(len(categories), n_bins)
+    matrix = np.asarray(_as_arrow(flat), dtype=float).reshape(len(categories), n_bins)
 
-    return activity_matrix_pct, categories, n_bins
+    return DailyActivityDistribution(matrix, categories, n_bins)
 
 
 def _minute_of_day_and_validity(df: nw.DataFrame, column: str, default_minute: int) -> tuple[np.ndarray, np.ndarray]:
-    """Return (minute-of-day, is_valid) arrays for a timestamp column.
+    """Return the minute of the day of each timestamp, and which timestamps are present.
 
-    Unparseable/null timestamps get ``default_minute`` and are marked invalid,
-    mirroring ``pandas.to_datetime(..., errors="coerce")`` without depending on
-    pandas: cast to a Narwhals datetime dtype (falling back to a permissive
-    string parse), then treat nulls left after that cast as invalid.
+    1. Parses the column when it is not a datetime already.
+    2. Fills nulls with a placeholder instant and reads hour and minute on the wall clock.
+    3. Gives the rows that were null ``default_minute`` and marks them invalid.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe holding the column.
+    column : str
+        Timestamp column.
+    default_minute : int
+        Minute given to null timestamps.
+
+    Returns
+    -------
+    minute_of_day : numpy.ndarray
+        ``int64`` minutes after midnight.
+    valid : numpy.ndarray
+        False where the timestamp is null.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"time": ["2020-01-01 01:30", None]}), eager_only=True)
+    >>> minutes, valid = _minute_of_day_and_validity(df, "time", default_minute=1439)
+    >>> minutes.tolist(), valid.tolist()
+    ([90, 1439], [True, False])
     """
-    try:
-        parsed = df.with_columns(nw.col(column).cast(nw.Datetime))
-    except Exception:  # noqa: BLE001
-        parsed = df.with_columns(nw.col(column).str.to_datetime())
+    parsed = _with_datetime_column(df, column)
 
     dtype = parsed.schema[column]
     time_zone = dtype.time_zone if isinstance(dtype, nw.Datetime) else None
-    sentinel = datetime(1970, 1, 1, tzinfo=timezone.utc if time_zone else None)
+    placeholder = datetime(1970, 1, 1, tzinfo=timezone.utc if time_zone else None)
 
-    series = parsed.get_column(column)
-    valid = ~np.asarray(series.is_null().to_list(), dtype=bool)
-    filled_series = parsed.with_columns(nw.col(column).fill_null(sentinel)).get_column(column)
-    hours = np.asarray(filled_series.dt.hour().to_list(), dtype=np.int64)
-    minutes = np.asarray(filled_series.dt.minute().to_list(), dtype=np.int64)
+    valid = ~np.asarray(parsed.get_column(column).is_null().to_list(), dtype=bool)
+    filled = parsed.with_columns(nw.col(column).fill_null(placeholder)).get_column(column)
+    hours = np.asarray(filled.dt.hour().to_list(), dtype=np.int64)
+    minutes = np.asarray(filled.dt.minute().to_list(), dtype=np.int64)
     minute_of_day = np.where(valid, hours * 60 + minutes, default_minute).astype(np.int64)
     return minute_of_day, valid
 
 
 def activity_transition_matrix(
-    visits: Any,
+    visits: IntoDataFrame,
     activity_col: str | None = None,
     user_id_col: str | None = None,
     timestamp_col: str | None = None,
     day_col: str | None = None,
-    day_filter: str | None = None,
+    day_filter: Literal["weekdays", "weekends"] | None = None,
     unknown_label: str = "UNKNOWN",
-) -> Any:
+) -> IntoDataFrame:
     """Compute the activity transition matrix for a visits DataFrame.
 
-    Counts how often each activity-type transition (from -> to) occurs across
-    all users, then normalises to percentages. Returns a DataFrame with an
-    ``activity`` label column plus one column per target activity.
+    1. Resolves the columns, keeps the requested days and labels missing activities.
+    2. Sorts by user and time and encodes the activities as integers.
+    3. In Rust (``activity_transition_counts``), counts each pair of consecutive visits of one
+       user.
+    4. Divides by the total number of transitions, so the whole matrix sums to 100.
 
     Parameters
     ----------
     visits : dataframe
-        A DataFrame (any Narwhals-compatible backend) with at least an activity
-        column and, optionally, a user-ID and timestamp column.
-    activity_col : str or None, optional
-        Column name for the activity/purpose type. Auto-detected if None.
-    user_id_col : str or None, optional
-        Column name for the user ID. Auto-detected if None.
-    timestamp_col : str or None, optional
-        Column name for the visit timestamp used for sorting. Auto-detected if
-        None (rows are used in their current order when no timestamp is found).
-    day_col : str or None, optional
-        Column name for the day-of-week string. Auto-detected if None.
-    day_filter : str or None, optional
-        One of ``None`` (all days), ``"weekdays"`` (Mon–Fri only), or
-        ``"weekends"`` (Sat–Sun only). When not None, ``day_col`` must be
-        resolvable.
+        A DataFrame (any Narwhals-compatible backend) with at least an activity column and,
+        optionally, a user-ID and timestamp column.
+    activity_col : str, optional
+        Activity or purpose column; auto-detected when None.
+    user_id_col : str, optional
+        User-ID column; auto-detected when None.
+    timestamp_col : str, optional
+        Visit timestamp used for sorting; auto-detected when None. Without one the rows are used
+        in their current order.
+    day_col : str, optional
+        Day-of-week name column; auto-detected when None.
+    day_filter : {"weekdays", "weekends"}, optional
+        Keep only Monday to Friday, or Saturday and Sunday. Default None keeps every day.
+    unknown_label : str, optional
+        Label for visits without an activity; using it emits a ``UserWarning``.
 
     Returns
     -------
-    DataFrame
-        Transition matrix as percentages, in the same backend as ``visits``,
-        with an ``activity`` label column plus one column per target activity.
+    dataframe
+        In the input's backend, an ``activity`` column naming the origin of each row, then one
+        column per destination activity, in percent.
 
     Raises
     ------
@@ -345,46 +480,29 @@ def activity_transition_matrix(
     if day_col is None:
         day_col = _pick_existing_column(nw_df.columns, DAY_CANDIDATES)
 
-    work_cols = [activity_col] if activity_col else []
-    if user_id_col:
-        work_cols.append(user_id_col)
-    if timestamp_col:
-        work_cols.append(timestamp_col)
-    if day_col and _allowed_days(day_filter) is not None:
-        work_cols.append(day_col)
-    work_cols = list(dict.fromkeys(work_cols))
-
-    if work_cols:
-        df = nw_df.select(work_cols)
-    elif nw_df.columns:
-        df = nw_df.select([nw_df.columns[0]])
-    else:
-        df = nw_df.select([])
-    df = _apply_day_filter(df, day_col, day_filter)
+    df = _select_visit_columns(
+        nw_df, [activity_col, user_id_col, timestamp_col], day_col=day_col, day_filter=day_filter
+    )
     df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
-    sort_cols = []
-    if user_id_col:
-        sort_cols.append(user_id_col)
-    if timestamp_col:
-        sort_cols.append(timestamp_col)
+    sort_cols = [col for col in (user_id_col, timestamp_col) if col]
     if sort_cols:
         df = df.sort(sort_cols)
 
-    if len(df) == 0 or activity_col is None:
+    if len(df) == 0:
         return nw.from_dict({"activity": []}, backend=nw_df.implementation).to_native()
 
     codes, labels = _factorize_arrow_values(df.get_column(activity_col), sort=True)
     activities = labels.to_pylist()
     n_activities = len(activities)
     _, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, user_id_col))
-    flat_counts = _kernel_result(activity_transition_counts(codes, indices, ends, n_activities))
-    transition_matrix = np.asarray(flat_counts, dtype=float).reshape(n_activities, n_activities)
-    total = transition_matrix.sum()
+    flat_counts = activity_transition_counts(codes, indices, ends, n_activities)
+    matrix = np.asarray(_as_arrow(flat_counts), dtype=float).reshape(n_activities, n_activities)
+    total = matrix.sum()
     if total > 0:
-        transition_matrix = (transition_matrix / total) * 100.0
+        matrix = (matrix / total) * 100.0
 
     output: dict[str, list[Any]] = {"activity": activities}
     for idx, activity in enumerate(activities):
-        output[str(activity)] = transition_matrix[:, idx].tolist()
+        output[str(activity)] = matrix[:, idx].tolist()
     return nw.from_dict(output, backend=nw_df.implementation).to_native()

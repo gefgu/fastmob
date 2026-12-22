@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.network.road_graph import RoadNetwork
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
+
 
 def od_desire_lines(
     road_network: RoadNetwork,
-    from_nodes: Any,
-    to_nodes: Any,
-    flows: Any,
+    from_nodes: ArrayLike,
+    to_nodes: ArrayLike,
+    flows: ArrayLike,
 ) -> tuple[pa.Table, float]:
     """Sum origin-destination flows edge by edge along their routes.
 

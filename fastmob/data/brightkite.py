@@ -19,6 +19,9 @@ BRIGHTKITE_URL = "https://snap.stanford.edu/data/loc-brightkite_totalCheckins.tx
 def load_brightkite(max_rows: int | None = 300_000, cache: str | os.PathLike | None = None) -> TrajDataFrame:
     """Load Brightkite location check-ins, downloading only the rows requested.
 
+    1. Unless cached, stream the gzipped file and keep its first ``max_rows`` lines.
+    2. Read them, drop rows without coordinates and parse the UTC timestamps.
+
     Brightkite (Stanford SNAP) holds about 4.7 million check-ins by 58 thousand users of
     a location-based social network, 2008 to 2010, worldwide. The compressed file is about
     60 MB; the file is streamed and the download stops after ``max_rows`` rows, so the

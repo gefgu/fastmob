@@ -1,12 +1,14 @@
+"""Trajectory compression: replace consecutive nearby points by one representative point."""
+
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
 
 from fastmob._core import compress_trajectory_representatives_indexed, single_user_indices
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
@@ -14,8 +16,14 @@ from fastmob.utils._common import (
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
-def _unpack_result(result: tuple[Any, Any, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    from fastmob.utils._common import ColumnLike
+
+
+def _unpack_result(result: tuple[ColumnLike, ColumnLike, ColumnLike]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Convert the kernel's arrays to NumPy: representative row numbers, median latitudes, median longitudes."""
     return (
         np.asarray(_as_arrow(result[0]), dtype=np.intp),
         np.asarray(_as_arrow(result[1]), dtype=np.float64),
@@ -24,38 +32,40 @@ def _unpack_result(result: tuple[Any, Any, Any]) -> tuple[np.ndarray, np.ndarray
 
 
 def compress(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     spatial_radius_km: float = 0.2,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Compress trajectory by collapsing nearby points into single representative points.
 
-    All points within spatial_radius_km from an initial point are collapsed into
-    one point with median lat/lng and the initial point's timestamp.
+    1. Order each user's points by time.
+    2. Start a group at the first point; add the following points while they stay within ``spatial_radius_km`` of
+       it. The first point farther away starts the next group.
+    3. Keep one row per group: the first point's row, with the group's median latitude and longitude.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    spatial_radius_km:
-        Minimum distance (km) between consecutive output points.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    spatial_radius_km : float, optional
+        Radius of a group around its first point, in km. Default 0.2.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+
     Returns
     -------
     DataFrame
-        Compressed trajectory in the same backend as input.
-
+        One row per group, in the input backend, ordered by user and time.
 
     Examples
     --------

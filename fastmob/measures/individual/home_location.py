@@ -1,27 +1,80 @@
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+import pyarrow as pa
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import home_location_indexed, home_location_presorted
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _hour_of_day,
-    _to_native,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+from ._shared import _to_user_frame
 
-def _format_pair(values: tuple[Any, Any]) -> tuple[Any, Any]:
-    first, second = values
-    return _as_arrow(first), _as_arrow(second)
+
+def _home_coordinates(
+    latitudes: pa.Array,
+    longitudes: pa.Array,
+    hours: pa.Array,
+    indices: pa.Array | None,
+    ends: pa.Array,
+    start_hour: int,
+    end_hour: int,
+) -> tuple[pa.Array, pa.Array]:
+    """Find each user's most visited coordinates within a time-of-day window.
+
+    1. Calls ``home_location_presorted`` when ``indices`` is None, else ``home_location_indexed``.
+    2. The kernel counts the rows whose hour is ``>= start_hour`` or ``< end_hour``, or all of a
+       user's rows when none is; ties go to the smallest latitude, then longitude.
+
+    Parameters
+    ----------
+    latitudes : pyarrow.Array
+        ``Float64`` latitude of each row.
+    longitudes : pyarrow.Array
+        ``Float64`` longitude of each row.
+    hours : pyarrow.Array
+        ``Float64`` hour of day of each row.
+    indices : pyarrow.Array or None
+        Row numbers grouped by user, or None when the rows can be read in place.
+    ends : pyarrow.Array
+        Exclusive end of each user's range.
+    start_hour : int
+        First hour of the window.
+    end_hour : int
+        Hour at which the window ends, excluded. The window wraps past midnight.
+
+    Returns
+    -------
+    latitudes : pyarrow.Array
+        One per user, NaN for a user without a usable row.
+    longitudes : pyarrow.Array
+        One per user, NaN for a user without a usable row.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> lats, lngs = _home_coordinates(
+    ...     pa.array([1.0, 2.0, 2.0]), pa.array([1.0, 2.0, 2.0]), pa.array([23.0, 12.0, 13.0]),
+    ...     None, pa.array([3], type=pa.uint64()), 22, 7,
+    ... )
+    >>> lats.to_pylist(), lngs.to_pylist()
+    ([1.0], [1.0])
+    """
+    window = (float(start_hour), float(end_hour))
+    if indices is None:
+        home_lats, home_lngs = home_location_presorted(latitudes, longitudes, hours, ends, *window)
+    else:
+        home_lats, home_lngs = home_location_indexed(latitudes, longitudes, hours, indices, ends, *window)
+    return _as_arrow(home_lats), _as_arrow(home_lngs)
 
 
 def home_location(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     start_night: int = 22,
     end_night: int = 7,
@@ -29,7 +82,7 @@ def home_location(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the most-visited nighttime location for each user.
 
     The home location :math:`h(u)` of an individual :math:`u` is the location
@@ -43,66 +96,53 @@ def home_location(
 
     where :math:`r_i` is a location visited by :math:`u`, :math:`t(r_i)` is
     the time of the visit, and :math:`t_{\\text{start}}` / :math:`t_{\\text{end}}`
-    bound the nighttime window.  When a user has no nighttime records, the
-    most-visited location across all hours is used as a fallback.
+    bound the nighttime window.
+
+    1. Resolves the column names, casts the coordinates to ``Float64`` and takes the local clock
+       hour of each row.
+    2. Groups the rows by user, in place when they are already grouped with finite coordinates,
+       else through an index.
+    3. Picks each user's most frequent ``(lat, lng)`` pair among the night rows, or among all
+       their rows when they have no night row. Ties go to the smallest latitude, then longitude.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
     start_night : int, optional
-        Hour (0–23) at which the nighttime window begins.  Default: 22.
+        Hour (0–23) at which the nighttime window begins. Default 22.
     end_night : int, optional
-        Hour (0–23) at which the nighttime window ends (exclusive).  Default: 7.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+        Hour (0–23) at which the nighttime window ends (exclusive). Default 7. It should be
+        smaller than ``start_night``; otherwise the window covers every hour.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, lat_col, lng_col]`` (using
-        the detected column names).  The returned backend matches the input
-        backend.
+    dataframe
+        One row per user with columns ``[uid_col, lat_col, lng_col]`` (using the detected column
+        names; without the uid column for a single individual), in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import home_location
-    >>> result = home_location(df)
-    >>> print(result.round({"lat": 3, "lng": 3}).head().to_string(index=False))
-     uid    lat      lng
-       0 39.891 -105.069
-       1 37.630 -122.411
-       2 39.739 -104.985
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 23:00", "2020-01-02 12:00", "2020-01-02 13:00"]),
+    ...     "lat": [0.0, 1.0, 1.0],
+    ...     "lng": [0.0, 2.0, 2.0],
+    ... })
+    >>> print(home_location(traj).to_string(index=False))
+     uid  lat  lng
+       1  0.0  0.0
 
     References
     ----------
@@ -114,52 +154,18 @@ def home_location(
     max_distance_from_home : Maximum distance from the inferred home location.
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
-    )
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
+        cast_float_coordinates=True,
     )
 
-    hours = _hour_of_day(df, datetime_col)
-    lats_data = _as_arrow(df.get_column(lat_col))
-    lngs_data = _as_arrow(df.get_column(lng_col))
-    hours_data = _as_arrow(hours)
-    uid_values, indices, ends = _build_user_ranges_auto(
-        len(df), _uid_arrow(df, uid_col), coordinates=(lats_data, lngs_data)
-    )
-    if indices is None:
-        home_lats, home_lngs = _format_pair(
-            home_location_presorted(
-                lats_data,
-                lngs_data,
-                hours_data,
-                ends,
-                float(start_night),
-                float(end_night),
-            )
-        )
-        if uid_col is None:
-            return _to_native({lat_col: home_lats, lng_col: home_lngs}, df)
-        return _to_native({uid_col: uid_values, lat_col: home_lats, lng_col: home_lngs}, df)
-
-    home_lats, home_lngs = _format_pair(
-        home_location_indexed(
-            lats_data,
-            lngs_data,
-            hours_data,
-            indices,
-            ends,
-            float(start_night),
-            float(end_night),
-        )
-    )
-
-    if uid_col is None:
-        return _to_native({lat_col: home_lats, lng_col: home_lngs}, df)
-    return _to_native({uid_col: uid_values, lat_col: home_lats, lng_col: home_lngs}, df)
+    hours = _as_arrow(_hour_of_day(df, datetime_col))
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
+    home_lats, home_lngs = _home_coordinates(lats, lngs, hours, indices, ends, start_night, end_night)
+    return _to_user_frame(df, uid_col, uid_values, {lat_col: home_lats, lng_col: home_lngs})

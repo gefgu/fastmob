@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -72,6 +70,5 @@ def _object_series(df: nw.DataFrame, name: str, values: pa.Array | pa.ChunkedArr
     Without this pandas would turn an integer column with unmatched rows into floats.
     """
     if df.implementation.is_pandas_like():
-        series: Any = values.to_pylist()
-        return nw.new_series(name, series, dtype=nw.Object, backend=df.implementation)
+        return nw.new_series(name, values.to_pylist(), dtype=nw.Object, backend=df.implementation)
     return _result_series(df, name, values)

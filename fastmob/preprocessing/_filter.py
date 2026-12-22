@@ -1,6 +1,14 @@
+"""Remove outlier points from trajectories.
+
+``filter(method=...)`` is the entry point. Every method ends in `_filter_rows`, which runs one Rust kernel over each
+user's points and keeps the flagged rows: the ``"speed"`` method (`_filter_speed`) with ``filter_trajectory_indexed``,
+all the others with ``outlier_trajectory_indexed``, configured by their ``_prepare_*`` function.
+"""
+
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -11,7 +19,7 @@ from fastmob._core import (
     outlier_trajectory_indexed,
     single_user_indices,
 )
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
@@ -19,11 +27,86 @@ from fastmob.utils._common import (
     _timestamp_arrow,
     _with_datetime_column,
 )
-from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+
+def _filter_rows(
+    df: nw.DataFrame,
+    kernel: Callable[..., object],
+    config: FilterConfig | OutlierConfig,
+    *,
+    datetime_col: str,
+    lat_col: str,
+    lng_col: str,
+    uid_col: str | None,
+    is_sorted: bool,
+) -> IntoDataFrame:
+    """Run a keep-or-drop kernel over every user and return the rows it keeps.
+
+    1. Group row numbers by user, ordered by time unless ``is_sorted`` says the rows already are.
+    2. Call ``kernel``, which flags each row. Rows with a missing coordinate or time are flagged False.
+    3. Filter the dataframe with the flags, which preserves row order.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Trajectory with a datetime column.
+    kernel : callable
+        ``filter_trajectory_indexed`` or ``outlier_trajectory_indexed``.
+    config : FilterConfig or OutlierConfig
+        The kernel's settings.
+    datetime_col : str
+        Datetime column.
+    lat_col : str
+        Latitude column.
+    lng_col : str
+        Longitude column.
+    uid_col : str or None
+        User column, or None for a single user.
+    is_sorted : bool
+        Whether rows are already grouped by user and in time order.
+
+    Returns
+    -------
+    DataFrame
+        The kept rows, in the backend of ``df``.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> times = pd.to_datetime(["2020-01-01 00:00", "2020-01-01 01:00", "2020-01-01 02:00"])
+    >>> df = nw.from_native(pd.DataFrame({"datetime": times, "lat": [0.0, 50.0, 0.001], "lng": [0.0] * 3}))
+    >>> kept = _filter_rows(df, filter_trajectory_indexed, FilterConfig(500.0, False, 5.0, 6, 0.25),
+    ...                     datetime_col="datetime", lat_col="lat", lng_col="lng", uid_col=None, is_sorted=False)
+    >>> kept["lat"].tolist()
+    [0.0, 0.001]
+    """
+    times_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    uid_values = _uid_arrow(df, uid_col)
+
+    if is_sorted:
+        _, ends = _build_presorted_user_ends(len(df), uid_values)
+        # The kernels only take indexed input; rows already in order make the indices 0..n-1.
+        indices = _as_arrow(single_user_indices(len(df))[0])
+    else:
+        _, indices, ends = _build_indexed_user_ranges(
+            len(df), uid_values, timestamps=_as_arrow(df.get_column(datetime_col))
+        )
+    del uid_values
+    raw_mask = kernel(lats, lngs, times_ms, indices, ends, config)
+    del lats, lngs, times_ms, indices, ends
+
+    keep_mask = _narwhals_safe_value(_as_arrow(raw_mask))
+    return df.filter(nw.new_series("__keep__", keep_mask, backend=df.implementation)).to_native()
 
 
 def _filter_speed(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     max_speed_kmh: float = 500.0,
     include_loops: bool = False,
     speed_kmh: float = 5.0,
@@ -34,18 +117,10 @@ def _filter_speed(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-    is_sorted=False,
-) -> Any:
-    """Filter trajectory noise by removing high-speed outlier points.
-
-    This is a pure extraction of the original ``filter()`` implementation
-    (method="speed" is the default and only pre-existing behavior); see
-    ``filter()`` for the public entry point and full parameter docs.
-
-    @usedBy `filter()` via `FILTER_METHODS["speed"]` (the default method).
-    """
+    is_sorted: bool = False,
+) -> IntoDataFrame:
+    """Run ``filter(method="speed")``; see `filter` for the parameters."""
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
@@ -54,15 +129,6 @@ def _filter_speed(
         uid_col=uid_col,
     )
     df = _with_datetime_column(df, datetime_col)
-
-    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
-    lats_data = _as_arrow(df.get_column(lat_col))
-    lngs_data = _as_arrow(df.get_column(lng_col))
-    timestamp_arrow = None if is_sorted else _as_arrow(df.get_column(datetime_col))
-    uid_values = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
-    # The elapsed-time kernel keeps its numeric input; ordering receives the
-    # original Arrow timestamp array separately below.
-
     config = FilterConfig(
         max_speed_kmh=max_speed_kmh,
         include_loops=include_loops,
@@ -70,60 +136,40 @@ def _filter_speed(
         max_loop=max_loop,
         ratio_max=ratio_max,
     )
-
-    if is_sorted:
-        _, ends = _build_presorted_user_ends(len(df), uid_values)
-        # The kernel only takes indexed input; rows already in order make the indices 0..n-1.
-        sorted_indices = _as_arrow(single_user_indices(len(df))[0])
-    else:
-        _, sorted_indices, ends = _build_indexed_user_ranges(
-            len(df),
-            uid_values,
-            timestamps=timestamp_arrow,
-        )
-    del timestamp_arrow, uid_values
-    raw_mask = filter_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
-    del lats_data, lngs_data, times_data, sorted_indices, ends
-
-    keep_mask = _narwhals_safe_value(_as_arrow(raw_mask))
-    result = df.filter(nw.new_series("__keep__", keep_mask, backend=df.implementation)).to_native()
-
-    return result
+    return _filter_rows(
+        df,
+        filter_trajectory_indexed,
+        config,
+        datetime_col=datetime_col,
+        lat_col=lat_col,
+        lng_col=lng_col,
+        uid_col=uid_col,
+        is_sorted=is_sorted,
+    )
 
 
-def _prepare_hampel(window_size: int = 5, n_sigma: float = 3.0, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for Hampel outlier detection.
-
-    @usedBy `filter()` via `FILTER_METHODS["hampel"]`.
-    """
+def _prepare_hampel(window_size: int = 5, n_sigma: float = 3.0, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``filter(method="hampel")``."""
     return "hampel", {"window_size": window_size, "n_sigma": n_sigma}
 
 
-def _prepare_greedy(max_speed_kmh: float = 100.0, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for Greedy outlier detection.
-
-    @usedBy `filter()` via `FILTER_METHODS["greedy"]`.
-    """
+def _prepare_greedy(max_speed_kmh: float = 100.0, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``filter(method="greedy")``."""
     return "greedy", {"max_speed_kmh": max_speed_kmh}
 
 
-def _prepare_smart_greedy(max_speed_kmh: float = 100.0, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for SmartGreedy outlier detection.
-
-    @usedBy `filter()` via `FILTER_METHODS["smart_greedy"]`.
-    """
+def _prepare_smart_greedy(max_speed_kmh: float = 100.0, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``filter(method="smart_greedy")``."""
     return "smart_greedy", {"max_speed_kmh": max_speed_kmh}
 
 
-def _prepare_zheng(max_speed_kmh: float = 100.0, min_seg_size: int = 1, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for Zheng outlier detection.
-
-    @usedBy `filter()` via `FILTER_METHODS["zheng"]`.
-    """
+def _prepare_zheng(max_speed_kmh: float = 100.0, min_seg_size: int = 1, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``filter(method="zheng")``."""
     return "zheng", {"max_speed_kmh": max_speed_kmh, "min_seg_size": min_seg_size}
 
 
-FILTER_METHODS: dict[str, Callable] = {
+# "speed" maps to the function that does the whole job; every other entry only builds the kernel settings.
+FILTER_METHODS: dict[str, Callable[..., object]] = {
     "speed": _filter_speed,
     "hampel": _prepare_hampel,
     "greedy": _prepare_greedy,
@@ -133,7 +179,7 @@ FILTER_METHODS: dict[str, Callable] = {
 
 
 def filter(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     max_speed_kmh: float = 500.0,
     include_loops: bool = False,
     speed_kmh: float = 5.0,
@@ -144,70 +190,59 @@ def filter(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-    is_sorted=False,
+    is_sorted: bool = False,
     method: str = "speed",
-    **method_kwargs: Any,
-) -> Any:
+    **method_kwargs: float,
+) -> IntoDataFrame:
     """Filter trajectory noise by removing outlier points using a named algorithm.
+
+    1. Order each user's points by time.
+    2. Run the chosen method on each user's points.
+    3. Return the rows it keeps, in their input order.
+
+    Rows with a missing coordinate or time are dropped.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    max_speed_kmh
-        Parameters for the default ``method="speed"`` algorithm; unused by
-        every other method. See the ``method="speed"`` description below.
-    include_loops
-        Parameters for the default ``method="speed"`` algorithm; unused by
-        every other method. See the ``method="speed"`` description below.
-    speed_kmh
-        Parameters for the default ``method="speed"`` algorithm; unused by
-        every other method. See the ``method="speed"`` description below.
-    max_loop
-        Parameters for the default ``method="speed"`` algorithm; unused by
-        every other method. See the ``method="speed"`` description below.
-    ratio_max
-        Parameters for the default ``method="speed"`` algorithm; unused by
-        every other method. See the ``method="speed"`` description below.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
-    is_sorted:
-        Whether the trajectory is already sorted by user and time, with nulls
-        and NaNs removed. Setting this to ``True`` can speed up processing but
-        may lead to incorrect results if the data is not properly preprocessed.
-    method:
-        Name of the outlier-detection algorithm to run. One of ``"speed"``
-        (default, backward-compatible with every prior ``filter()`` call
-        that never passed ``method``), ``"hampel"``, ``"greedy"``,
-        ``"smart_greedy"``, or ``"zheng"``.
-    **method_kwargs:
-        Method-specific parameters for ``method != "speed"``, forwarded to
-        the matching ``FILTER_METHODS[method]`` preparer.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    max_speed_kmh : float, optional
+        ``"speed"`` only: drop a point reached from the last kept point faster than this, in km/h, or at the same
+        time. Default 500.
+    include_loops : bool, optional
+        ``"speed"`` only: also drop the farthest point of fast out-and-back excursions. Default False.
+    speed_kmh : float, optional
+        Loop removal only: speed, in km/h, above which an excursion counts as a loop. Default 5.
+    max_loop : int, optional
+        Loop removal only: how many points ahead a loop may span. Default 6.
+    ratio_max : float, optional
+        Loop removal only: a point is "back" when closer than this fraction of the farthest distance. Default 0.25.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+    is_sorted : bool, optional
+        Whether the rows are already grouped by user and in time order. True skips the sort; results are wrong if
+        the claim is not.
+    method : str, optional
+        ``"speed"`` (default), ``"hampel"``, ``"greedy"``, ``"smart_greedy"`` or ``"zheng"``.
+    **method_kwargs : float
+        Settings of the methods other than ``"speed"``; unknown keywords are ignored.
 
-        - ``speed``: uses ``max_speed_kmh``, ``include_loops``,
-          ``speed_kmh``, ``max_loop``, ``ratio_max`` above (unchanged from
-          every prior release).
-        - ``hampel``: ``window_size`` (default ``5``) — centered rolling
-          window length, in points, over the per-user consecutive-point
-          speed (km/h) series; ``n_sigma`` (default ``3.0``) — outlier
-          threshold as a multiple of ``1.4826 * MAD(window)``.
-        - ``greedy``: ``max_speed_kmh`` (default ``100.0``) — maximum
-          physically-consistent speed, in km/h, between each point and the
-          immediately preceding point.
-        - ``smart_greedy``: ``max_speed_kmh`` (default ``100.0``) — same
-          consistency threshold as ``greedy``, but keeps the single longest
-          run of mutually consistent points rather than testing fixed
-          adjacent pairs.
-        - ``zheng``: ``max_speed_kmh`` (default ``100.0``) — consistency
-          threshold as above; ``min_seg_size`` (default ``1``) — minimum
-          consecutive-consistent-run length required to keep a segment
-          (shorter runs are dropped in full).
+        - ``hampel``: drops points whose speed is unusual within a centred window of ``window_size`` points
+          (default 5; an even size is rounded up to the next odd one): farther than
+          ``n_sigma`` (default 3.0) times ``1.4826 * MAD`` from the window's median speed. Points too close to
+          either end for a full window are kept.
+        - ``greedy``: keeps the first point and every point reachable from the point just before it at no more
+          than ``max_speed_kmh`` (default 100.0).
+        - ``smart_greedy``: keeps the longest chain of mutually reachable points that a greedy search finds, with
+          the same ``max_speed_kmh`` (default 100.0).
+        - ``zheng``: cuts the track wherever two adjacent points need more than ``max_speed_kmh`` (default
+          100.0) and keeps the runs longer than ``min_seg_size`` points (default 1).
 
     Returns
     -------
@@ -285,38 +320,20 @@ def filter(
         uid_col=uid_col,
     )
     df = _with_datetime_column(df, datetime_col)
-
     df = df.with_columns(
         nw.col(lat_col).cast(nw.Float64),
         nw.col(lng_col).cast(nw.Float64),
     )
-
-    lats_data = _as_arrow(df.get_column(lat_col))
-    lngs_data = _as_arrow(df.get_column(lng_col))
-    timestamp_arrow = None if is_sorted else _as_arrow(df.get_column(datetime_col))
-    uid_values = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
-    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
-
-    config = OutlierConfig(method=method_name, **params)
-
-    if is_sorted:
-        _, ends = _build_presorted_user_ends(len(df), uid_values)
-        # The kernel only takes indexed input; rows already in order make the indices 0..n-1.
-        sorted_indices = _as_arrow(single_user_indices(len(df))[0])
-    else:
-        _, sorted_indices, ends = _build_indexed_user_ranges(
-            len(df),
-            uid_values,
-            timestamps=timestamp_arrow,
-        )
-    del timestamp_arrow, uid_values
-    raw_mask = outlier_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
-    del lats_data, lngs_data, times_data, sorted_indices, ends
-
-    keep_mask = _narwhals_safe_value(_as_arrow(raw_mask))
-    result = df.filter(nw.new_series("__keep__", keep_mask, backend=df.implementation)).to_native()
-
-    return result
+    return _filter_rows(
+        df,
+        outlier_trajectory_indexed,
+        OutlierConfig(method=method_name, **params),
+        datetime_col=datetime_col,
+        lat_col=lat_col,
+        lng_col=lng_col,
+        uid_col=uid_col,
+        is_sorted=is_sorted,
+    )
 
 
 filter.__module__ = "fastmob.preprocessing"

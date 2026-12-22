@@ -1,12 +1,14 @@
+"""Position of each user at given timestamps."""
+
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
 
 from fastmob._core import interpolate_at_indexed, interpolate_at_presorted
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
@@ -17,11 +19,19 @@ from fastmob.utils._common import (
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from datetime import datetime
+
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.utils._common import ColumnLike
+
 _INTERPOLATE_AT_METHODS = ("linear", "nearest")
 
 
 # TODO(cleanup): NaT becomes INT64_MIN when cast to int64 and a NaN query time is reported as valid: reject NaN/NaT here.
-def _query_timestamps_s(at: Any) -> np.ndarray:
+def _query_timestamps_s(at: str | datetime | np.datetime64 | Iterable[str | datetime | np.datetime64]) -> np.ndarray:
     """Normalize a scalar or sequence of timestamp-likes into a float64 seconds-since-epoch array.
 
     Accepts anything NumPy's ``datetime64`` constructor understands (Python
@@ -35,42 +45,43 @@ def _query_timestamps_s(at: Any) -> np.ndarray:
 
 
 def interpolate_at(
-    traj: Any,
-    at: Any,
+    traj: IntoDataFrame | BaseDataFrame,
+    at: str | datetime | np.datetime64 | Iterable[str | datetime | np.datetime64],
     method: str = "linear",
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Query each user's interpolated position at one or more timestamps.
 
-    Unlike `fastmob.trajectory.interpolate`, this never changes a
-    user's own point count -- it answers "where was this user at time t?"
-    independently per user and per query timestamp. A query time outside a
-    user's own ``[min(datetime), max(datetime)]`` range is marked invalid
-    (``valid=False``, ``NaN`` position) rather than raising, matching this
-    codebase's validity-mask convention over exceptions.
+    1. Order each user's points by time.
+    2. For every user and every time in ``at``, find the two points around it and interpolate between them.
+    3. A time before a user's first point or after the last one gets ``valid=False`` and a ``NaN`` position.
+
+    Unlike `fastmob.trajectory.interpolate` this does not extend the trajectory: it returns only the queried
+    positions.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    at:
-        A single timestamp-like, or a sequence of timestamp-likes. Every
-        user is queried at every timestamp in `at`.
-    method:
-        ``"linear"`` (default) interpolates position between the two
-        surrounding points; ``"nearest"`` returns the closer of the two.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    at : timestamp or iterable of timestamps
+        Anything ``numpy.datetime64`` accepts. Every user is queried at every one. For time-zone-aware data give
+        the times in UTC.
+    method : str, optional
+        ``"linear"`` (default) interpolates between the two surrounding points; ``"nearest"`` returns the closer
+        of the two in time.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+
     Returns
     -------
     DataFrame
@@ -136,7 +147,7 @@ def interpolate_at(
     user_positions = np.repeat(np.arange(num_users), num_queries)
     query_time_values = np.tile(query_times_s, num_users)
 
-    result_dict: dict[str, Any] = {}
+    result_dict: dict[str, ColumnLike] = {}
     if uid_col is not None:
         result_dict[uid_col] = _take_uid_values(uid_values, user_positions)
     result_dict["query_time"] = _timestamps_ms_to_datetime_ns(np.rint(query_time_values * 1000.0))

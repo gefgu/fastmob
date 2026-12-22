@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
@@ -11,7 +11,6 @@ import pyarrow.compute as pc
 
 from fastmob._core import daily_unique_location_histogram_arrow
 from fastmob.constants import LOCATION_CANDIDATES
-from fastmob.core.locations_dataframe import Locations
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.utils._common import (
     _as_arrow,
@@ -22,9 +21,14 @@ from fastmob.utils._common import (
     _with_datetime_column,
 )
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.locations_dataframe import Locations
+
 
 def fit_daily_location_lognormal(
-    staypoints: Any | Staypoints,
+    staypoints: IntoDataFrame | Staypoints,
     *,
     locations: Locations | None = None,
     user_id_col: str | None = None,
@@ -33,11 +37,54 @@ def fit_daily_location_lognormal(
 ) -> tuple[list[float], list[float], float, float]:
     """Fit a lognormal distribution to per-user daily distinct-location counts.
 
-    ``staypoints`` may be a `Staypoints` object or an
-    eager dataframe. When a `Locations` catalogue is
-    supplied, its global or user-scoped location identities are validated
-    before fitting. Timezone-aware starts are bucketed by their local
-    wall-clock calendar day.
+    1. Resolve the columns and, when a catalogue is supplied, validate the location IDs against it.
+    2. Keep each stay's local wall-clock time, also for time-zone-aware starts.
+    3. In Rust, count the distinct locations of each user on each calendar day and histogram those counts.
+    4. Take the mean and standard deviation of the logarithm of the counts.
+
+    Parameters
+    ----------
+    staypoints : dataframe or Staypoints
+        User, start time and location ID of each stay.
+    locations : Locations, optional
+        Catalogue, global or user-scoped, that the location IDs must belong to.
+    user_id_col : str, optional
+        User-ID column; taken from a ``Staypoints`` or auto-detected when None.
+    location_id_col : str, optional
+        Location column; auto-detected when None.
+    timestamp_col : str, optional
+        Stay start column; taken from a ``Staypoints`` or auto-detected when None.
+
+    Returns
+    -------
+    counts : list of float
+        The observed numbers of distinct locations per user-day, ascending.
+    probs : list of float
+        The share of user-days with each of those numbers.
+    mu : float
+        Mean of ``log(count)`` over the user-days.
+    sigma : float
+        Standard deviation of ``log(count)`` over the user-days.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than two user-days, all have the same count, or a column or location ID is invalid.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.measures.fitting import fit_daily_location_lognormal
+    >>> stays = pd.DataFrame(
+    ...     {
+    ...         "uid": ["u1", "u1", "u1"],
+    ...         "location_id": [1, 2, 1],
+    ...         "started_at": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 12:00", "2020-01-02 08:00"]),
+    ...     }
+    ... )
+    >>> counts, probs, mu, sigma = fit_daily_location_lognormal(stays, timestamp_col="started_at")
+    >>> counts, probs, round(mu, 3), round(sigma, 3)
+    ([1.0, 2.0], [0.5, 0.5], 0.347, 0.347)
     """
     df, user_id_col, timestamp_col, _lat_col, _lng_col = Staypoints.resolve_dataframe(
         staypoints,

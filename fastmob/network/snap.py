@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
 
 from fastmob.utils._common import _as_arrow
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
 
 def snap_locations_to_graph(
-    tessellation_df: Any,
-    nodes_df: Any,
+    tessellation_df: IntoDataFrame,
+    nodes_df: IntoDataFrame,
     max_distance_m: float,
     lat_col: str = "lat",
     lng_col: str = "lng",

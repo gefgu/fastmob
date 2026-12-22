@@ -1,3 +1,17 @@
+"""fastmob: human mobility analysis on any eager dataframe, with Rust kernels.
+
+The public functions are re-exported here; follow an import below to find the code. Most of them live in a
+subpackage:
+
+- ``core``: the dataframe wrappers (`TrajDataFrame`, `FlowDataFrame` and the Positionfixes -> Tours hierarchy).
+- ``measures``: individual, collective, evaluation and fitting measures.
+- ``preprocessing``, ``trajectory``: cleaning, stop detection, segmentation; interpolation, smoothing, similarity.
+- ``io``, ``data``: file reading and writing; public datasets.
+- ``utils``: column detection, trajectory preparation and the Arrow conversions used to call the kernels.
+
+The kernels themselves are compiled into ``fastmob._core``.
+"""
+
 from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
 from importlib.metadata import version as _distribution_version
 

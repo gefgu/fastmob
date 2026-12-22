@@ -1,6 +1,13 @@
+"""Named algorithms that insert points into the time gaps of trajectories.
+
+``interpolate(method=...)`` is the entry point: the method's ``_prepare_*`` function supplies the settings and
+``interpolate_trajectory_presorted`` or ``interpolate_trajectory_indexed`` builds the new track.
+"""
+
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -9,7 +16,7 @@ from fastmob._core import (
     interpolate_trajectory_indexed,
     interpolate_trajectory_presorted,
 )
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
@@ -20,40 +27,33 @@ from fastmob.utils._common import (
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
-def _prepare_linear(**_: Any) -> tuple[str, dict]:
-    """Build Rust config params for linear interpolation.
+    from fastmob.utils._common import ColumnLike
 
-    @usedBy `interpolate()` via `INTERPOLATE_METHODS["linear"]`.
-    """
+
+def _prepare_linear(**_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="linear"``."""
     return "linear", {}
 
 
-def _prepare_cubic_spline(**_: Any) -> tuple[str, dict]:
-    """Build Rust config params for cubic-spline interpolation.
-
-    @usedBy `interpolate()` via `INTERPOLATE_METHODS["cubic_spline"]`.
-    """
+def _prepare_cubic_spline(**_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="cubic_spline"``."""
     return "cubic_spline", {}
 
 
-def _prepare_kinematic(max_speed_kmh: float = 300.0, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for kinematic interpolation.
-
-    @usedBy `interpolate()` via `INTERPOLATE_METHODS["kinematic"]`.
-    """
+def _prepare_kinematic(max_speed_kmh: float = 300.0, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="kinematic"``."""
     return "kinematic", {"max_speed_kmh": max_speed_kmh}
 
 
-def _prepare_random_walk(step_std_km: float = 0.01, seed: int = 0, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for random-walk interpolation.
-
-    @usedBy `interpolate()` via `INTERPOLATE_METHODS["random_walk"]`.
-    """
+def _prepare_random_walk(step_std_km: float = 0.01, seed: int = 0, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="random_walk"``."""
     return "random_walk", {"step_std_km": step_std_km, "seed": seed}
 
 
-INTERPOLATE_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
+INTERPOLATE_METHODS: dict[str, Callable[..., tuple[str, dict[str, float]]]] = {
     "linear": _prepare_linear,
     "cubic_spline": _prepare_cubic_spline,
     "kinematic": _prepare_kinematic,
@@ -61,48 +61,44 @@ INTERPOLATE_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
 }
 
 
+# TODO(cleanup): validate sampling_rate_s > 0 (not checked here or in Rust).
 def interpolate(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     method: str = "linear",
-    # TODO(cleanup): validate sampling_rate_s > 0 (not checked here or in Rust).
     sampling_rate_s: float = 3600.0,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-    **method_kwargs: Any,
-) -> Any:
+    **method_kwargs: float,
+) -> IntoDataFrame:
     """Fill gaps in a trajectory by inserting interpolated points.
 
-    For every gap between two chronologically consecutive points of the same
-    user whose time delta exceeds ``sampling_rate_s``, exactly one new point
-    is inserted at ``t[i-1] + sampling_rate_s`` (matching PTRAIL's
-    ``Interpolation.interpolate_position`` insertion policy: a large gap is
-    not filled iteratively down to ``sampling_rate_s``-sized steps -- only
-    one point is added per gap, regardless of how large it is).
+    1. Order each user's points by time.
+    2. Wherever two consecutive points of a user are more than ``sampling_rate_s`` apart, insert one point at
+       ``sampling_rate_s`` after the first of them.
+
+    Only one point is inserted per gap, however long (PTRAIL's ``Interpolation.interpolate_position`` policy).
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    method:
-        Name of the interpolation algorithm to run. One of ``"linear"``,
-        ``"cubic_spline"``, ``"kinematic"``, or ``"random_walk"``.
-    sampling_rate_s:
-        Maximum time gap, in seconds, allowed between consecutive points
-        before an interpolated point is inserted. Default ``3600.0``.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
-    **method_kwargs:
-        Method-specific parameters, forwarded to the matching
-        ``INTERPOLATE_METHODS[method]`` preparer.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    method : str, optional
+        ``"linear"`` (default), ``"cubic_spline"``, ``"kinematic"`` or ``"random_walk"``.
+    sampling_rate_s : float, optional
+        Longest time gap, in seconds, left without an inserted point. Default 3600.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+    **method_kwargs : float
+        Method settings; unknown keywords are ignored.
 
         - ``linear``, ``cubic_spline``: no extra parameters.
         - ``kinematic``: ``max_speed_kmh`` (default ``300.0``) -- safety
@@ -119,8 +115,8 @@ def interpolate(
     Returns
     -------
     DataFrame
-        The expanded trajectory (original points, plus any inserted points)
-        in the same backend as input, sorted chronologically per user.
+        The original and inserted points in the input backend, ordered by user and time. It has only the user,
+        datetime, latitude and longitude columns; rows with a missing coordinate or time are left out.
 
     Examples
     --------
@@ -182,7 +178,7 @@ def interpolate(
             lats_data, lngs_data, times_data, indices, ends, config
         )
 
-    result_dict: dict[str, Any] = {}
+    result_dict: dict[str, ColumnLike] = {}
     if uid_col is not None:
         result_dict[uid_col] = _take_uid_values(uid_values, out_user_idx)
     result_dict[datetime_col] = _timestamps_ms_to_datetime_ns(out_times)

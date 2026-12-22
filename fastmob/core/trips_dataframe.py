@@ -7,14 +7,14 @@ a staypoint with ``activity=True``; everything between two activity
 staypoints (including any short "waiting" staypoints along the way) forms
 one trip -- matching trackintel's own `generate_trips` semantics.
 
-Built by merging the per-tripleg/per-staypoint tables via Narwhals, then
-handing primitive backend-native buffers to the Rust hierarchy kernel for
-the stateful per-user scan.
+The triplegs and staypoints are merged into one timeline per user with
+Narwhals, which the Rust hierarchy kernel then scans (see
+`Trips.from_triplegs`).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 
@@ -22,21 +22,28 @@ from fastmob._core import trips_from_timeline
 from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _as_arrow,
-    _factorize_arrow_values,
     _list_column_from_offsets,
     _narwhals_safe_value,
     _null_sentinel_to_none,
-    _uint32_series,
     _values_to_list,
 )
 
-from .base import BaseDataFrame
+from ._hierarchy_common import _UID_CODE_COL, _uid_labels_by_code, _with_interval_datetimes, _with_uid_codes
+from .base import BaseDataFrame, _require_columns
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from .flow_dataframe import FlowDataFrame
+    from .staypoints_dataframe import Staypoints
+    from .tours_dataframe import Tours
+    from .triplegs_dataframe import Triplegs
 
 _REQUIRED_COLUMNS = ["trip_id", "started_at", "finished_at"]
 
 
 class Trips(BaseDataFrame):
-    """One row per trip.
+    """One row per trip: the travel from one activity staypoint to the next.
 
     ``.df`` columns: ``trip_id``, ``started_at``, ``finished_at``,
     ``origin_staypoint_id``, ``destination_staypoint_id``, ``tripleg_ids``
@@ -57,20 +64,20 @@ class Trips(BaseDataFrame):
         When True (default), check that required columns are present.
     """
 
-    def __init__(self, df: Any, uid_col: str | None = None, validate: bool = True):
+    def __init__(self, df: IntoDataFrame, uid_col: str | None = None, validate: bool = True) -> None:
         super().__init__(df)
         self.uid_col = uid_col
         if validate:
-            nw_df = nw.from_native(df, eager_only=True)
-            missing = [col for col in _REQUIRED_COLUMNS if col not in nw_df.columns]
-            if missing:
-                raise ValueError(f"Trips is missing required columns: {missing}")
+            _require_columns(nw.from_native(df, eager_only=True), _REQUIRED_COLUMNS, "Trips")
 
     @staticmethod
-    def from_triplegs(triplegs: Any, staypoints: Any, gap_threshold_min: float = 15.0) -> Trips:
+    def from_triplegs(triplegs: Triplegs, staypoints: Staypoints, gap_threshold_min: float = 15.0) -> Trips:
         """Derive trips from triplegs + activity-flagged staypoints.
 
-        See `fastmob.core.triplegs_dataframe.Triplegs.generate_trips`.
+        1. Stack the triplegs and staypoints into one timeline, ordered by user and start time.
+        2. Scan it in Rust: the triplegs between two activity staypoints form one trip, and those two staypoints are
+           its origin and destination.
+        3. Build one row per trip, with the location of each endpoint when the staypoints have a ``location_id``.
 
         Parameters
         ----------
@@ -100,32 +107,13 @@ class Trips(BaseDataFrame):
             )
 
         uid_col = triplegs.uid_col
-        started_at_col = staypoints.started_at_col
-        finished_at_col = staypoints.finished_at_col
-
         tl_nw = nw.from_native(triplegs.df, eager_only=True)
         n_sp = len(sp_nw)
         sp_nw = sp_nw if "staypoint_id" in sp_nw.columns else sp_nw.with_row_index("staypoint_id")
 
         group_key = uid_col if uid_col else "__uid__"
-        # Cast to a common datetime precision before concatenating -- Triplegs'
-        # started_at/finished_at and Staypoints' own can carry different
-        # backend-native precisions (e.g. Polars microseconds vs. a
-        # nanosecond column), which `nw.concat` rejects as a schema mismatch.
-        tl_ts = tl_nw.select(
-            *([nw.col(uid_col)] if uid_col else [nw.lit(0, dtype=nw.Int64).alias(group_key)]),
-            nw.col("tripleg_id"),
-            nw.col("started_at").cast(nw.Datetime("us")),
-            nw.col("finished_at").cast(nw.Datetime("us")),
-            nw.lit(1, dtype=nw.UInt8).alias("__kind_code__"),
-        )
-        sp_ts = sp_nw.select(
-            *([nw.col(uid_col)] if uid_col else [nw.lit(0, dtype=nw.Int64).alias(group_key)]),
-            nw.col("staypoint_id"),
-            nw.col("activity"),
-            nw.col(started_at_col).cast(nw.Datetime("us")).alias("started_at"),
-            nw.col(finished_at_col).cast(nw.Datetime("us")).alias("finished_at"),
-            nw.lit(0, dtype=nw.UInt8).alias("__kind_code__"),
+        tl_ts, sp_ts = _timeline_tables(
+            tl_nw, sp_nw, uid_col, group_key, staypoints.started_at_col, staypoints.finished_at_col
         )
         if n_sp == 0:
             return Trips(
@@ -152,20 +140,8 @@ class Trips(BaseDataFrame):
             nw.col("started_at").dt.timestamp("us").cast(nw.Int64).alias("__started_at_us__"),
             nw.col("finished_at").dt.timestamp("us").cast(nw.Int64).alias("__finished_at_us__"),
         )
-        if uid_col:
-            uid_code_col = "__fastmob_uid_codes__"
-            codes, _ = _factorize_arrow_values(timeline.get_column(group_key), sort=False, labels=False)
-            timeline = timeline.with_columns(_uint32_series(timeline, codes, uid_code_col))
-            code_to_uid = dict(
-                zip(
-                    timeline.get_column(uid_code_col).to_list(),
-                    timeline.get_column(group_key).to_list(),
-                )
-            )
-        else:
-            uid_code_col = "__fastmob_uid_codes__"
-            timeline = timeline.with_columns(nw.lit(0, dtype=nw.UInt32).alias(uid_code_col))
-            code_to_uid = {}
+        timeline = _with_uid_codes(timeline, uid_col)
+        code_to_uid = _uid_labels_by_code(timeline, group_key) if uid_col else {}
 
         (
             out_uid_codes,
@@ -176,7 +152,7 @@ class Trips(BaseDataFrame):
             tripleg_offsets,
             flat_tripleg_ids,
         ) = trips_from_timeline(
-            _as_arrow(timeline.get_column(uid_code_col)),
+            _as_arrow(timeline.get_column(_UID_CODE_COL)),
             _as_arrow(timeline.get_column("__kind_code__")),
             _as_arrow(timeline.get_column("activity")),
             _as_arrow(timeline.get_column("staypoint_id")),
@@ -207,11 +183,7 @@ class Trips(BaseDataFrame):
             out_dict["origin_location_id"] = [location_by_staypoint.get(value) for value in origin_ids]
             out_dict["destination_location_id"] = [location_by_staypoint.get(value) for value in destination_ids]
 
-        out = nw.from_dict(out_dict, backend=tl_nw.implementation).with_columns(
-            nw.col("__started_at_us__").cast(nw.Datetime("us")).alias("started_at"),
-            nw.col("__finished_at_us__").cast(nw.Datetime("us")).alias("finished_at"),
-        )
-        out = out.drop("__started_at_us__", "__finished_at_us__")
+        out = _with_interval_datetimes(nw.from_dict(out_dict, backend=tl_nw.implementation))
         column_order = ([uid_col] if uid_col else []) + [
             "trip_id",
             "started_at",
@@ -225,9 +197,19 @@ class Trips(BaseDataFrame):
         return Trips(out.select(column_order).to_native(), uid_col=uid_col)
 
     def common_part_of_commuters(self, other: Trips) -> float:
-        """Compare trips using globally comparable endpoint location IDs.
+        """Return the common part of commuters (CPC) score against another trip set.
 
-        Returns the common part of commuters (CPC) score.
+        Endpoints are matched by location ID, so both sets need globally comparable ones.
+
+        Parameters
+        ----------
+        other : Trips
+            Reference trips.
+
+        Returns
+        -------
+        float
+            The score.
 
         Examples
         --------
@@ -240,6 +222,16 @@ class Trips(BaseDataFrame):
     def common_part_of_links(self, other: Trips) -> float:
         """Return the common part of links score against another trip set.
 
+        Parameters
+        ----------
+        other : Trips
+            Reference trips.
+
+        Returns
+        -------
+        float
+            The score.
+
         Examples
         --------
         >>> score = trips.common_part_of_links(reference_trips)  # doctest: +SKIP
@@ -249,7 +241,19 @@ class Trips(BaseDataFrame):
         return common_part_of_links(self, other)
 
     def common_part_of_commuters_distance(self, other: Trips) -> float:
-        """Return the distance-weighted CPC score against another trip set.
+        """Return the common part of commuters score of the trip-distance distributions (CPCD).
+
+        Both trip sets need a ``distance_km`` column, which `from_triplegs` does not add.
+
+        Parameters
+        ----------
+        other : Trips
+            Reference trips, with ``distance_km``.
+
+        Returns
+        -------
+        float
+            The score.
 
         Examples
         --------
@@ -259,11 +263,12 @@ class Trips(BaseDataFrame):
 
         return common_part_of_commuters_distance(self, other)
 
-    def to_flow_dataframe(self):
+    def to_flow_dataframe(self) -> FlowDataFrame:
         """Materialize this trip set as aggregated sparse OD flows.
 
-        CPC does not call this method: it streams endpoint IDs straight to the
-        Rust kernel. Use it only when an explicit FlowDataFrame is required.
+        Trips with a missing endpoint location, or that end where they started, are left out. CPC does not call this
+        method: it streams endpoint IDs straight to the Rust kernel. Use it only when an explicit FlowDataFrame is
+        required.
 
         Returns
         -------
@@ -291,10 +296,20 @@ class Trips(BaseDataFrame):
         )
         return FlowDataFrame(flows.to_native())
 
-    def generate_tours(self, staypoints_with_location: Any) -> Any:
+    def generate_tours(self, staypoints_with_location: Staypoints) -> Tours:
         """Group consecutive trips into tours (round trips back to the same location).
 
         See `fastmob.core.tours_dataframe.Tours.from_trips`.
+
+        Parameters
+        ----------
+        staypoints_with_location : Staypoints
+            Staypoints carrying ``staypoint_id`` and ``location_id``.
+
+        Returns
+        -------
+        Tours
+            One row per round trip.
 
         Examples
         --------
@@ -303,3 +318,36 @@ class Trips(BaseDataFrame):
         from .tours_dataframe import Tours
 
         return Tours.from_trips(self, staypoints_with_location)
+
+
+def _timeline_tables(
+    triplegs_nw: nw.DataFrame,
+    staypoints_nw: nw.DataFrame,
+    uid_col: str | None,
+    group_key: str,
+    started_at_col: str,
+    finished_at_col: str,
+) -> tuple[nw.DataFrame, nw.DataFrame]:
+    """Bring triplegs and staypoints to common columns, ready to be stacked into one timeline.
+
+    ``__kind_code__`` is 1 for a tripleg and 0 for a staypoint. Without a user column both get a constant
+    ``group_key``. Times are cast to microseconds because the two tables can carry different precisions (e.g. Polars
+    microseconds against a nanosecond column), which ``nw.concat`` rejects as a schema mismatch.
+    """
+    user = [nw.col(uid_col)] if uid_col else [nw.lit(0, dtype=nw.Int64).alias(group_key)]
+    triplegs_part = triplegs_nw.select(
+        *user,
+        nw.col("tripleg_id"),
+        nw.col("started_at").cast(nw.Datetime("us")),
+        nw.col("finished_at").cast(nw.Datetime("us")),
+        nw.lit(1, dtype=nw.UInt8).alias("__kind_code__"),
+    )
+    staypoints_part = staypoints_nw.select(
+        *user,
+        nw.col("staypoint_id"),
+        nw.col("activity"),
+        nw.col(started_at_col).cast(nw.Datetime("us")).alias("started_at"),
+        nw.col(finished_at_col).cast(nw.Datetime("us")).alias("finished_at"),
+        nw.lit(0, dtype=nw.UInt8).alias("__kind_code__"),
+    )
+    return triplegs_part, staypoints_part

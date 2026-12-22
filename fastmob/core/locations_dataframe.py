@@ -3,45 +3,75 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 import numpy as np
+import pyarrow as pa
 
 from fastmob.constants import LNG_CANDIDATES
 from fastmob.utils._common import _as_arrow, _pick_existing_column
 
-from .base import BaseDataFrame
+from .base import BaseDataFrame, _require_columns
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from .staypoints_dataframe import Staypoints
 
 
 @dataclass(frozen=True)
 class ModelLocations:
-    """Validated Arrow-ready view of a global location catalogue."""
+    """A global location catalogue as the spatial generation models read it, built by `Locations.model_input`."""
 
     locations: Locations
     frame: nw.DataFrame
 
     @property
-    def latitudes(self):
+    def latitudes(self) -> pa.Array:
+        """The centre latitudes as ``float64``."""
         return _as_arrow(self.frame.get_column(self.locations.center_lat_col).cast(nw.Float64))
 
     @property
-    def longitudes(self):
+    def longitudes(self) -> pa.Array:
+        """The centre longitudes as ``float64``."""
         return _as_arrow(self.frame.get_column(self.locations.center_lng_col).cast(nw.Float64))
 
-    def values(self, column: str, *, required: bool = True):
+    def values(self, column: str, *, required: bool = True) -> pa.Array | None:
+        """Return a model column as ``float64``.
+
+        Parameters
+        ----------
+        column : str
+            Column of the catalogue.
+        required : bool, optional
+            Whether a missing column raises a ValueError; otherwise None is returned.
+
+        Returns
+        -------
+        pyarrow.Array or None
+            One value per location.
+
+        Examples
+        --------
+        >>> relevance = model_locations.values("relevance", required=False)  # doctest: +SKIP
+        """
         if column not in self.frame.columns:
             if required:
                 raise ValueError(f"Locations is missing required model column {column!r}")
             return None
         return _as_arrow(self.frame.get_column(column).cast(nw.Float64))
 
-    def location_ids(self):
+    def location_ids(self) -> nw.Series:
+        """The location ID of each row."""
         return self.frame.get_column(self.locations.location_id_col)
 
 
 class Locations(BaseDataFrame):
     """One row per location in either a user or global scope.
+
+    A user-scoped location belongs to one user (its identity is ``(uid, location_id)``); a global one is shared by
+    everybody (``location_id`` alone).
 
     Parameters
     ----------
@@ -70,7 +100,7 @@ class Locations(BaseDataFrame):
 
     def __init__(
         self,
-        df: Any,
+        df: IntoDataFrame,
         uid_col: str | None = None,
         location_id_col: str = "location_id",
         center_lat_col: str = "center_lat",
@@ -78,7 +108,7 @@ class Locations(BaseDataFrame):
         scope: str | None = None,
         scheme: str | None = None,
         validate: bool = True,
-    ):
+    ) -> None:
         super().__init__(df)
         nw_df = nw.from_native(df, eager_only=True)
         if center_lng_col == "center_lng" and center_lng_col not in nw_df.columns:
@@ -101,26 +131,30 @@ class Locations(BaseDataFrame):
             raise ValueError("Locations scheme must be 'cluster', 'h3', or 'external'")
 
         if validate:
-            required = [location_id_col, center_lat_col, center_lng_col]
-            missing = [col for col in required if col not in nw_df.columns]
-            if missing:
-                raise ValueError(f"Locations is missing required columns: {missing}")
-            key_cols = [location_id_col] if self.scope == "global" or uid_col is None else [uid_col, location_id_col]
-            if len(nw_df.select(key_cols).unique()) != len(nw_df):
-                raise ValueError(f"Locations requires unique rows by {key_cols}")
-            if self.scope == "global":
-                ids = nw_df.get_column(location_id_col)
-                if ids.null_count() > 0:
-                    raise ValueError("Global Locations requires non-null location IDs")
-                for column in (center_lat_col, center_lng_col):
-                    values = np.asarray(_as_arrow(nw_df.get_column(column).cast(nw.Float64)), dtype=float)
-                    if not np.isfinite(values).all():
-                        raise ValueError(f"Global Locations requires finite {column!r} values")
+            self._validate(nw_df)
+
+    def _validate(self, nw_df: nw.DataFrame) -> None:
+        """Check the columns, the uniqueness of each identity and, for a global catalogue, complete IDs and centres.
+
+        Raises ValueError on the first check that fails.
+        """
+        _require_columns(nw_df, [self.location_id_col, self.center_lat_col, self.center_lng_col], "Locations")
+        user_scoped = self.scope == "user" and self.uid_col is not None
+        key_cols = [self.uid_col, self.location_id_col] if user_scoped else [self.location_id_col]
+        if len(nw_df.select(key_cols).unique()) != len(nw_df):
+            raise ValueError(f"Locations requires unique rows by {key_cols}")
+        if self.scope == "global":
+            if nw_df.get_column(self.location_id_col).null_count() > 0:
+                raise ValueError("Global Locations requires non-null location IDs")
+            for column in (self.center_lat_col, self.center_lng_col):
+                values = np.asarray(_as_arrow(nw_df.get_column(column).cast(nw.Float64)), dtype=float)
+                if not np.isfinite(values).all():
+                    raise ValueError(f"Global Locations requires finite {column!r} values")
 
     @classmethod
     def from_tessellation(
         cls,
-        tessellation: Any,
+        tessellation: IntoDataFrame,
         *,
         tile_id_col: str = "tile_id",
         lat_col: str | None = None,
@@ -138,13 +172,14 @@ class Locations(BaseDataFrame):
         tessellation : dataframe
             Tile table with IDs and centres or geometries.
         tile_id_col : str, optional
-            Source column names.
+            Tile ID column, renamed to ``location_id``.
         lat_col : str, optional
-            Source column names.
+            Centre latitude column; with ``lng_col``, detected among ``lat``/``lng``, ``latitude``/``longitude`` and
+            ``lat``/``lon`` when None.
         lng_col : str, optional
-            Source column names.
+            Centre longitude column.
         geometry_col : str, optional
-            Source column names.
+            Geometry column, read when there are no coordinate columns.
 
         Returns
         -------
@@ -185,6 +220,11 @@ class Locations(BaseDataFrame):
     def require_global(self) -> nw.DataFrame:
         """Return validated global locations as a Narwhals eager dataframe.
 
+        Returns
+        -------
+        narwhals.DataFrame
+            The catalogue.
+
         Raises
         ------
         ValueError
@@ -212,7 +252,7 @@ class Locations(BaseDataFrame):
         """
         return ModelLocations(self, self.require_global())
 
-    def identify(self, staypoints: Any, method: str = "freq", **kwargs: Any) -> Locations:
+    def identify(self, staypoints: IntoDataFrame | Staypoints, method: str = "freq", **kwargs: Any) -> Locations:
         """Label each location as ``"home"``, ``"work"``, or ``"other"``.
 
         See `fastmob.preprocessing.identify_locations`.
@@ -243,16 +283,35 @@ class Locations(BaseDataFrame):
 
     def validate_staypoint_assignments(
         self,
-        staypoints: Any,
+        staypoints: IntoDataFrame,
         *,
         user_id_col: str,
         location_id_col: str,
     ) -> None:
         """Validate non-null staypoint location identities against this catalogue.
 
-        The validation runs as backend-native distinct/anti joins instead of
-        materializing Python sets. Global catalogues match ``location_id``;
-        user-scoped catalogues match ``(user_id, location_id)``.
+        Global catalogues match ``location_id``; user-scoped catalogues match ``(user_id, location_id)``. Runs as
+        backend-native distinct/anti joins instead of materializing Python sets.
+
+        Parameters
+        ----------
+        staypoints : dataframe
+            Location-assigned visits.
+        user_id_col : str
+            User-ID column of ``staypoints``.
+        location_id_col : str
+            Location-ID column of ``staypoints``.
+
+        Raises
+        ------
+        ValueError
+            If a column is missing or an assigned location is not in the catalogue.
+
+        Examples
+        --------
+        >>> locations.validate_staypoint_assignments(  # doctest: +SKIP
+        ...     staypoints, user_id_col="uid", location_id_col="location_id"
+        ... )
         """
         visits = nw.from_native(staypoints, eager_only=True)
         if location_id_col not in visits.columns:

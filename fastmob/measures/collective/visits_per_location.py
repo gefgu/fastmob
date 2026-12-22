@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -8,14 +8,19 @@ from fastmob.constants import DATETIME_CANDIDATES, LOCATION_CANDIDATES, UID_CAND
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import _detect_required_column, _pick_existing_column
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.trajectory_dataframe import TrajDataFrame
+
 
 def visits_per_location(
-    traj: Any,
+    traj: IntoDataFrame | TrajDataFrame,
     *,
     datetime_col: str | None = None,
     location_id_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the total number of visits for each distinct location.
 
     Counts all trajectory rows (visits) per unique location ID across all
@@ -23,9 +28,13 @@ def visits_per_location(
     same location for every user. This is the population-level analogue of
     per-user ``location_frequency``.
 
+    1. Resolve the datetime, location-ID and (when present) user-ID columns.
+    2. Drop rows with a null in any of them.
+    3. Count the rows of each location ID.
+
     Parameters
     ----------
-    traj : dataframe
+    traj : dataframe or TrajDataFrame
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …). Must have datetime and a globally scoped location-ID
         column.
@@ -35,12 +44,12 @@ def visits_per_location(
         Explicit location-ID column name. Auto-detected when None. IDs must
         be global-scoped rather than user-scoped.
     uid_col : str or None, optional
-        Explicit user-ID column name. Auto-detected when None (not used for
-        aggregation, but retained for API consistency).
+        Explicit user-ID column name. Auto-detected when None. It is not used
+        for the counts, but rows with a null user ID are dropped.
 
     Returns
     -------
-    pandas or Polars DataFrame
+    dataframe
         One row per distinct location ID with columns
         ``[location_id_col, "n_visits"]``, sorted by descending visit count.
         The returned backend matches the input backend.

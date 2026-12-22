@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
@@ -12,9 +12,12 @@ import pyarrow as pa
 from ._families import FAMILIES, _default_specs
 from ._fit import fit_distance_distribution
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
+
 
 def compare_distance_distributions(
-    values: Any,
+    values: ArrayLike,
     families: Sequence[str] = FAMILIES,
     *,
     degenerate_last: bool = True,
@@ -34,6 +37,10 @@ def compare_distance_distributions(
     degenerate, and ``akaike_weight`` is computed among the families that are not degenerate only (it is
     missing for the others). A negative ``delta_aic`` on a degenerate row means that its likelihood is
     higher, which is what the degeneracy buys; do not read it as support.
+
+    1. Fit each family, passing it the entries of ``bounds`` that name its parameters.
+    2. Sort by AIC and, with ``degenerate_last``, move the degenerate fits to the end.
+    3. Compute ``delta_aic`` and the Akaike weights against the reference set (the non-degenerate fits).
 
     Parameters
     ----------
@@ -88,8 +95,9 @@ def compare_distance_distributions(
     else:
         reference = fits
     aic = np.array([f.aic for f in fits])
-    delta = aic - min(f.aic for f in reference)
-    support = np.exp(-(np.array([f.aic for f in reference]) - min(f.aic for f in reference)) / 2.0)
+    best_aic = min(f.aic for f in reference)
+    delta = aic - best_aic
+    support = np.exp(-(np.array([f.aic for f in reference]) - best_aic) / 2.0)
     support /= support.sum()
     by_fit = {id(f): float(w) for f, w in zip(reference, support)}
     weights = [by_fit.get(id(f), math.nan) for f in fits]

@@ -2,40 +2,46 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import diversity_users
 from fastmob.constants import LOCATION_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _pick_existing_column
-from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
+from fastmob.utils._common import _pick_existing_column
+
+from ._shared import _location_sequences, _visit_user_frame
 
 
 def diversity(
-    visits: Any,
+    visits: IntoDataFrame,
     user_id_col: str | None = None,
     location_id_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Compute trajectory diversity per user using suffix-array entropy.
 
-    Per-user: factorize the location column, then call the Rust suffix-array
-    kernel on the integer-coded token sequence to compute the ratio of
-    distinct substrings to total substrings.
+    Diversity is the share of the substrings of a user's location sequence that are distinct;
+    repetitive movement gives a low value.
+
+    1. Resolves the column names and drops visits with a null location.
+    2. Sorts by user (the order within a user is whatever the backend's sort leaves) and replaces
+       the location ids by integer codes.
+    3. Runs the Rust suffix-array kernel (``diversity_users``). A user with fewer than 2 visits
+       gets 0.
 
     Parameters
     ----------
     visits : dataframe
-        A DataFrame (any Narwhals-compatible backend) with visit rows.
-    user_id_col : str or None, optional
-        Column name for the user ID. Auto-detected if None.
-    location_id_col : str or None, optional
-        Column name for the location ID. Auto-detected if None.
+        Visits in any eager Narwhals backend, in the order they happened.
+    user_id_col : str, optional
+        User-ID column; auto-detected when None. Without one the whole frame is one individual.
+    location_id_col : str, optional
+        Location-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[user_id_col, "diversity"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[user_id_col, "diversity"]`` (without the user column for
+        a single individual), in the input's backend.
 
     Examples
     --------
@@ -53,27 +59,17 @@ def diversity(
          u1      0.900
          u2      0.833
     """
-    nw_df = nw.from_native(visits, eager_only=True)
+    df = nw.from_native(visits, eager_only=True)
 
     if user_id_col is None:
-        user_id_col = _pick_existing_column(nw_df.columns, USER_ID_CANDIDATES)
+        user_id_col = _pick_existing_column(df.columns, USER_ID_CANDIDATES)
     if location_id_col is None:
-        location_id_col = _pick_existing_column(nw_df.columns, LOCATION_CANDIDATES)
+        location_id_col = _pick_existing_column(df.columns, LOCATION_CANDIDATES)
 
-    nw_df = nw_df.filter(~nw.col(location_id_col).is_null())
+    df = df.filter(~nw.col(location_id_col).is_null())
     if user_id_col:
-        nw_df = nw_df.sort(user_id_col)
-        location_codes, _ = _factorize_arrow_values(
-            _as_arrow(nw_df.get_column(location_id_col)), sort=False, labels=False
-        )
-        uid_values, ends = _build_presorted_user_ends(len(nw_df), _uid_arrow(nw_df, user_id_col))
-        values = diversity_users(location_codes, ends)
-        return nw.from_dict(
-            {user_id_col: uid_values.to_pylist(), "diversity": values},
-            backend=nw_df.implementation,
-        ).to_native()
+        df = df.sort(user_id_col)
+    location_codes, user_ids, ends = _location_sequences(df, user_id_col, location_id_col)
+    values = diversity_users(location_codes, ends)
 
-    location_codes, _ = _factorize_arrow_values(_as_arrow(nw_df.get_column(location_id_col)), sort=False, labels=False)
-    _, ends = _build_presorted_user_ends(len(nw_df), None)
-    div = diversity_users(location_codes, ends)[0]
-    return nw.from_dict({"diversity": [div]}, backend=nw_df.implementation).to_native()
+    return _visit_user_frame(df, user_id_col, user_ids, {"diversity": values if user_id_col else [values[0]]})

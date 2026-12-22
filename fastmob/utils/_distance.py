@@ -1,11 +1,28 @@
 """Straight-line distances between geographic coordinates."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal
+
 import numpy as np
 
 from fastmob._core import haversine_m_batch
 
+if TYPE_CHECKING:
+    import pyarrow as pa
+    from narwhals.typing import IntoSeries
+    from numpy.typing import ArrayLike
 
-def haversine(lat1, lng1, lat2, lng2, *, unit="m", output="numpy"):
+
+def haversine(
+    lat1: ArrayLike,
+    lng1: ArrayLike,
+    lat2: ArrayLike,
+    lng2: ArrayLike,
+    *,
+    unit: Literal["m", "km"] = "m",
+    output: Literal["numpy", "pandas", "arrow"] = "numpy",
+) -> np.ndarray | IntoSeries | pa.Array:
     """Compute elementwise great-circle distances between coordinate pairs.
 
     Parameters

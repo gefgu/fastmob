@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
 from fastmob.constants import DEST_CANDIDATES, ORIGIN_CANDIDATES
 from fastmob.utils._common import _pick_existing_column
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame, IntoDataFrameT
 
 
 def _detect_od_columns(
@@ -15,6 +18,37 @@ def _detect_od_columns(
     origin_col: str | None,
     destination_col: str | None,
 ) -> tuple[str, str]:
+    """Return the origin and destination column names, naming everything missing in one error.
+
+    1. Auto-detect the names that were not given.
+    2. Raise when either is still unknown.
+
+    Parameters
+    ----------
+    nw_df : narwhals.DataFrame
+        Trips or OD table.
+    origin_col : str or None
+        Explicit origin column; it is not checked against the table.
+    destination_col : str or None
+        Explicit destination column; it is not checked against the table.
+
+    Returns
+    -------
+    tuple of str
+        ``(origin_col, destination_col)``.
+
+    Raises
+    ------
+    ValueError
+        If a column cannot be detected.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> trips = nw.from_native(pd.DataFrame({"area_o": [], "area_d": []}), eager_only=True)
+    >>> _detect_od_columns(trips, None, None)
+    ('area_o', 'area_d')
+    """
     if origin_col is None:
         origin_col = _pick_existing_column(nw_df.columns, ORIGIN_CANDIDATES)
     if destination_col is None:
@@ -36,18 +70,22 @@ def _detect_od_columns(
 
 
 def od_matrix(
-    trips: Any,
+    trips: IntoDataFrameT,
     origin_col: str | None = None,
     destination_col: str | None = None,
     sort: bool = True,
     weight_col: str | None = None,
-) -> Any:
+) -> IntoDataFrameT:
     """Compute an Origin-Destination matrix from a trips DataFrame.
 
     Groups trips by (origin, destination) pairs and counts them, or sums
     their weights when ``weight_col`` is provided. Returns a
     long-format DataFrame with one row per observed origin-destination pair,
     in the same backend as the input.
+
+    1. Resolve the origin and destination columns and drop rows where either is null.
+    2. With ``weight_col``, replace missing weights by zero.
+    3. Count or sum per pair, and sort when asked.
 
     Parameters
     ----------
@@ -69,10 +107,15 @@ def od_matrix(
 
     Returns
     -------
-    pandas or Polars DataFrame
+    dataframe
         Long-format OD counts or weight sums with columns
         ``[origin_col, destination_col, "count"]``,
         returned in the caller's original backend.
+
+    Raises
+    ------
+    ValueError
+        If a column cannot be found, or ``weight_col`` is not numeric.
 
     Examples
     --------
@@ -122,14 +165,19 @@ def od_matrix(
 
 
 def od_metrics_per_area(
-    od_df: Any,
+    od_df: IntoDataFrame,
     origin_col: str | None = None,
     destination_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Compute per-area mobility metrics from a long-format OD DataFrame.
 
     Takes the long-format OD DataFrame returned by `od_matrix` and
     computes MoveInside, InComing, OutGoing, and Total flows for each area.
+
+    1. List every area that is an origin or a destination.
+    2. Sum the flow from each area to itself (``MoveInside``).
+    3. Sum the flow between different areas by origin (``OutGoing``) and by destination (``InComing``).
+    4. Join the three sums to the areas, with 0 where there is none, and add them up (``Total``).
 
     Parameters
     ----------
@@ -143,10 +191,11 @@ def od_metrics_per_area(
 
     Returns
     -------
-    pandas or Polars DataFrame
-        DataFrame with columns ``["area_code", "MoveInside", "InComing",
-        "OutGoing", "Total"]``, one row per area, returned in the caller's
-        original backend.
+    dataframe
+        Columns ``["area_code", "MoveInside", "InComing", "OutGoing",
+        "Total"]``, one row per area sorted by code, in the caller's original
+        backend. The sums are cast to ``Int64``, so fractional flow sums are
+        truncated.
 
     Examples
     --------

@@ -1,23 +1,19 @@
 """Road/rail-network distance mirrors of jump_lengths/radius_of_gyration.
 
-fastmob's own `jump_lengths`/
-`radius_of_gyration`
-measure straight-line Haversine distance between stop points. This module
-recomputes the two metrics as actual network distance over a prepared
-`fastmob.network.RoadNetwork`, falling back to Haversine per-pair
-wherever a point is unsnapped or the graph is disconnected between the two
-points.
+`jump_lengths` and `radius_of_gyration` measure straight-line Haversine distance between
+points. This module recomputes the two metrics as route length over a prepared
+`fastmob.network.RoadNetwork`, falling back to Haversine for each pair where a point is
+unsnapped or the graph is disconnected between the two points.
 """
 
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
 import numpy as np
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import haversine_m_batch
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _detect_trajectory_columns,
     _prepare_trajectory,
@@ -25,6 +21,25 @@ from fastmob.utils._common import (
 
 from ...network.road_graph import RoadNetwork
 from ...network.snap import snap_locations_to_graph
+
+
+def _drop_nan_coordinates(df: nw.DataFrame, lat_col: str, lng_col: str) -> nw.DataFrame:
+    """Drop NaN coordinates, which cannot be snapped and which Polars keeps through ``drop_nulls``."""
+    return df.filter(~nw.col(lat_col).is_nan(), ~nw.col(lng_col).is_nan())
+
+
+def _snap_to_nodes(
+    network: RoadNetwork,
+    df: nw.DataFrame,
+    lat_col: str,
+    lng_col: str,
+    max_distance_m: float,
+) -> np.ndarray:
+    """Return the graph node of each row's coordinates, -1 where none is within ``max_distance_m``."""
+    coords = df.select([lat_col, lng_col]).to_pandas()
+    return np.asarray(
+        snap_locations_to_graph(coords, network.nodes_df, max_distance_m, lat_col=lat_col, lng_col=lng_col)
+    )
 
 
 def _road_or_haversine_km(
@@ -36,16 +51,54 @@ def _road_or_haversine_km(
     to_lat: np.ndarray,
     to_lng: np.ndarray,
 ) -> np.ndarray:
+    """Measure many pairs along the network, in a straight line where there is no route.
+
+    1. Asks the network for the route length between each pair of nodes.
+    2. Computes the Haversine distance between the pair's coordinates.
+    3. Keeps the route length where the nodes are connected, the Haversine distance elsewhere.
+
+    Parameters
+    ----------
+    network : RoadNetwork
+        The prepared network.
+    from_node : numpy.ndarray
+        Origin node ids, -1 for an unsnapped point.
+    to_node : numpy.ndarray
+        Destination node ids.
+    from_lat : numpy.ndarray
+        Origin latitudes.
+    from_lng : numpy.ndarray
+        Origin longitudes.
+    to_lat : numpy.ndarray
+        Destination latitudes.
+    to_lng : numpy.ndarray
+        Destination longitudes.
+
+    Returns
+    -------
+    numpy.ndarray
+        One distance in kilometres per pair.
+
+    Examples
+    --------
+    >>> import numpy as np, pyarrow as pa
+    >>> from fastmob.network import RoadNetwork
+    >>> nodes = pa.table({"node_idx": [0, 1], "lat": [0.0, 0.0], "lng": [0.0, 0.001]})
+    >>> edges = pa.table({"from_node": [0], "to_node": [1], "weight_ds": [100], "length_m": [500.0]})
+    >>> _road_or_haversine_km(
+    ...     RoadNetwork.build(edges, nodes), np.array([0]), np.array([1]),
+    ...     np.array([0.0]), np.array([0.0]), np.array([0.0]), np.array([0.001]),
+    ... ).tolist()
+    [0.5]
+    """
     distances_m, connected = network.batch_distances(from_node, to_node)
-    distances_m = np.asarray(distances_m)
-    connected = np.asarray(connected)
     fallback_km = haversine_m_batch(from_lat, from_lng, to_lat, to_lng) / 1000.0
-    road_km = distances_m / 1000.0
-    return np.where(connected, road_km, fallback_km)
+    road_km = np.asarray(distances_m) / 1000.0
+    return np.where(np.asarray(connected), road_km, fallback_km)
 
 
 def jump_lengths_road(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     network: RoadNetwork,
     uid_col: str | None = None,
@@ -56,60 +109,74 @@ def jump_lengths_road(
 ) -> np.ndarray:
     """Jump lengths (km) measured along the road network.
 
-    As in `jump_lengths`, a jump is the distance between consecutive fixes of the
-    same user, ordered by datetime, and zero-length jumps are kept. Here the
-    distance is the length of the fastest route on ``network`` instead of the
-    straight line, and a jump falls back to the straight-line (Haversine) distance
-    when a fix is not snapped to the network or the two fixes are not connected.
+    As in `jump_lengths`, a jump is the distance between consecutive fixes of the same user,
+    ordered by datetime, and zero-length jumps are kept. Here the distance is the length of the
+    fastest route on ``network``, and a jump falls back to the straight-line (Haversine)
+    distance when a fix is not snapped to the network or the two fixes are not connected.
+
+    1. Drops rows without datetime or coordinates and sorts by user and time.
+    2. Snaps every fix to its nearest graph node.
+    3. Routes between each pair of consecutive fixes of the same user.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    network:
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend.
+    network : RoadNetwork
         A prepared `fastmob.network.RoadNetwork`.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    snap_max_distance_m:
-        Maximum distance (metres) to snap a stop to the network; farther
-        stops fall back to Haversine entirely for any jump touching them.
+    uid_col : str, optional
+        User-ID column; auto-detected when None. Without one the whole frame is one individual.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    snap_max_distance_m : float, optional
+        Longest distance to snap a fix to the network, in metres. Jumps touching a farther fix
+        use Haversine. Default 750.
 
     Returns
     -------
     numpy.ndarray
-        One value per consecutive same-user pair (length: `len(traj) - n_users`).
+        One value in kilometres per pair of consecutive fixes of the same user.
+
+    Examples
+    --------
+    >>> import pandas as pd, pyarrow as pa
+    >>> from fastmob.measures.individual import jump_lengths_road
+    >>> from fastmob.network import RoadNetwork
+    >>> nodes = pa.table({"node_idx": [0, 1, 2], "lat": [0.0, 0.0, 0.0], "lng": [0.0, 0.001, 0.002]})
+    >>> edges = pa.table(
+    ...     {"from_node": [0, 1], "to_node": [1, 2], "weight_ds": [100, 100], "length_m": [500.0, 500.0]}
+    ... )
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00"]),
+    ...     "lat": [0.0, 0.0],
+    ...     "lng": [0.0, 0.002],
+    ... })
+    >>> jump_lengths_road(traj, network=RoadNetwork.build(edges, nodes)).tolist()
+    [1.0]
     """
     df, _, lat_col, lng_col, uid_col = _prepare_trajectory(
         unwrap_native(traj), datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
     )
-    # Polars keeps NaN through drop_nulls; a fix without coordinates cannot be snapped.
-    df = df.filter(~nw.col(lat_col).is_nan(), ~nw.col(lng_col).is_nan())
+    df = _drop_nan_coordinates(df, lat_col, lng_col)
 
-    coords_pd = df.select([lat_col, lng_col]).to_pandas()
-    node_idx = np.asarray(
-        snap_locations_to_graph(coords_pd, network.nodes_df, snap_max_distance_m, lat_col=lat_col, lng_col=lng_col)
-    )
+    nodes = _snap_to_nodes(network, df, lat_col, lng_col, snap_max_distance_m)
 
-    uid_arr = df.get_column(uid_col).to_numpy() if uid_col is not None else None
-    lat_arr = df.get_column(lat_col).to_numpy().astype(np.float64)
-    lng_arr = df.get_column(lng_col).to_numpy().astype(np.float64)
+    uids = df.get_column(uid_col).to_numpy() if uid_col is not None else None
+    lats = df.get_column(lat_col).to_numpy().astype(np.float64)
+    lngs = df.get_column(lng_col).to_numpy().astype(np.float64)
 
-    if lat_arr.size < 2:
+    if lats.size < 2:
         return np.empty(0, dtype=np.float64)
 
-    if uid_arr is not None:
-        same_uid = uid_arr[1:] == uid_arr[:-1]
-    else:
-        same_uid = np.ones(lat_arr.size - 1, dtype=bool)
+    same_uid = uids[1:] == uids[:-1] if uids is not None else np.ones(lats.size - 1, dtype=bool)
 
-    from_node = node_idx[:-1][same_uid]
-    to_node = node_idx[1:][same_uid]
+    from_node = nodes[:-1][same_uid]
+    to_node = nodes[1:][same_uid]
     if from_node.size == 0:
         return np.empty(0, dtype=np.float64)
 
@@ -117,49 +184,73 @@ def jump_lengths_road(
         network,
         from_node,
         to_node,
-        lat_arr[:-1][same_uid],
-        lng_arr[:-1][same_uid],
-        lat_arr[1:][same_uid],
-        lng_arr[1:][same_uid],
+        lats[:-1][same_uid],
+        lngs[:-1][same_uid],
+        lats[1:][same_uid],
+        lngs[1:][same_uid],
     )
 
 
 def radius_of_gyration_road(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     network: RoadNetwork,
     uid_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     snap_max_distance_m: float = 750.0,
-) -> Any:
+) -> IntoDataFrame:
     """Radius of gyration (km) per user, measured along the road network.
 
-    The root-mean-square distance from each of a user's fixes to the arithmetic-mean
-    centroid of their fixes, ``r_g(u) = sqrt(mean(d(r_i, r_cm)^2))`` as in
-    `radius_of_gyration`, with ``d`` the length of the fastest route on ``network``
-    instead of the straight line.
+    The root-mean-square distance from each of a user's fixes to the arithmetic-mean centroid of
+    their fixes, ``r_g(u) = sqrt(mean(d(r_i, r_cm)^2))`` as in `radius_of_gyration`, with ``d``
+    the length of the fastest route on ``network``.
+
+    1. Drops rows without user or coordinates.
+    2. Takes each user's mean coordinates as their centroid.
+    3. Snaps the centroids and the fixes to the network and routes from each fix to its user's
+       centroid, falling back to Haversine where there is no route.
+    4. Takes the root mean square of each user's distances.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    network:
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend. No datetime column is needed.
+    network : RoadNetwork
         A prepared `fastmob.network.RoadNetwork`.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    snap_max_distance_m:
-        Maximum distance (metres) to snap a stop to the network.
+    uid_col : str, optional
+        User-ID column; auto-detected when None. It is required.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    snap_max_distance_m : float, optional
+        Longest distance to snap a point to the network, in metres. Default 750.
 
     Returns
     -------
-    DataFrame
-        ``[uid_col, "radius_of_gyration"]``, one row per user, in the same
-        backend as input.
+    dataframe
+        One row per user with columns ``[uid_col, "radius_of_gyration"]``, in the input's
+        backend.
+
+    Raises
+    ------
+    ValueError
+        When no user-ID column is found.
+
+    Examples
+    --------
+    >>> import pandas as pd, pyarrow as pa
+    >>> from fastmob.measures.individual import radius_of_gyration_road
+    >>> from fastmob.network import RoadNetwork
+    >>> nodes = pa.table({"node_idx": [0, 1, 2], "lat": [0.0, 0.0, 0.0], "lng": [0.0, 0.001, 0.002]})
+    >>> edges = pa.table(
+    ...     {"from_node": [0, 1], "to_node": [1, 2], "weight_ds": [100, 100], "length_m": [500.0, 500.0]}
+    ... )
+    >>> traj = pd.DataFrame({"uid": [1, 1], "lat": [0.0, 0.0], "lng": [0.0, 0.002]})
+    >>> print(radius_of_gyration_road(traj, network=RoadNetwork.build(edges, nodes)).to_string(index=False))
+     uid  radius_of_gyration
+       1                 0.5
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
@@ -173,8 +264,7 @@ def radius_of_gyration_road(
     df = df.drop_nulls(subset=[uid_col, lat_col, lng_col]).with_columns(
         nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64)
     )
-    # Polars keeps NaN through drop_nulls; a fix without coordinates cannot be snapped.
-    df = df.filter(~nw.col(lat_col).is_nan(), ~nw.col(lng_col).is_nan())
+    df = _drop_nan_coordinates(df, lat_col, lng_col)
     if len(df) == 0:
         return nw.from_dict(
             {uid_col: [], "radius_of_gyration": []},
@@ -182,19 +272,13 @@ def radius_of_gyration_road(
         ).to_native()
 
     centroid = df.group_by(uid_col).agg(nw.col(lat_col).mean(), nw.col(lng_col).mean())
-    centroid_pd = centroid.select([lat_col, lng_col]).to_pandas()
-    centroid_node = np.asarray(
-        snap_locations_to_graph(centroid_pd, network.nodes_df, snap_max_distance_m, lat_col=lat_col, lng_col=lng_col)
-    )
+    centroid_node = _snap_to_nodes(network, centroid, lat_col, lng_col, snap_max_distance_m)
     centroid = centroid.with_columns(
         nw.new_series("__centroid_node__", centroid_node, backend=df.implementation).alias("__centroid_node__")
     ).rename({lat_col: "__centroid_lat__", lng_col: "__centroid_lng__"})
 
     merged = df.join(centroid, on=uid_col, how="left")
-    stop_coords_pd = merged.select([lat_col, lng_col]).to_pandas()
-    stop_node = np.asarray(
-        snap_locations_to_graph(stop_coords_pd, network.nodes_df, snap_max_distance_m, lat_col=lat_col, lng_col=lng_col)
-    )
+    stop_node = _snap_to_nodes(network, merged, lat_col, lng_col, snap_max_distance_m)
 
     dist_km = _road_or_haversine_km(
         network,
@@ -210,10 +294,7 @@ def radius_of_gyration_road(
         {uid_col: merged.get_column(uid_col).to_list(), "__dist_km__": dist_km},
         backend=df.implementation,
     ).with_columns((nw.col("__dist_km__") ** 2).alias("__dist_km_sq__"))
-    # A single aggregation expression combining a power and a mean (as
-    # `(col**2).mean()**0.5` would be) triggers a narwhals warning that
-    # pandas can't push it down efficiently -- pre-squaring as its own
-    # column keeps the aggregation itself to a simple `.mean()`.
+    # Squared in its own column: Narwhals warns that pandas cannot push down `(col**2).mean()`.
     result = result.group_by(uid_col).agg(nw.col("__dist_km_sq__").mean().alias("__mean_sq__"))
     result = result.with_columns((nw.col("__mean_sq__") ** 0.5).alias("radius_of_gyration")).select(
         [uid_col, "radius_of_gyration"]
@@ -228,5 +309,3 @@ jump_lengths_km = jump_lengths_road
 radius_of_gyration_km = radius_of_gyration_road
 jump_lengths_road.__module__ = "fastmob.measures.individual"
 radius_of_gyration_road.__module__ = "fastmob.measures.individual"
-jump_lengths_km.__module__ = "fastmob.measures.individual"
-radius_of_gyration_km.__module__ = "fastmob.measures.individual"

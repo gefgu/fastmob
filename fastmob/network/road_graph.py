@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
@@ -11,6 +11,9 @@ import pyarrow.compute as pc
 from fastmob.utils._common import _as_arrow
 
 if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+    from numpy.typing import ArrayLike
+
     from fastmob._core import RoadNetworkHandle
 
 
@@ -36,7 +39,7 @@ class RoadNetwork:
         self._handle = handle
 
     @classmethod
-    def build(cls, edges_df: Any, nodes_df: Any) -> RoadNetwork:
+    def build(cls, edges_df: IntoDataFrame, nodes_df: IntoDataFrame) -> RoadNetwork:
         """Prepare a network from its edges and nodes.
 
         1. Sort the nodes by ``node_idx``, so that row ``i`` is node ``i``.
@@ -85,7 +88,7 @@ class RoadNetwork:
         )
         return cls(nodes_sorted.to_arrow(), edges.to_arrow(), handle)
 
-    def batch_distances(self, from_nodes: Any, to_nodes: Any) -> tuple[pa.Array, pa.Array]:
+    def batch_distances(self, from_nodes: ArrayLike, to_nodes: ArrayLike) -> tuple[pa.Array, pa.Array]:
         """Measure the route length between many pairs of nodes.
 
         The length is that of the fastest route, which is not always the shortest one.
@@ -122,7 +125,7 @@ class RoadNetwork:
         )
         return pa.array(distances), pa.array(connected)
 
-    def batch_routes(self, from_nodes: Any, to_nodes: Any, max_waypoints: int = 50) -> pa.Table:
+    def batch_routes(self, from_nodes: ArrayLike, to_nodes: ArrayLike, max_waypoints: int = 50) -> pa.Table:
         """Trace the route between many pairs of nodes.
 
         1. Route every pair in Rust.

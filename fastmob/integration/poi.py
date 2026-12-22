@@ -9,7 +9,7 @@ aggregating the trajectory into a per-user summary like the measures under
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
@@ -20,6 +20,20 @@ from fastmob.integration._columns import _coordinate_arrow, _result_series
 from fastmob.utils._common import _decoded_arrow, _detect_trajectory_columns
 
 from ..network._nearest import nearest_candidate
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.base import BaseDataFrame
+
+
+def _query_points(
+    traj: IntoDataFrame | BaseDataFrame, lat_col: str | None, lng_col: str | None
+) -> tuple[nw.DataFrame, pa.Array, pa.Array]:
+    """Return the trajectory as a Narwhals dataframe with its latitudes and longitudes (NaN where missing)."""
+    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    _, lat_col, lng_col, _ = _detect_trajectory_columns(df, lat_col=lat_col, lng_col=lng_col, require_datetime=False)
+    return df, _coordinate_arrow(df, lat_col), _coordinate_arrow(df, lng_col)
 
 
 def _nearest_poi_rows(
@@ -64,8 +78,8 @@ def _nearest_poi_rows(
 
 
 def join_with_pois(
-    traj: Any,
-    pois_df: Any,
+    traj: IntoDataFrame | BaseDataFrame,
+    pois_df: IntoDataFrame,
     *,
     lat_col: str | None = None,
     lng_col: str | None = None,
@@ -73,7 +87,7 @@ def join_with_pois(
     poi_lng_col: str = "lng",
     poi_id_col: str = "id",
     poi_name_col: str = "name_poi",
-) -> Any:
+) -> IntoDataFrame:
     """Join each trajectory point with its single nearest point of interest.
 
     Mirrors PyMove's ``join_with_pois``: an unconditional single-nearest
@@ -119,8 +133,7 @@ def join_with_pois(
     >>> join_with_pois(traj, pois)[["id_poi", "dist_poi", "name_poi"]].values.tolist()
     [[2, 0.0, 'here']]
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    _, lat_col, lng_col, _ = _detect_trajectory_columns(df, lat_col=lat_col, lng_col=lng_col, require_datetime=False)
+    df, query_lat, query_lng = _query_points(traj, lat_col, lng_col)
 
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
@@ -128,9 +141,7 @@ def join_with_pois(
     poi_ids = _decoded_arrow(pois.get_column(poi_id_col))
     poi_names = _decoded_arrow(pois.get_column(poi_name_col))
 
-    rows, distances_m = _nearest_poi_rows(
-        _coordinate_arrow(df, lat_col), _coordinate_arrow(df, lng_col), poi_lat, poi_lng
-    )
+    rows, distances_m = _nearest_poi_rows(query_lat, query_lng, poi_lat, poi_lng)
     if len(pois) == 0:
         matched_ids = matched_names = pa.nulls(len(df))
     else:
@@ -146,8 +157,8 @@ def join_with_pois(
 
 
 def join_with_pois_by_category(
-    traj: Any,
-    pois_df: Any,
+    traj: IntoDataFrame | BaseDataFrame,
+    pois_df: IntoDataFrame,
     *,
     lat_col: str | None = None,
     lng_col: str | None = None,
@@ -155,7 +166,7 @@ def join_with_pois_by_category(
     poi_lng_col: str = "lng",
     poi_id_col: str = "id",
     category_col: str = "type_poi",
-) -> Any:
+) -> IntoDataFrame:
     """Join each trajectory point with its nearest POI in each category.
 
     Mirrors PyMove's ``join_with_pois_by_category``; unlike `join_with_pois`,
@@ -199,10 +210,7 @@ def join_with_pois_by_category(
     >>> join_with_pois_by_category(traj, pois)[["id_park", "id_shop"]].values.tolist()
     [[2, 1]]
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    _, lat_col, lng_col, _ = _detect_trajectory_columns(df, lat_col=lat_col, lng_col=lng_col, require_datetime=False)
-    query_lat = _coordinate_arrow(df, lat_col)
-    query_lng = _coordinate_arrow(df, lng_col)
+    df, query_lat, query_lng = _query_points(traj, lat_col, lng_col)
 
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)

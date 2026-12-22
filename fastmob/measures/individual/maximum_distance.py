@@ -1,28 +1,28 @@
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import maximum_distance_indexed, maximum_distance_presorted
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _timestamp_arrow,
-    _to_native,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+from ._shared import _to_user_frame
+
 
 def maximum_distance(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the maximum distance (km) covered in a single movement for each user.
 
     The maximum distance :math:`d_{max}` travelled by an individual :math:`u`
@@ -37,59 +37,46 @@ def maximum_distance(
     :math:`r_i` and :math:`r_{i+1}` are two consecutive points as
     :math:`(lat, lng)` pairs, and :math:`dist` is the Haversine distance.
 
+    1. Resolves the column names and casts the coordinates to ``Float64``.
+    2. Groups the rows by user in time order. Rows already stored that way, with finite
+       coordinates, are read in place (``maximum_distance_presorted``); otherwise they are read
+       through an index that skips rows without a valid coordinate
+       (``maximum_distance_indexed``).
+    3. Takes the longest jump of each user; NaN for users with fewer than 2 points.
+
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "maximum_distance"]``.
-        Distance values are in kilometres.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[uid_col, "maximum_distance"]`` (without the uid column
+        for a single individual), distances in kilometres, in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import maximum_distance
-    >>> result = maximum_distance(df)
-    >>> print(result.round({"maximum_distance": 3}).head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00", "2020-01-01 10:00"]),
+    ...     "lat": [0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 1.0, 3.0],
+    ... })
+    >>> print(maximum_distance(traj).round(1).to_string(index=False))
      uid  maximum_distance
-       0         11294.452
-       1         12804.913
-       2         11286.761
+       1             222.4
 
     References
     ----------
@@ -102,33 +89,23 @@ def maximum_distance(
     distance_straight_line : Sum of all jump lengths per user.
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
     )
-    schema = df.schema
-    if schema[lat_col] != nw.Float64 or schema[lng_col] != nw.Float64:
-        df = df.with_columns(
-            nw.col(lat_col).cast(nw.Float64),
-            nw.col(lng_col).cast(nw.Float64),
-        )
 
-    lats_data = _as_arrow(df.get_column(lat_col))
-    lngs_data = _as_arrow(df.get_column(lng_col))
-
-    timestamps = _timestamp_arrow(df, datetime_col)
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
     uid_values, indices, ends = _build_user_ranges_auto(
-        len(df), _uid_arrow(df, uid_col), timestamps, coordinates=(lats_data, lngs_data)
+        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col), coordinates=(lats, lngs)
     )
     if indices is None:
-        max_distances = _as_arrow(maximum_distance_presorted(lats_data, lngs_data, ends))
+        distances = maximum_distance_presorted(lats, lngs, ends)
     else:
-        max_distances = _as_arrow(maximum_distance_indexed(lats_data, lngs_data, indices, ends))
+        distances = maximum_distance_indexed(lats, lngs, indices, ends)
 
-    if uid_col is None:
-        return _to_native({"maximum_distance": max_distances}, df)
-
-    return _to_native({uid_col: uid_values, "maximum_distance": max_distances}, df)
+    return _to_user_frame(df, uid_col, uid_values, {"maximum_distance": _as_arrow(distances)})

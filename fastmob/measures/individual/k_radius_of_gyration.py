@@ -1,29 +1,29 @@
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import k_radius_of_gyration_indexed, k_radius_of_gyration_presorted
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _timestamp_arrow,
-    _to_native,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+from ._shared import _to_user_frame
+
 
 def k_radius_of_gyration(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     k: int = 2,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-):
+) -> IntoDataFrame:
     """Compute the k-radius of gyration (km) for each user in the trajectory.
 
     The k-radius of gyration is the radius of gyration computed using only the
@@ -40,63 +40,49 @@ def k_radius_of_gyration(
     where \\(r_\\mathrm{cm}\\) is the weighted center of mass over the top-k
     locations and \\(w_i\\) is the visit count of location \\(i\\).
 
+    1. Resolves the column names, casts the coordinates to ``Float64`` and converts the datetimes
+       to milliseconds.
+    2. Groups the rows by user, in place when they are already grouped with finite coordinates,
+       else through an index.
+    3. In Rust, counts the visits to each exact ``(lat, lng)`` pair and keeps the ``k`` most
+       visited; ties go to the place visited first.
+
     Parameters
     ----------
-    traj : dataframe
-        Trajectory data; any Narwhals-compatible eager dataframe (pandas,
-        polars, ...).  Must have columns for datetime, latitude, and longitude.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
     k : int, optional
-        Number of most-visited locations to consider.  Defaults to 2.
-        Valid range: :math:`[2, +\\infty)`.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+        Number of most-visited locations to consider, meant to be at least 2 (not validated).
+        Default 2.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "k_radius_of_gyration"]``.
-        The returned backend matches the input backend.
-
-
+    dataframe
+        One row per user with columns ``[uid_col, "k_radius_of_gyration"]`` (without the uid
+        column for a single individual), in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import k_radius_of_gyration
-    >>> result = k_radius_of_gyration(df, k=2)
-    >>> print(result.round({"k_radius_of_gyration": 3}).head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00", "2020-01-01 10:00"]),
+    ...     "lat": [0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 2.0, 50.0],
+    ... })
+    >>> print(k_radius_of_gyration(traj, k=2).round(1).to_string(index=False))
      uid  k_radius_of_gyration
-       0                 7.859
-       1                 4.069
-       2                 5.794
+       1                 111.2
 
     References
     ----------
@@ -107,31 +93,23 @@ def k_radius_of_gyration(
     radius_of_gyration : Radius of gyration over all visited locations.
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
-    )
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
+        cast_float_coordinates=True,
     )
 
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
-    timestamps_data = _timestamp_arrow(df, datetime_col, as_ms=True)
+    timestamps_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
 
     uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
     if indices is None:
-        krg_values = _as_arrow(k_radius_of_gyration_presorted(lats, lngs, timestamps_data, ends, k))
-        if uid_col is None:
-            return _to_native({"k_radius_of_gyration": krg_values}, df)
-        return _to_native({uid_col: uid_values, "k_radius_of_gyration": krg_values}, df)
+        radii = k_radius_of_gyration_presorted(lats, lngs, timestamps_ms, ends, k)
+    else:
+        radii = k_radius_of_gyration_indexed(lats, lngs, timestamps_ms, indices, ends, k)
 
-    krg_values = _as_arrow(k_radius_of_gyration_indexed(lats, lngs, timestamps_data, indices, ends, k))
-
-    if uid_col is None:
-        return _to_native({"k_radius_of_gyration": krg_values}, df)
-    return _to_native({uid_col: uid_values, "k_radius_of_gyration": krg_values}, df)
+    return _to_user_frame(df, uid_col, uid_values, {"k_radius_of_gyration": _as_arrow(radii)})

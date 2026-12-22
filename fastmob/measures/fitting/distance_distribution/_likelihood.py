@@ -13,7 +13,22 @@ _NODES, _WEIGHTS = np.polynomial.legendre.leggauss(8)
 
 
 class _Grid:
-    """Geometric bins between ``xmin`` and ``xmax`` and the quadrature nodes inside them."""
+    """Geometric bins between ``xmin`` and ``xmax`` and the quadrature nodes inside them.
+
+    Parameters
+    ----------
+    xmin : float
+        Lower end of the first bin, positive.
+    xmax : float
+        Upper end of the last bin.
+    bins : int
+        Number of bins.
+
+    Examples
+    --------
+    >>> _Grid(1.0, 4.0, 2).masses("powerlaw", [1.0]).tolist()
+    [0.5, 0.5]
+    """
 
     def __init__(self, xmin: float, xmax: float, bins: int) -> None:
         self.edges = np.geomspace(xmin, xmax, bins + 1)

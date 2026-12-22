@@ -2,49 +2,48 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+from narwhals.typing import IntoDataFrame
 
 from fastmob.constants import LOCATION_CANDIDATES, LOCATION_TYPE_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _pick_existing_column
+from fastmob.utils._common import _empty_like, _pick_existing_column
 
 
 def regularity(
-    visits: Any,
+    visits: IntoDataFrame,
     user_id_col: str | None = None,
     location_id_col: str | None = None,
     location_type_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Compute regularity per user.
 
-    Regularity measures how repetitively a user visits the same places.
-    It is defined as:
+    Regularity measures how repetitively a user visits the same places:
 
         regularity = 1 - (unique_locations / total_visits)
 
-    where ``unique_locations`` is the count of distinct
-    ``(location_id, location_type)`` pairs (or just distinct ``location_id``
-    values when ``location_type_col`` is None), and ``total_visits`` is the
-    row count for the user.
+    1. Resolves the columns not named.
+    2. Counts each user's visits (rows) and their distinct ``(location_id, location_type)``
+       pairs, or distinct ``location_id`` values without a type column. Without a location column
+       the distinct count is 0.
+    3. Applies the formula and sorts by user.
 
     Parameters
     ----------
     visits : dataframe
-        A DataFrame (any Narwhals-compatible backend) with visit rows.
-    user_id_col : str or None, optional
-        Column name for the user ID. Auto-detected if None.
-    location_id_col : str or None, optional
-        Column name for the location ID. Auto-detected if None.
-    location_type_col : str or None, optional
-        Column name for the location type / activity purpose.
-        Auto-detected if None; set explicitly to ``None`` to disable.
+        Visits in any eager Narwhals backend.
+    user_id_col : str, optional
+        User-ID column; auto-detected when None. Without one the whole frame is one individual.
+    location_id_col : str, optional
+        Location-ID column; auto-detected when None.
+    location_type_col : str, optional
+        Location type or activity purpose column. Auto-detected when None, so a matching column
+        in ``visits`` is always used.
 
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[user_id_col, "regularity"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[user_id_col, "regularity"]`` (without the user column
+        for a single individual), in the input's backend.
 
     Examples
     --------
@@ -62,46 +61,35 @@ def regularity(
          u1       0.250
          u2       0.333
     """
-    nw_df = nw.from_native(visits, eager_only=True)
+    df = nw.from_native(visits, eager_only=True)
 
     if user_id_col is None:
-        user_id_col = _pick_existing_column(nw_df.columns, USER_ID_CANDIDATES)
+        user_id_col = _pick_existing_column(df.columns, USER_ID_CANDIDATES)
     if location_id_col is None:
-        location_id_col = _pick_existing_column(nw_df.columns, LOCATION_CANDIDATES)
+        location_id_col = _pick_existing_column(df.columns, LOCATION_CANDIDATES)
     if location_type_col is None:
-        location_type_col = _pick_existing_column(nw_df.columns, LOCATION_TYPE_CANDIDATES)
+        location_type_col = _pick_existing_column(df.columns, LOCATION_TYPE_CANDIDATES)
 
-    if location_id_col and location_type_col:
-        key_cols = [location_id_col, location_type_col]
-    elif location_id_col:
-        key_cols = [location_id_col]
-    else:
-        key_cols = []
+    key_cols = [col for col in (location_id_col, location_type_col) if col] if location_id_col else []
 
-    if len(nw_df) == 0:
+    if len(df) == 0:
         columns = [user_id_col, "regularity"] if user_id_col else ["regularity"]
-        return nw.from_dict({col: [] for col in columns}, backend=nw_df.implementation).to_native()
+        return _empty_like(df, columns)
 
-    if user_id_col:
-        totals = nw_df.group_by(user_id_col).agg(nw.len().alias("__total__"))
-        if key_cols:
-            uniques = (
-                nw_df.select([user_id_col, *key_cols]).unique().group_by(user_id_col).agg(nw.len().alias("__unique__"))
-            )
-            result = totals.join(uniques, on=user_id_col, how="left")
-        else:
-            result = totals.with_columns(nw.lit(0).alias("__unique__"))
+    if not user_id_col:
+        unique = len(df.select(key_cols).unique()) if key_cols else 0
+        return nw.from_dict({"regularity": [1.0 - unique / len(df)]}, backend=df.implementation).to_native()
 
-        result = (
-            result.with_columns((nw.lit(1.0) - nw.col("__unique__") / nw.col("__total__")).alias("regularity"))
-            .select([user_id_col, "regularity"])
-            .sort(user_id_col)
-        )
-        return result.to_native()
+    totals = df.group_by(user_id_col).agg(nw.len().alias("__total__"))
+    if key_cols:
+        uniques = df.select([user_id_col, *key_cols]).unique().group_by(user_id_col).agg(nw.len().alias("__unique__"))
+        result = totals.join(uniques, on=user_id_col, how="left")
+    else:
+        result = totals.with_columns(nw.lit(0).alias("__unique__"))
 
-    total = len(nw_df)
-    unique = len(nw_df.select(key_cols).unique()) if key_cols else 0
-    return nw.from_dict(
-        {"regularity": [1.0 - unique / total if total else 0.0]},
-        backend=nw_df.implementation,
-    ).to_native()
+    return (
+        result.with_columns((nw.lit(1.0) - nw.col("__unique__") / nw.col("__total__")).alias("regularity"))
+        .select([user_id_col, "regularity"])
+        .sort(user_id_col)
+        .to_native()
+    )

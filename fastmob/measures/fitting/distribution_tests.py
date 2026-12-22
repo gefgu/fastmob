@@ -9,7 +9,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from fastmob.measures.fitting.distance_distribution import DistributionFit
-from fastmob.measures.fitting.distance_distribution._likelihood import _Grid
 from fastmob.measures.fitting.distance_distribution._optimise import _fit_counts, _starts
 from fastmob.measures.fitting.distance_distribution._transforms import _to_unconstrained
 
@@ -52,6 +51,7 @@ class ModelTest:
 
 
 def _same_data(a: DistributionFit, b: DistributionFit) -> None:
+    """Raise ValueError unless the two fits are of the same counts, range and likelihood."""
     if (
         a.xmin != b.xmin
         or a.xmax != b.xmax
@@ -60,6 +60,97 @@ def _same_data(a: DistributionFit, b: DistributionFit) -> None:
         or not np.array_equal(a.counts, b.counts)
     ):
         raise ValueError("The fits must be of the same values on the same range, bins and likelihood")
+
+
+def _mixture_p_value(statistic: float, n_boundary: int) -> float:
+    """Return the p-value of the likelihood-ratio statistic under the boundary chi-squared mixture.
+
+    With one parameter on the boundary the null is ``0.5 chi2_0 + 0.5 chi2_1``, with two orthogonal ones
+    ``0.25 chi2_0 + 0.5 chi2_1 + 0.25 chi2_2``.
+
+    Parameters
+    ----------
+    statistic : float
+        The likelihood-ratio statistic, at least 0.
+    n_boundary : int
+        Number of parameters on the boundary, 1 or 2.
+
+    Returns
+    -------
+    float
+        The p-value, 1 for a statistic of 0.
+
+    Examples
+    --------
+    >>> round(_mixture_p_value(2.705543, 1), 3)
+    0.05
+    """
+    if statistic == 0.0:
+        return 1.0
+    p = 0.5 * math.erfc(math.sqrt(statistic / 2.0))  # half of P(chi2_1 > statistic)
+    if n_boundary == 2:
+        p += 0.25 * math.exp(-statistic / 2.0)  # a quarter of P(chi2_2 > statistic)
+    return p
+
+
+def _bootstrap_p_value(
+    restricted: DistributionFit,
+    general: DistributionFit,
+    statistic: float,
+    n_bootstrap: int,
+    random_state: int | None,
+) -> float:
+    """Return the parametric-bootstrap p-value of the likelihood-ratio statistic.
+
+    1. Simulate counts from the fitted restricted family.
+    2. Refit both families to them, each from its own solution (the general one also from two random points).
+    3. Count how often the simulated statistic is at least the observed one, with one added to both numbers.
+
+    Parameters
+    ----------
+    restricted : DistributionFit
+        The fit of the simpler family, the null model.
+    general : DistributionFit
+        The fit of the family that extends it, to the same data.
+    statistic : float
+        The observed statistic.
+    n_bootstrap : int
+        Number of simulations.
+    random_state : int or None
+        Seed of the draws.
+
+    Returns
+    -------
+    float
+        The p-value.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from fastmob.measures.fitting import fit_distance_distribution
+    >>> x = np.random.default_rng(3).pareto(1.5, size=500) + 1.0
+    >>> a = fit_distance_distribution(x, "powerlaw", n_bootstrap=0)
+    >>> b = fit_distance_distribution(x, "shifted_powerlaw", n_bootstrap=0)
+    >>> 0.0 < _bootstrap_p_value(a, b, 0.0, 2, 0) <= 1.0
+    True
+    """
+    rng = np.random.default_rng(random_state)
+    grid, restricted_params = restricted._grid()
+    restricted_specs, general_specs = restricted._specs(), general._specs()
+    mass = grid.masses(restricted.family, restricted_params)
+    n = int(restricted.counts.sum())
+    restricted_start = _to_unconstrained(restricted_params, restricted_specs)
+    general_start = _to_unconstrained(np.array(list(general.parameters.values())), general_specs)
+    exceed = 0
+    for _ in range(n_bootstrap):
+        simulated = rng.multinomial(n, mass).astype(float)
+        _, restricted_value = _fit_counts(
+            restricted.family, restricted_specs, grid, simulated, [restricted_start], step=0.1, max_iter=200
+        )
+        starts = [general_start, *_starts(general_specs, rng, 2)]
+        _, general_value = _fit_counts(general.family, general_specs, grid, simulated, starts, step=0.1, max_iter=200)
+        exceed += max(2.0 * (restricted_value - general_value), 0.0) >= statistic - 1e-9
+    return (exceed + 1) / (n_bootstrap + 1)
 
 
 def likelihood_ratio_test(
@@ -80,6 +171,10 @@ def likelihood_ratio_test(
     ``truncated_powerlaw`` (does the data support a cutoff at all?) and ``powerlaw`` against
     ``truncated_powerlaw``. The test treats the values as independent, so it overstates the evidence for
     clustered values.
+
+    1. Check that the pair is nested and fitted to the same data.
+    2. Compute the statistic, set to 0 when the general fit came out worse.
+    3. Take the p-value from the mixture, or from a parametric bootstrap with ``n_bootstrap`` above 0.
 
     Parameters
     ----------
@@ -141,30 +236,11 @@ def likelihood_ratio_test(
             stacklevel=2,
         )
     stat = max(raw, 0.0)
-    sf1 = math.erfc(math.sqrt(stat / 2.0))  # P(chi2_1 > stat)
-    if _NESTED[key] == 1:
-        p = 1.0 if stat == 0.0 else 0.5 * sf1
-    else:
-        p = 1.0 if stat == 0.0 else 0.5 * sf1 + 0.25 * math.exp(-stat / 2.0)
+    p = _mixture_p_value(stat, _NESTED[key])
     asymptotic = None
     if n_bootstrap > 0:
         asymptotic = p
-        rng = np.random.default_rng(random_state)
-        grid = _Grid(restricted.xmin, restricted.xmax, len(restricted.counts))
-        r_specs, g_specs = restricted._specs(), general._specs()
-        r_params = np.array(list(restricted.parameters.values()))
-        mass = grid.masses(restricted.family, r_params)
-        n = int(restricted.counts.sum())
-        r_start = _to_unconstrained(r_params, r_specs)
-        g_start = _to_unconstrained(np.array(list(general.parameters.values())), g_specs)
-        exceed = 0
-        for _ in range(n_bootstrap):
-            simulated = rng.multinomial(n, mass).astype(float)
-            _, r_value = _fit_counts(restricted.family, r_specs, grid, simulated, [r_start], step=0.1, max_iter=200)
-            starts = [g_start, *_starts(g_specs, rng, 2)]
-            _, g_value = _fit_counts(general.family, g_specs, grid, simulated, starts, step=0.1, max_iter=200)
-            exceed += max(2.0 * (r_value - g_value), 0.0) >= stat - 1e-9
-        p = (exceed + 1) / (n_bootstrap + 1)
+        p = _bootstrap_p_value(restricted, general, stat, n_bootstrap, random_state)
     favours = general.family if p < 0.05 else None
     note = (
         f"{general.family} fits significantly better than {restricted.family}"
@@ -182,6 +258,10 @@ def vuong_test(first: DistributionFit, second: DistributionFit, correction: str 
     1989). A significant positive statistic favours ``first``, a negative one ``second``; a small statistic
     means that the data cannot choose, however large the AIC difference looks. The values are treated as
     independent, so the evidence is overstated for clustered values.
+
+    1. Check that the families are not nested and were fitted to the same data.
+    2. Take the difference of the two log-likelihoods of each bin (or value).
+    3. Divide the total, less the penalty, by its standard deviation and take the two-sided normal p-value.
 
     Parameters
     ----------

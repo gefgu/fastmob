@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Literal
 
 import pyarrow as pa
 
@@ -17,10 +17,10 @@ from fastmob.constants import (
     WALKABLE_CLASSES,
 )
 
-from ._access import _direction_for_pair, _speed_kmh_for_pair, _walk_direction
+from ._access import _AccessRestriction, _direction_for_pair, _speed_kmh_for_pair, _SpeedLimit, _walk_direction
 from ._cache import _read_cached_graph, _write_cached_graph
 from ._overture import _fetch_pieces, _require_duckdb
-from ._tables import _GraphTables
+from ._tables import _GraphTables, _Piece
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +28,14 @@ logger = logging.getLogger(__name__)
 _ROAD_CACHE_VERSION = 1
 
 
-def _add_road_piece(
-    graph: _GraphTables, row: dict[str, Any], walk: bool, directed: bool, speeds: dict[str, float]
-) -> None:
+class _RoadPiece(_Piece):
+    """A road piece, with the Overture rules of its segment."""
+
+    speed_limits: list[_SpeedLimit] | None
+    access_restrictions: list[_AccessRestriction] | None
+
+
+def _add_road_piece(graph: _GraphTables, row: _RoadPiece, walk: bool, directed: bool, speeds: dict[str, float]) -> None:
     """Add one road piece to the graph if it can be used.
 
     1. Walking: the access restrictions give the direction, and the class gives a walking speed.
@@ -41,7 +46,7 @@ def _add_road_piece(
     ----------
     graph : _GraphTables
         Graph to add to.
-    row : dict
+    row : _RoadPiece
         One row of `_fetch_pieces` with ``road_fields``.
     walk : bool
         Whether the graph is for pedestrians.
@@ -84,7 +89,7 @@ def fetch_road_network(
     max_lon: float,
     max_lat: float,
     overture_release: str,
-    mode: str = "drive",
+    mode: Literal["drive", "walk"] = "drive",
     classes: list[str] | None = None,
     speed_kmh_by_class: dict[str, float] | None = None,
     directed: bool | None = None,
@@ -179,7 +184,7 @@ def build_road_graph(
     overture_release: str,
     nodes_output: str,
     edges_output: str,
-    mode: str = "drive",
+    mode: Literal["drive", "walk"] = "drive",
     classes: list[str] | None = None,
     speed_kmh_by_class: dict[str, float] | None = None,
     directed: bool | None = None,

@@ -6,16 +6,49 @@ they are read for one piece at a time.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict
 
 from fastmob.constants import DEFAULT_SPEED_KMH_BY_CLASS
+
+from ._tables import _Direction
 
 _MPH_TO_KMH = 1.609344
 _NON_CAR_MODES = {"foot", "bicycle", "pedestrian"}
 _FOOT_MODES = ("foot", "pedestrian")
 
 
-def _is_missing_or_empty(value: Any) -> bool:
+class _MaxSpeed(TypedDict, total=False):
+    value: float | None
+    unit: str | None
+
+
+class _SpeedLimit(TypedDict, total=False):
+    """One Overture ``speed_limits`` rule."""
+
+    max_speed: _MaxSpeed | None
+    between: list[float] | None
+
+
+class _Condition(TypedDict, total=False):
+    """When an access rule applies; ``mode`` lists travel modes such as ``"car"`` or ``"foot"``."""
+
+    heading: str | None
+    mode: list[str] | None
+    during: object
+    using: object
+    vehicle: object
+    recognized: object
+
+
+class _AccessRestriction(TypedDict, total=False):
+    """One Overture ``access_restrictions`` rule."""
+
+    access_type: str | None
+    between: list[float] | None
+    when: _Condition | None
+
+
+def _is_missing_or_empty(value: object) -> bool:
     """True for None, NaN and empty lists, the ways a missing list column can arrive."""
     if value is None:
         return True
@@ -25,7 +58,7 @@ def _is_missing_or_empty(value: Any) -> bool:
 
 
 def _speed_kmh_for_pair(
-    speed_limits: list[dict[str, Any]] | None,
+    speed_limits: list[_SpeedLimit] | None,
     road_class: str,
     from_at: float,
     to_at: float,
@@ -88,7 +121,7 @@ def _speed_kmh_for_pair(
     return whole_segment_kmh if whole_segment_kmh is not None else default
 
 
-def _direction_for_pair(access_restrictions: list[dict[str, Any]] | None) -> str | None:
+def _direction_for_pair(access_restrictions: list[_AccessRestriction] | None) -> _Direction | None:
     """Return the directions a car may drive a segment.
 
     1. Look at the ``denied`` restrictions, skipping those that only apply to people on foot or on a bicycle.
@@ -139,7 +172,9 @@ def _direction_for_pair(access_restrictions: list[dict[str, Any]] | None) -> str
     return "both"
 
 
-def _walk_direction(access_restrictions: list[dict[str, Any]] | None, from_at: float, to_at: float) -> str | None:
+def _walk_direction(
+    access_restrictions: list[_AccessRestriction] | None, from_at: float, to_at: float
+) -> _Direction | None:
     """Return the directions a pedestrian may walk a segment piece.
 
     For each heading:

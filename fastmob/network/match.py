@@ -6,7 +6,7 @@ between their end nodes.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
@@ -16,6 +16,11 @@ from fastmob.core.base import unwrap_native
 from fastmob.network.road_graph import RoadNetwork
 from fastmob.utils._common import _decoded_arrow, _detect_trajectory_columns
 from fastmob.utils._user_ranges import _build_user_ranges_auto
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.base import BaseDataFrame
 
 # Numeric times above this are read as milliseconds: in seconds it is the year 2286.
 _MILLISECONDS_ABOVE = 10_000_000_000
@@ -32,10 +37,10 @@ _MATCH_COLUMNS = (
 )
 
 
-def _number_or_none(value: Any) -> float | None:
+def _number_or_none(value: object) -> float | None:
     """Read a value as a float, or None when it is not a number (for example a date string)."""
     try:
-        return float(value)
+        return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
 
@@ -78,7 +83,7 @@ def _epoch_seconds(times: pa.Array) -> pa.Array:
 
 
 def match_trajectory(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     network: RoadNetwork,
     uid_col: str | None = None,

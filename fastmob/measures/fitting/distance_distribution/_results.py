@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pyarrow as pa
@@ -12,6 +12,9 @@ from ._families import _LIMITS, _MAX_CUTOFF_FACTOR, _default_specs, _log_density
 from ._likelihood import _Grid
 from ._profile import ProfileInterval, _profile_interval
 from ._transforms import _position
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,15 @@ class DistributionFit:
         ``at_bound``.
     values : numpy.ndarray or None
         The fitted values inside the range, kept only for ``likelihood="exact"``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from fastmob.measures.fitting import fit_distance_distribution
+    >>> x = np.random.default_rng(1).lognormal(1.0, 0.8, size=500)
+    >>> fit = fit_distance_distribution(x, "lognormal", n_bootstrap=0)
+    >>> fit.family, sorted(fit.parameters)
+    ('lognormal', ['mu', 'sigma'])
     """
 
     family: str
@@ -139,7 +151,7 @@ class DistributionFit:
         grid = _Grid(self.xmin, self.xmax, len(self.counts))
         return grid, np.array(list(self.parameters.values()))
 
-    def pdf(self, x: Any) -> np.ndarray:
+    def pdf(self, x: ArrayLike) -> np.ndarray:
         """Probability density at ``x`` of the fitted distribution, normalised on ``[xmin, xmax]``.
 
         Parameters
@@ -151,6 +163,15 @@ class DistributionFit:
         -------
         numpy.ndarray
             The density at each point; 0 outside ``[xmin, xmax]``.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from fastmob.measures.fitting import fit_distance_distribution
+        >>> x = np.random.default_rng(1).lognormal(1.0, 0.8, size=500)
+        >>> fit = fit_distance_distribution(x, "lognormal", n_bootstrap=0)
+        >>> float(fit.pdf(fit.xmax * 2))
+        0.0
         """
         grid, p = self._grid()
         x = np.asarray(x, dtype=float)
@@ -160,7 +181,7 @@ class DistributionFit:
             values = np.exp(_log_density(self.family, np.where(inside, x, self.xmin), p) - shift) / total
         return np.where(inside, values, 0.0)
 
-    def cdf(self, x: Any) -> np.ndarray:
+    def cdf(self, x: ArrayLike) -> np.ndarray:
         """Cumulative distribution function at ``x`` of the fitted distribution.
 
         Parameters
@@ -172,6 +193,15 @@ class DistributionFit:
         -------
         numpy.ndarray
             The probability of a value at most ``x``, interpolated between the bin edges.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from fastmob.measures.fitting import fit_distance_distribution
+        >>> x = np.random.default_rng(1).lognormal(1.0, 0.8, size=500)
+        >>> fit = fit_distance_distribution(x, "lognormal", n_bootstrap=0)
+        >>> round(float(fit.cdf(fit.xmax)), 6)
+        1.0
         """
         grid, p = self._grid()
         cumulative = np.concatenate([[0.0], np.cumsum(grid.masses(self.family, p))])
@@ -209,6 +239,15 @@ class DistributionFit:
         ------
         ValueError
             If ``parameter`` is not a parameter of the family, or ``confidence`` is invalid.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from fastmob.measures.fitting import fit_distance_distribution
+        >>> x = np.random.default_rng(1).lognormal(1.0, 0.8, size=500)
+        >>> interval = fit_distance_distribution(x, "lognormal", n_bootstrap=0).profile("mu")
+        >>> interval.low < interval.estimate < interval.high
+        True
         """
         return _profile_interval(self, parameter, self.confidence if confidence is None else confidence)
 
@@ -220,6 +259,14 @@ class DistributionFit:
         pyarrow.Table
             One row per parameter with ``parameter``, ``estimate``, ``std_error``, ``ci_low``, ``ci_high`` and
             ``at_bound`` (True when the estimate is on the edge of its search range).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from fastmob.measures.fitting import fit_distance_distribution
+        >>> x = np.random.default_rng(1).lognormal(1.0, 0.8, size=500)
+        >>> fit_distance_distribution(x, "lognormal", n_bootstrap=0).summary().column("parameter").to_pylist()
+        ['mu', 'sigma']
         """
         names = list(self.parameters)
         return pa.table(

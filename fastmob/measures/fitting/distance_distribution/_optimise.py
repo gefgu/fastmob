@@ -148,5 +148,5 @@ def _fit_counts(
         u, value = _nelder_mead(objective, start, step=step, max_iter=max_iter)
         if value < best_f:
             best_u, best_f = u, value
-    u, value = _nelder_mead(objective, best_u, step=0.05, max_iter=max_iter)  # polish
+    u, value = _nelder_mead(objective, best_u, step=0.05, max_iter=max_iter)
     return (u, value) if value < best_f else (best_u, best_f)

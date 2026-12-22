@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+import numpy as np
+import pyarrow as pa
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import (
     waiting_times_indexed,
@@ -10,27 +11,28 @@ from fastmob._core import (
     waiting_times_presorted,
     waiting_times_presorted_flat,
 )
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _grouped_arrow_values,
     _is_arrow_backed,
     _timestamp_arrow,
-    _to_native,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+from ._shared import _to_user_frame
+
 
 def waiting_times(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     merge: bool = False,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame | np.ndarray | pa.Array:
     """Return the waiting times (seconds) between consecutive GPS fixes for each user.
 
     A waiting time (or inter-time) :math:`\\Delta t` is the elapsed time
@@ -43,70 +45,51 @@ def waiting_times(
 
     where :math:`r_i` and :math:`r_{i+1}` are two consecutive points in the
     time-ordered trajectory and :math:`t(r)` is the time when :math:`u`
-    visited point :math:`r`.  Users with fewer than 2 points receive an empty
-    list.
+    visited point :math:`r`.
+
+    1. Resolves the column names; latitude and longitude must exist but are not read.
+    2. Converts the datetimes to milliseconds and groups the rows by user in time order, in
+       place when they are already stored that way, else through an index.
+    3. Runs the matching Rust kernel and returns the flat values (``merge=True``) or one list
+       per user. Users with fewer than 2 points receive an empty list.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
     merge : bool, optional
-        When ``True``, return flat waiting times across all users using a
-        backend-appropriate array object. When ``False`` (default), return a
+        When True, return flat waiting times across all users. When False (default), return a
         DataFrame with one row per user.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame, or array-like
-        When ``merge=False``: one row per user with columns
-        ``[uid_col, "waiting_times"]``; each cell is an array-like sequence of
-        floats (seconds).
-        When ``merge=True``: flat waiting times as a NumPy array for NumPy-backed
-        inputs or a PyArrow array for Arrow-backed inputs.
-        The returned DataFrame backend matches the input backend.
+    dataframe, numpy.ndarray or pyarrow.Array
+        With ``merge=False``, a dataframe in the input's backend with columns
+        ``[uid_col, "waiting_times"]``, each cell holding one user's waiting times in seconds
+        (without the uid column for a single individual). With ``merge=True``, the flat values:
+        a PyArrow array for Polars and PyArrow inputs, a NumPy array otherwise.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import waiting_times
-    >>> result = waiting_times(df)
-    >>> preview = result.assign(n_waiting_times=result["waiting_times"].str.len())
-    >>> print(preview[["uid", "n_waiting_times"]].head().to_string(index=False))
-     uid  n_waiting_times
-       0             2098
-       1             1209
-       2             1690
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00", "2020-01-01 11:00"]),
+    ...     "lat": [0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 1.0, 3.0],
+    ... })
+    >>> waiting_times(traj, merge=True).tolist()
+    [3600.0, 7200.0]
 
     References
     ----------
@@ -114,7 +97,7 @@ def waiting_times(
     - [PF2018] Pappalardo, L. & Simini, F. (2018) Data-driven generation of spatio-temporal routines in human mobility. Data Mining and Knowledge Discovery 32, 787-829, https://link.springer.com/article/10.1007/s10618-017-0548-4
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, _lat_col, _lng_col, uid_col = _detect_trajectory_columns(
+    datetime_col, _, _, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
@@ -122,28 +105,22 @@ def waiting_times(
         uid_col=uid_col,
     )
 
-    timestamps_data = _timestamp_arrow(df, datetime_col, as_ms=True)
-    timestamp_arrow = _timestamp_arrow(df, datetime_col)
-    is_numpy_backend = not _is_arrow_backed(df)
-    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), timestamp_arrow)
-    if indices is None:
-        if merge:
-            flat = _as_arrow(waiting_times_presorted_flat(timestamps_data, ends))
-            return flat.to_numpy(zero_copy_only=False) if is_numpy_backend else flat
-        value_starts, value_ends, flat_values = waiting_times_presorted(timestamps_data, ends)
-        flat_values = _as_arrow(flat_values)
-        wt_values = _grouped_arrow_values(value_starts, value_ends, flat_values, value_offsets=True)
-        if uid_col is None:
-            return _to_native({"waiting_times": wt_values}, df)
-        return _to_native({uid_col: uid_values, "waiting_times": wt_values}, df)
+    timestamps_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col)
+    )
 
     if merge:
-        flat = _as_arrow(waiting_times_indexed_flat(timestamps_data, indices, ends))
-        return flat.to_numpy(zero_copy_only=False) if is_numpy_backend else flat
+        if indices is None:
+            flat = waiting_times_presorted_flat(timestamps_ms, ends)
+        else:
+            flat = waiting_times_indexed_flat(timestamps_ms, indices, ends)
+        flat = _as_arrow(flat)
+        return flat if _is_arrow_backed(df) else flat.to_numpy(zero_copy_only=False)
 
-    value_starts, value_ends, flat_values = waiting_times_indexed(timestamps_data, indices, ends)
-    flat_values = _as_arrow(flat_values)
-    wt_values = _grouped_arrow_values(value_starts, value_ends, flat_values, value_offsets=True)
-    if uid_col is None:
-        return _to_native({"waiting_times": wt_values}, df)
-    return _to_native({uid_col: uid_values, "waiting_times": wt_values}, df)
+    if indices is None:
+        value_starts, value_ends, flat_values = waiting_times_presorted(timestamps_ms, ends)
+    else:
+        value_starts, value_ends, flat_values = waiting_times_indexed(timestamps_ms, indices, ends)
+    grouped = _grouped_arrow_values(value_starts, value_ends, _as_arrow(flat_values), value_offsets=True)
+    return _to_user_frame(df, uid_col, uid_values, {"waiting_times": grouped})

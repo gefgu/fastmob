@@ -8,7 +8,9 @@ The usual steps:
 4. Ask for route distances, geometries or flows, or map-match a trace with `match_trajectory`.
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -26,8 +28,11 @@ from .od_flow import od_desire_lines
 from .road_graph import RoadNetwork
 from .snap import snap_locations_to_graph
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
-def haversine_m_batch(lat1: Any, lng1: Any, lat2: Any, lng2: Any) -> np.ndarray:
+
+def haversine_m_batch(lat1: ArrayLike, lng1: ArrayLike, lat2: ArrayLike, lng2: ArrayLike) -> np.ndarray:
     """Compute straight-line distances in metres; prefer ``fastmob.utils.haversine``.
 
     Parameters

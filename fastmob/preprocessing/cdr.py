@@ -1,7 +1,10 @@
+"""Turn call detail records (CDR) into stays, and stays into trips."""
+
 from __future__ import annotations
 
+from collections.abc import Hashable
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
@@ -10,9 +13,12 @@ from fastmob._core import cdr_approx_travel_minutes as _cdr_approx_travel_minute
 from fastmob._core import cdr_trip_indices as _cdr_trip_indices
 from fastmob._core import cdr_visitation_stays as _cdr_visitation_stays
 from fastmob.constants import ROW_ORDER_COL
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import _empty_like, _with_datetime_column
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 _VISITATION_COLUMNS = [
     "user_id",
@@ -49,12 +55,14 @@ _TRIPS_COLUMNS = [
 
 
 def _require_columns(df: nw.DataFrame, columns: list[str]) -> None:
+    """Raise ``ValueError`` naming the ``columns`` that ``df`` does not have."""
     missing = [col for col in columns if col not in df.columns]
     if missing:
         raise ValueError(f"Missing required column(s): {missing}. Available columns: {df.columns}.")
 
 
-def _timestamp_seconds(df: nw.DataFrame, column: str) -> list[float]:
+def _timestamp_seconds(df: nw.DataFrame, column: str) -> list[float | None]:
+    """Return a datetime column as Unix seconds."""
     return (
         df.with_columns((nw.col(column).dt.timestamp("ms") / 1000.0).alias("__fastmob_ts_s__"))
         .get_column("__fastmob_ts_s__")
@@ -63,17 +71,20 @@ def _timestamp_seconds(df: nw.DataFrame, column: str) -> list[float]:
 
 
 def _ts_to_dt(ts: float | None) -> datetime | None:
+    """Convert Unix seconds to a naive UTC datetime, passing None through."""
     if ts is None:
         return None
     return datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
 
 
 def _date_midnight(dt: datetime) -> datetime:
+    """Return the start of ``dt``'s day."""
     return dt.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _stable_codes(values: list[Any]) -> list[int]:
-    codes: dict[Any, int] = {}
+def _stable_codes(values: list[Hashable]) -> list[int]:
+    """Replace each value by an integer code, numbered in order of first appearance."""
+    codes: dict[Hashable, int] = {}
     out: list[int] = []
     for value in values:
         if value not in codes:
@@ -83,6 +94,7 @@ def _stable_codes(values: list[Any]) -> list[int]:
 
 
 def _validate_travel_parameters(avg_speed_kmh: float, circuity: float) -> None:
+    """Raise ``ValueError`` unless the speed is positive and the detour factor non-negative (both finite)."""
     if not np.isfinite(avg_speed_kmh) or avg_speed_kmh <= 0.0:
         raise ValueError("avg_speed_kmh must be a positive finite value.")
     if not np.isfinite(circuity) or circuity < 0.0:
@@ -90,7 +102,7 @@ def _validate_travel_parameters(avg_speed_kmh: float, circuity: float) -> None:
 
 
 def cdr_to_visitation_df(
-    trajectory_df: Any,
+    trajectory_df: IntoDataFrame | BaseDataFrame,
     user_id_column: str = "user_id",
     timestamp_column: str = "timestamp",
     venue_column: str = "venueId",
@@ -98,36 +110,45 @@ def cdr_to_visitation_df(
     lon_column: str = "long",
     avg_speed_kmh: float = 50.0,
     circuity: float = 1.2,
-) -> Any:
+) -> IntoDataFrame:
     """Convert raw CDR records into a NetMob-like visitation dataframe.
 
-    Consecutive records at the same venue for the same user are collapsed into
-    one stay.  The stay end time is estimated from approximate travel time to
-    the next stay, clamped to the observed gap between venue changes.
+    1. Drop records with a missing value and sort them by user and time.
+    2. Merge each user's consecutive records at the same venue into one stay, placed at their median coordinates.
+    3. End each stay at the next stay's first record minus the estimated travel time between them (straight-line
+       distance times ``circuity`` at ``avg_speed_kmh``), never earlier than the last record at the venue.
+    4. Leave the end and duration of each user's last stay missing.
 
     Parameters
     ----------
-    trajectory_df:
-        Raw CDR-like records in any Narwhals-compatible eager dataframe.
-    user_id_column:
+    trajectory_df : dataframe or TrajDataFrame
+        Raw CDR-like records in any eager Narwhals backend.
+    user_id_column : str, optional
         Column containing user IDs.
-    timestamp_column:
+    timestamp_column : str, optional
         Column containing observation timestamps.
-    venue_column:
+    venue_column : str, optional
         Column containing venue or cell-tower IDs.
-    lat_column:
+    lat_column : str, optional
         Latitude column.
-    lon_column:
+    lon_column : str, optional
         Longitude column.
-    avg_speed_kmh:
-        Assumed average travel speed used to estimate stay end times.
-    circuity:
-        Multiplier applied to straight-line travel distance.
+    avg_speed_kmh : float, optional
+        Assumed average travel speed, in km/h.
+    circuity : float, optional
+        Detour factor applied to the straight-line distance.
 
     Returns
     -------
     DataFrame
-        NetMob-like visitation dataframe in the caller's original backend.
+        One row per stay, in the input backend, with columns ``user_id``, ``area`` (the venue), ``lat``, ``lon``,
+        ``start_timestamp``, ``end_timestamp``, ``duration_minutes``, ``date``, ``day_of_week``, and the
+        placeholders ``purpose="UNKNOWN"``, ``main_mode="UNKNOWN"`` and ``weight=1.0``.
+
+    Raises
+    ------
+    ValueError
+        For a missing column, a non-positive speed or a negative detour factor.
 
     Examples
     --------
@@ -202,7 +223,7 @@ def cdr_to_visitation_df(
     )
     travel_minutes_by_stay = dict(zip(travel_pair_indices, estimated_travel_minutes))
 
-    out: dict[str, list[Any]] = {col: [] for col in _VISITATION_COLUMNS}
+    out: dict[str, list[object]] = {col: [] for col in _VISITATION_COLUMNS}
     for stay_idx, (start, end, has_end) in enumerate(zip(starts, ends, has_end_timestamp)):
         start_dt = _ts_to_dt(timestamps_s[start])
         if has_end:
@@ -234,28 +255,41 @@ def cdr_to_visitation_df(
 
 
 def cdr_to_trips_df(
-    visitation_df: Any,
+    visitation_df: IntoDataFrame,
     user_id_column: str = "user_id",
     avg_speed_kmh: float = 50.0,
     circuity: float = 1.2,
-) -> Any:
+) -> IntoDataFrame:
     """Derive a CDR trips dataframe from ``cdr_to_visitation_df`` output.
+
+    1. Sort the stays by user and start time.
+    2. Make a trip from every stay that has an end time to the same user's next stay.
+    3. Take the estimated travel time as its duration, capped at the gap between the two stays.
+    4. Set the arrival to the next stay's start and the departure to arrival minus duration.
 
     Parameters
     ----------
-    visitation_df:
+    visitation_df : dataframe
         Visitation dataframe produced by `cdr_to_visitation_df`.
-    user_id_column:
+    user_id_column : str, optional
         Column containing user IDs.
-    avg_speed_kmh:
-        Assumed average travel speed used to estimate trip durations.
-    circuity:
-        Multiplier applied to straight-line travel distance.
+    avg_speed_kmh : float, optional
+        Assumed average travel speed, in km/h.
+    circuity : float, optional
+        Detour factor applied to the straight-line distance.
 
     Returns
     -------
     DataFrame
-        NetMob-like trips dataframe in the caller's original backend.
+        One row per trip, in the input backend, with columns ``user_id``, ``trip_number`` (from 1 per user), the
+        origin and destination ``lat``/``lon``/``area``, ``start_timestamp``, ``end_timestamp``,
+        ``duration_minutes``, ``Purpose_D`` (the destination stay's purpose), ``main_mode="UNKNOWN"``, ``date``
+        and ``day_of_week``.
+
+    Raises
+    ------
+    ValueError
+        For a missing column, a non-positive speed or a negative detour factor.
 
     Examples
     --------
@@ -341,8 +375,8 @@ def cdr_to_trips_df(
         circuity,
     )
 
-    out: dict[str, list[Any]] = {col: [] for col in _TRIPS_COLUMNS}
-    trip_counts: dict[Any, int] = {}
+    out: dict[str, list[object]] = {col: [] for col in _TRIPS_COLUMNS}
+    trip_counts: dict[Hashable, int] = {}
     for origin_idx, dest_idx, travel_minutes in zip(origins, destinations, estimated_travel_minutes):
         departure_s = end_timestamps_s[origin_idx]
         arrival_s = start_timestamps_s[dest_idx]

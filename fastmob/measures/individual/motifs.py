@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, NamedTuple
 
 import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
+from narwhals.typing import IntoDataFrame
 
 from fastmob import _core
 from fastmob.constants import (
@@ -26,6 +27,21 @@ from fastmob.utils._common import (
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
+if TYPE_CHECKING:
+    from fastmob.core.locations_dataframe import Locations
+    from fastmob.core.staypoints_dataframe import Staypoints
+
+
+class _VisitColumns(NamedTuple):
+    """Names of the visit columns that `daily_motifs` reads."""
+
+    uid: str
+    location: str
+    purpose: str
+    start: str
+    end: str
+    duration: str | None
+
 
 def _detect_visit_columns(
     df: nw.DataFrame,
@@ -36,8 +52,50 @@ def _detect_visit_columns(
     datetime_col: str | None,
     end_datetime_col: str | None,
     duration_col: str | None,
-) -> tuple[str, str, str, str, str, str | None]:
-    """Resolve the visit schema in one place, matching other measures."""
+) -> _VisitColumns:
+    """Resolve the visit columns that are not named explicitly.
+
+    Every column but the duration is required: the result is assembled per user, so there is no
+    single-individual mode.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Visits.
+    uid_col : str or None
+        User-ID column.
+    location_col : str or None
+        Location-ID column.
+    purpose_col : str or None
+        Purpose column.
+    datetime_col : str or None
+        Visit start column.
+    end_datetime_col : str or None
+        Visit end column.
+    duration_col : str or None
+        Visit duration column.
+
+    Returns
+    -------
+    _VisitColumns
+        The resolved names; ``duration`` is None when there is no duration column.
+
+    Raises
+    ------
+    ValueError
+        When a required column is not found, or ``duration_col`` names a missing one.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> columns = ["uid", "location_id", "purpose", "start_timestamp", "end_timestamp"]
+    >>> df = nw.from_native(pd.DataFrame(columns=columns), eager_only=True)
+    >>> _detect_visit_columns(
+    ...     df, uid_col=None, location_col=None, purpose_col=None,
+    ...     datetime_col=None, end_datetime_col=None, duration_col=None,
+    ... ).start
+    'start_timestamp'
+    """
     columns = df.columns
     uid_col = uid_col or _pick_existing_column(columns, USER_ID_CANDIDATES)
     location_col = location_col or _pick_existing_column(columns, LOCATION_CANDIDATES)
@@ -45,10 +103,6 @@ def _detect_visit_columns(
     datetime_col = datetime_col or _pick_existing_column(columns, TIMESTAMP_CANDIDATES)
     end_datetime_col = end_datetime_col or _pick_existing_column(columns, END_TIMESTAMP_CANDIDATES)
 
-    # Unlike _detect_interval_columns, daily_motifs's result-assembly path
-    # (pc.take(uid_labels, ...), df.schema[uid_col], pa.table({uid_col: ...}))
-    # does not support uid_col=None end-to-end, so every one of these raises
-    # instead of falling back to a guessed column name or "single individual" mode.
     if uid_col is None:
         raise ValueError(f"Could not find a user-ID column; checked {USER_ID_CANDIDATES}")
     if location_col is None:
@@ -64,7 +118,7 @@ def _detect_visit_columns(
         duration_col = _pick_existing_column(columns, DURATION_CANDIDATES)
     elif duration_col not in columns:
         raise ValueError(f"Duration column {duration_col!r} does not exist.")
-    return uid_col, location_col, purpose_col, datetime_col, end_datetime_col, duration_col
+    return _VisitColumns(uid_col, location_col, purpose_col, datetime_col, end_datetime_col, duration_col)
 
 
 def _encode_locations(*columns: nw.Series) -> tuple[pa.Array, ...]:
@@ -99,8 +153,57 @@ def _encode_locations(*columns: nw.Series) -> tuple[pa.Array, ...]:
     return _joint_factorize_arrow_values(*arrays, mask_missing=False)
 
 
+def _encode_purposes(purposes: nw.Series) -> tuple[pa.Array, int, int]:
+    """Encode purpose strings for the motif kernels.
+
+    1. Passes the column's own string chunks to Rust when it exports Arrow streams, else converts it.
+    2. ``encode_motif_purposes`` gives each distinct purpose a code and reports the codes the
+       kernels need.
+
+    Parameters
+    ----------
+    purposes : narwhals.Series
+        String purposes. ``"HOME"`` (exact match) marks home.
+
+    Returns
+    -------
+    codes : pyarrow.Array
+        ``uint16`` code of each row.
+    home_code : int
+        Code standing for home.
+    unmatched_code : int
+        Code for a visit whose location has no purpose.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> codes, home_code, _ = _encode_purposes(nw.from_native(pd.Series(["WORK", "HOME"]), series_only=True))
+    >>> codes.to_pylist()[1] == home_code
+    True
+    """
+    source = purposes.to_native()
+    if not hasattr(source, "__arrow_c_stream__"):
+        source = pa.chunked_array([_as_arrow(purposes)])
+    codes, home_code, unmatched_code = _core.encode_motif_purposes(source)
+    return pa.array(_as_arrow(codes)), home_code, unmatched_code
+
+
+def _as_naive_microseconds(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
+    """Drop time zones, keeping the local clock time, and cast the columns to the kernels' ``datetime[us]``."""
+    for column in columns:
+        df = _strip_time_zone(df, column)
+    return df.with_columns(nw.col(column).cast(nw.Datetime("us")) for column in columns)
+
+
+def _durations_arrow(df: nw.DataFrame, duration_col: str | None) -> pa.Array | None:
+    """Return the visit durations as ``float64`` with nulls as 0, or None without a duration column."""
+    if duration_col is None:
+        return None
+    return _as_arrow(df.get_column(duration_col).cast(nw.Float64).fill_null(0.0))
+
+
 def daily_motifs(
-    visits: Any,
+    visits: IntoDataFrame,
     *,
     uid_col: str | None = None,
     location_col: str | None = None,
@@ -108,16 +211,66 @@ def daily_motifs(
     datetime_col: str | None = None,
     end_datetime_col: str | None = None,
     duration_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Compute one home-anchored mobility motif per user and day.
 
-    The returned dataframe matches the input backend and contains the resolved
-    user-ID column, ``date``, and ``motif_id``. Row ordering is detected
-    automatically before selecting the native kernel.
+    A motif (Schneider et al., 2013) is the shape of the directed graph of one day's trips. A
+    node is a distinct ``(location, purpose)`` pair.
+
+    1. Resolves the columns, keeps local clock times and groups the rows by user in time order.
+    2. Encodes the locations and purposes as integers.
+    3. In Rust (``daily_motifs_presorted`` or ``daily_motifs_indexed``), takes as primary home
+       the ``"HOME"`` node with the most duration in visits starting between 22:00 and 06:00, or
+       the most visited one. Users without a ``"HOME"`` visit produce no rows.
+    4. For each day (by visit start), builds the node sequence from home, closes it at home when
+       it does not end at one, and gives graphs of the same shape the same id.
+
+    Parameters
+    ----------
+    visits : dataframe
+        Visits in any eager Narwhals backend.
+    uid_col : str, optional
+        User-ID column; auto-detected when None. It is required.
+    location_col : str, optional
+        Location-ID column; auto-detected when None. It is required.
+    purpose_col : str, optional
+        Purpose column; auto-detected when None. It is required; home is ``"HOME"``.
+    datetime_col : str, optional
+        Visit start column; auto-detected when None. It is required.
+    end_datetime_col : str, optional
+        Visit end column; auto-detected when None. It is required.
+    duration_col : str, optional
+        Visit duration column, used to choose the primary home; auto-detected when None.
+
+    Returns
+    -------
+    dataframe
+        In the input's backend, the columns ``[uid_col, "date", "motif_id"]``. The id holds the
+        number of nodes in ``motif_id // 2**36``; -1 marks days with more than six nodes.
+
+    Raises
+    ------
+    ValueError
+        When a required column is not found.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.measures.individual import daily_motifs
+    >>> visits = pd.DataFrame({
+    ...     "user_id": [1, 1, 1],
+    ...     "location_id": [10, 20, 10],
+    ...     "purpose": ["HOME", "WORK", "HOME"],
+    ...     "start_timestamp": pd.to_datetime(["2020-01-01 00:00", "2020-01-01 09:00", "2020-01-01 18:00"]),
+    ...     "end_timestamp": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 17:00", "2020-01-01 23:00"]),
+    ... })
+    >>> result = daily_motifs(visits)
+    >>> list(result.columns), (result["motif_id"] // 2**36).tolist()
+    (['user_id', 'date', 'motif_id'], [2])
     """
     df = nw.from_native(visits, eager_only=True)
     backend = df.implementation
-    uid_col, location_col, purpose_col, datetime_col, end_datetime_col, duration_col = _detect_visit_columns(
+    columns = _detect_visit_columns(
         df,
         uid_col=uid_col,
         location_col=location_col,
@@ -126,37 +279,22 @@ def daily_motifs(
         end_datetime_col=end_datetime_col,
         duration_col=duration_col,
     )
-    uid_dtype = df.schema[uid_col]
-    df = _strip_time_zone(df, datetime_col)
-    df = _strip_time_zone(df, end_datetime_col)
-    df = df.with_columns(
-        nw.col(datetime_col).cast(nw.Datetime("us")).alias(datetime_col),
-        nw.col(end_datetime_col).cast(nw.Datetime("us")).alias(end_datetime_col),
-        nw.col(purpose_col).cast(nw.String).alias(purpose_col),
-    )
+    uid_dtype = df.schema[columns.uid]
+    df = _as_naive_microseconds(df, columns.start, columns.end)
+    df = df.with_columns(nw.col(columns.purpose).cast(nw.String).alias(columns.purpose))
 
-    timestamps = _timestamp_arrow(df, datetime_col)
-    uid_labels, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), timestamps)
+    timestamps = _timestamp_arrow(df, columns.start)
+    uid_labels, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, columns.uid), timestamps)
 
-    (location_values,) = _encode_locations(df.get_column(location_col))
-
-    purpose_series = df.get_column(purpose_col)
-    purpose_source = purpose_series.to_native()
-    if not hasattr(purpose_source, "__arrow_c_stream__"):
-        purpose_source = pa.chunked_array([_as_arrow(purpose_series)])
-    raw_purpose_codes, home_purpose_code, _unmatched_purpose_code = _core.encode_motif_purposes(purpose_source)
-    purpose_codes = pa.array(_as_arrow(raw_purpose_codes))
-
-    start_timestamps = _as_arrow(df.get_column(datetime_col))
-    end_timestamps = _as_arrow(df.get_column(end_datetime_col))
-    durations = None
-    if duration_col is not None:
-        duration_series = df.get_column(duration_col).cast(nw.Float64).fill_null(0.0)
-        durations = _as_arrow(duration_series)
+    (location_codes,) = _encode_locations(df.get_column(columns.location))
+    purpose_codes, home_purpose_code, _ = _encode_purposes(df.get_column(columns.purpose))
+    start_timestamps = _as_arrow(df.get_column(columns.start))
+    end_timestamps = _as_arrow(df.get_column(columns.end))
+    durations = _durations_arrow(df, columns.duration)
 
     if indices is None:
         raw_users, raw_dates, raw_motifs = _core.daily_motifs_presorted(
-            location_values,
+            location_codes,
             purpose_codes,
             start_timestamps,
             end_timestamps,
@@ -166,7 +304,7 @@ def daily_motifs(
         )
     else:
         raw_users, raw_dates, raw_motifs = _core.daily_motifs_indexed(
-            location_values,
+            location_codes,
             purpose_codes,
             start_timestamps,
             end_timestamps,
@@ -176,32 +314,63 @@ def daily_motifs(
             home_purpose_code,
         )
 
-    return _assemble_motif_result(uid_col, uid_dtype, uid_labels, backend, raw_users, raw_dates, raw_motifs)
+    return _assemble_motif_result(columns.uid, uid_dtype, uid_labels, backend, raw_users, raw_dates, raw_motifs)
 
 
 def _assemble_motif_result(
     uid_col: str,
-    uid_dtype: Any,
-    uid_labels: Any,
-    backend: Any,
-    raw_users: Any,
-    raw_dates: Any,
-    raw_motifs: Any,
-) -> Any:
-    """Build the ``[uid_col, "date", "motif_id"]`` result shared by `daily_motifs`
-    and `daily_motifs_from_staypoints`.
+    uid_dtype: nw.dtypes.DType,
+    uid_labels: pa.Array | pa.ChunkedArray,
+    backend: nw.Implementation,
+    raw_users: pa.Array,
+    raw_dates: pa.Array,
+    raw_motifs: pa.Array,
+) -> IntoDataFrame:
+    """Build the ``[uid_col, "date", "motif_id"]`` result of the two daily-motif entry points.
+
+    1. Takes the user id of each kernel row and restores the input's uid dtype.
+    2. Turns the days since the Unix epoch into dates.
+
+    Parameters
+    ----------
+    uid_col : str
+        Name of the user column.
+    uid_dtype : narwhals.dtypes.DType
+        Dtype of the input's user column.
+    uid_labels : pyarrow.Array or pyarrow.ChunkedArray
+        One user id per user range.
+    backend : narwhals.Implementation
+        Backend of the result.
+    raw_users : pyarrow.Array
+        User range of each result row, as returned by the kernel.
+    raw_dates : pyarrow.Array
+        Day of each result row, in days since the Unix epoch.
+    raw_motifs : pyarrow.Array
+        Motif id of each result row.
+
+    Returns
+    -------
+    dataframe
+        The native dataframe.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pyarrow as pa
+    >>> table = _assemble_motif_result(
+    ...     "uid", nw.Int64(), pa.array([7]), nw.Implementation.PYARROW,
+    ...     pa.array([0]), pa.array([1], type=pa.int32()), pa.array([-1]),
+    ... )
+    >>> table.to_pylist()
+    [{'uid': 7, 'date': datetime.date(1970, 1, 2), 'motif_id': -1}]
     """
-    user_indices = pa.array(_as_arrow(raw_users))
-    date_ids = pa.array(_as_arrow(raw_dates))
-    motif_ids = pa.array(_as_arrow(raw_motifs))
-    user_ids = pc.take(uid_labels, user_indices)
+    user_ids = pc.take(uid_labels, pa.array(_as_arrow(raw_users)))
     return (
         nw.from_arrow(
             pa.table(
                 {
                     uid_col: user_ids,
-                    "__date_id": date_ids,
-                    "motif_id": motif_ids,
+                    "__date_id": pa.array(_as_arrow(raw_dates)),
+                    "motif_id": pa.array(_as_arrow(raw_motifs)),
                 }
             ),
             backend=backend,
@@ -217,22 +386,42 @@ def _assemble_motif_result(
 
 
 def daily_motifs_from_staypoints(
-    staypoints: Any,
-    locations: Any,
-) -> Any:
+    staypoints: Staypoints,
+    locations: Locations,
+) -> IntoDataFrame:
     """Compute daily motifs directly from a ``Staypoints``/``Locations`` pair.
 
-    Projects each ``Locations`` row's ``purpose`` (as produced by
-    ``Locations.identify``) onto its ``Staypoints`` rows, uppercased
-    (``identify_locations`` emits lowercase ``"home"``/``"work"``/``"other"``,
-    while the motif purpose encoder anchors on an exact-match ``"HOME"``).
+    The motifs are those of `daily_motifs`, with each visit's purpose taken from its location.
 
-    Builds a small ``(user_idx, location_code) -> purpose_code`` lookup from
-    ``locations`` (one row per ``(uid, location_id)``) and passes it straight
-    to a Rust kernel that resolves each visit row's purpose lazily during the
-    per-user scan, rather than materializing a full-length purpose column
-    alongside every staypoint row; see ``fastmob-core``'s
-    ``compute_daily_motifs_indexed_joined``.
+    1. Checks the inputs, keeps local clock times and groups the staypoints by user in time order.
+    2. Encodes the location ids of both tables with one codebook, and the upper-cased purposes of
+       ``locations`` (``Locations.identify`` writes ``"home"``; the kernel matches ``"HOME"``).
+    3. Builds a ``(user, location) -> purpose`` table from ``locations``, leaving out users
+       without staypoints.
+    4. Runs the ``*_joined`` kernels, which look each visit's purpose up during the scan, so no
+       purpose column is materialized over the staypoints.
+
+    Parameters
+    ----------
+    staypoints : Staypoints
+        Staypoints with a user column and a ``location_id`` column.
+    locations : Locations
+        User-scoped locations with a ``purpose`` column.
+
+    Returns
+    -------
+    dataframe
+        In the staypoints' backend, the columns ``[uid_col, "date", "motif_id"]``.
+
+    Raises
+    ------
+    ValueError
+        When the staypoints lack a user or ``location_id`` column, or the locations are not
+        user-scoped or lack the user column.
+
+    Examples
+    --------
+    >>> motifs = assigned_staypoints.generate_daily_motifs(user_locations)  # doctest: +SKIP
     """
     uid_col = staypoints.uid_col
     if uid_col is None:
@@ -250,29 +439,19 @@ def daily_motifs_from_staypoints(
 
     started_at_col = staypoints.started_at_col
     finished_at_col = staypoints.finished_at_col
-    sp_nw = _strip_time_zone(sp_nw, started_at_col)
-    sp_nw = _strip_time_zone(sp_nw, finished_at_col)
-    sp_nw = sp_nw.with_columns(
-        nw.col(started_at_col).cast(nw.Datetime("us")),
-        nw.col(finished_at_col).cast(nw.Datetime("us")),
-    )
+    sp_nw = _as_naive_microseconds(sp_nw, started_at_col, finished_at_col)
     uid_dtype = sp_nw.schema[uid_col]
     backend = sp_nw.implementation
 
     timestamps = _timestamp_arrow(sp_nw, started_at_col)
     uid_labels, indices, ends = _build_user_ranges_auto(len(sp_nw), _uid_arrow(sp_nw, uid_col), timestamps)
 
-    location_id_col = locations.location_id_col
     visit_location_codes, lookup_location_codes = _encode_locations(
-        sp_nw.get_column("location_id"), loc_nw.get_column(location_id_col)
+        sp_nw.get_column("location_id"), loc_nw.get_column(locations.location_id_col)
     )
-
-    purpose_series = loc_nw.get_column("purpose").cast(nw.String).str.to_uppercase()
-    purpose_source = purpose_series.to_native()
-    if not hasattr(purpose_source, "__arrow_c_stream__"):
-        purpose_source = pa.chunked_array([_as_arrow(purpose_series)])
-    raw_lookup_purpose_codes, home_purpose_code, unmatched_purpose_code = _core.encode_motif_purposes(purpose_source)
-    lookup_purpose_codes = pa.array(_as_arrow(raw_lookup_purpose_codes))
+    lookup_purpose_codes, home_purpose_code, unmatched_purpose_code = _encode_purposes(
+        loc_nw.get_column("purpose").cast(nw.String).str.to_uppercase()
+    )
 
     loc_uid_values = pa.array(_as_arrow(loc_nw.get_column(uid_col)))
     matched_user_idx = pc.index_in(loc_uid_values, value_set=uid_labels)
@@ -283,11 +462,7 @@ def daily_motifs_from_staypoints(
 
     start_timestamps = _as_arrow(sp_nw.get_column(started_at_col))
     end_timestamps = _as_arrow(sp_nw.get_column(finished_at_col))
-    durations = None
-    duration_col = _pick_existing_column(sp_nw.columns, DURATION_CANDIDATES)
-    if duration_col is not None:
-        duration_series = sp_nw.get_column(duration_col).cast(nw.Float64).fill_null(0.0)
-        durations = _as_arrow(duration_series)
+    durations = _durations_arrow(sp_nw, _pick_existing_column(sp_nw.columns, DURATION_CANDIDATES))
 
     if indices is None:
         raw_users, raw_dates, raw_motifs = _core.daily_motifs_presorted_joined(
@@ -320,8 +495,11 @@ def daily_motifs_from_staypoints(
     return _assemble_motif_result(uid_col, uid_dtype, uid_labels, backend, raw_users, raw_dates, raw_motifs)
 
 
-def motif_distribution(daily: Any, motif_id_col: str = "motif_id") -> Any:
+def motif_distribution(daily: IntoDataFrame, motif_id_col: str = "motif_id") -> IntoDataFrame:
     """Count the days of each daily mobility motif and give their percentage.
+
+    1. Counts the rows of each motif id and sorts by id.
+    2. Divides each count by the total number of rows.
 
     Parameters
     ----------
@@ -332,28 +510,38 @@ def motif_distribution(daily: Any, motif_id_col: str = "motif_id") -> Any:
 
     Returns
     -------
-    DataFrame
-        One row per motif with ``motif_id``, ``count`` (number of user-days) and ``percentage`` (of all rows).
-        The id packs the number of distinct places into its high bits (``motif_id // 2**36``); the id -1 marks
-        days with more than six distinct places. The result is in the input's dataframe type.
+    dataframe
+        One row per motif with ``motif_id``, ``count`` (number of user-days) and ``percentage``
+        (of all rows), in the input's backend. The id holds the number of nodes (distinct places)
+        in ``motif_id // 2**36``; -1 marks days with more than six.
+
+    Raises
+    ------
+    ValueError
+        When ``motif_id_col`` does not exist.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.measures.individual import motif_distribution
+    >>> print(motif_distribution(pd.DataFrame({"motif_id": [5, 5, 5, 7]})).to_string(index=False))
+     motif_id  count  percentage
+            5      3        75.0
+            7      1        25.0
     """
     df = nw.from_native(daily, eager_only=True)
     if motif_id_col not in df.columns:
         raise ValueError(f"Motif ID column {motif_id_col!r} does not exist.")
     total = len(df)
     if total == 0:
-        import pyarrow as pa
-
-        return nw.from_arrow(
-            pa.table(
-                {
-                    motif_id_col: pa.array([], type=pa.int64()),
-                    "count": pa.array([], type=pa.int64()),
-                    "percentage": pa.array([], type=pa.float64()),
-                }
-            ),
-            backend=df.implementation,
-        ).to_native()
+        empty = pa.table(
+            {
+                motif_id_col: pa.array([], type=pa.int64()),
+                "count": pa.array([], type=pa.int64()),
+                "percentage": pa.array([], type=pa.float64()),
+            }
+        )
+        return nw.from_arrow(empty, backend=df.implementation).to_native()
     return (
         df.group_by(motif_id_col)
         .agg(nw.len().alias("count"))

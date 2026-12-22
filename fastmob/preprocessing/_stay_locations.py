@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, NamedTuple
 
 import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
 from fastmob._core import detect_stay_locations_batch_indexed, single_user_indices
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
@@ -21,6 +21,22 @@ from fastmob.utils._common import (
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.utils._common import ColumnLike
+
+
+class _StayDetection(NamedTuple):
+    """Result of `_detect_stays`: one entry per stay in every field but ``uid_values``."""
+
+    uid_values: pa.Array | pa.ChunkedArray | None  # one per user, not per stay
+    lats: ColumnLike  # float64 arrow array from the kernel
+    lngs: ColumnLike  # float64 arrow array from the kernel
+    entry_ms: ColumnLike  # int64 arrow array, milliseconds since the epoch
+    leaving_ms: ColumnLike  # int64 arrow array, milliseconds since the epoch
+    user_ranges: np.ndarray  # position of the stay's user in ``uid_values``
 
 
 def _detect_stays(
@@ -34,7 +50,7 @@ def _detect_stays(
     no_data_for_minutes: float,
     min_speed_kmh: float,
     include_last: bool,
-) -> tuple[pa.Array | pa.ChunkedArray | None, Any, Any, Any, Any, np.ndarray]:
+) -> _StayDetection:
     """Run the stay-detection kernel over every user of a prepared dataframe.
 
     1. Group the rows by user, each user in time order.
@@ -65,18 +81,9 @@ def _detect_stays(
 
     Returns
     -------
-    uid_values : pyarrow.Array, pyarrow.ChunkedArray or None
-        One uid per user, or None for a single user.
-    lats : arrow array
-        ``float64`` latitude of each stay.
-    lngs : arrow array
-        ``float64`` longitude of each stay.
-    entry_ms : arrow array
-        ``int64`` arrival time in milliseconds since the epoch.
-    leaving_ms : arrow array
-        ``int64`` departure time.
-    user_ranges : numpy.ndarray
-        Position of each stay's user in ``uid_values``.
+    _StayDetection
+        ``uid_values`` (one uid per user, or None for a single user) and, per stay, ``lats``, ``lngs``,
+        ``entry_ms``, ``leaving_ms`` and ``user_ranges`` (the position of its user in ``uid_values``).
 
     Examples
     --------
@@ -84,7 +91,7 @@ def _detect_stays(
     >>> times = pd.to_datetime(["2020-01-01 00:00", "2020-01-01 00:30", "2020-01-01 01:00"])
     >>> df = nw.from_native(pd.DataFrame({"datetime": times, "lat": [0.0, 0.0, 1.0], "lng": [0.0, 0.0, 0.0]}))
     >>> stays = _detect_stays(df, "datetime", "lat", "lng", None, 0.2, 20.0, 1e12, float("inf"), False)
-    >>> _as_arrow(stays[1]).to_pylist()
+    >>> _as_arrow(stays.lats).to_pylist()
     [0.0]
     """
     lats = _as_arrow(df.get_column(lat_col))
@@ -106,11 +113,11 @@ def _detect_stays(
         min_speed_kmh,
         include_last,
     )
-    return uid_values, *stays
+    return _StayDetection(uid_values, *stays)
 
 
 def stay_locations(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     minutes_for_a_stop: float = 20.0,
     spatial_radius_km: float = 0.2,
     leaving_time: bool = True,
@@ -122,7 +129,7 @@ def stay_locations(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Detect stay locations (stops) in trajectory data.
 
     1. Order each user's points by time.
@@ -196,7 +203,7 @@ def stay_locations(
     )
     df = _with_datetime_column(df, datetime_col)
 
-    uid_values, lats, lngs, entry_ms, leaving_ms, user_ranges = _detect_stays(
+    detected = _detect_stays(
         df,
         datetime_col,
         lat_col,
@@ -209,7 +216,7 @@ def stay_locations(
         include_last,
     )
 
-    if len(lats) == 0:
+    if len(detected.lats) == 0:
         empty: dict[str, list] = {lat_col: [], lng_col: [], datetime_col: []}
         if uid_col is not None:
             empty[uid_col] = []
@@ -217,11 +224,15 @@ def stay_locations(
             empty["leaving_datetime"] = []
         return nw.from_dict(empty, backend=df.implementation).to_native()
 
-    stops = {lat_col: lats, lng_col: lngs, datetime_col: _timestamps_ms_to_datetime_ns(entry_ms)}
+    stops = {
+        lat_col: detected.lats,
+        lng_col: detected.lngs,
+        datetime_col: _timestamps_ms_to_datetime_ns(detected.entry_ms),
+    }
     if uid_col is not None:
-        stops[uid_col] = _take_uid_values(uid_values, user_ranges)
+        stops[uid_col] = _take_uid_values(detected.uid_values, detected.user_ranges)
     if leaving_time:
-        stops["leaving_datetime"] = _timestamps_ms_to_datetime_ns(leaving_ms)
+        stops["leaving_datetime"] = _timestamps_ms_to_datetime_ns(detected.leaving_ms)
     return _to_native(stops, df)
 
 

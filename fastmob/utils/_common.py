@@ -1,8 +1,17 @@
+"""Helpers shared across fastmob: column detection, trajectory preparation and Arrow conversion.
+
+A measure usually goes through this module in the same order:
+
+1. `_prepare_trajectory` (or `_detect_trajectory_columns`) resolves the column names and cleans the rows.
+2. `_as_arrow` and `_timestamp_arrow` turn columns into the Arrow arrays the Rust kernels read.
+3. `_to_native` builds the result in the caller's dataframe backend.
+"""
+
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import narwhals as nw
 import numpy as np
@@ -18,8 +27,22 @@ from fastmob.constants import (
     UID_CANDIDATES,
 )
 
+if TYPE_CHECKING:
+    from types import ModuleType
+    from typing import Protocol, Union
 
-def require_optional(module_name: str, extra: str):
+    from narwhals.typing import IntoDataFrame, IntoSeries
+
+    from fastmob.core.base import BaseDataFrame
+
+    class _ArrowExportable(Protocol):
+        def __arrow_c_array__(self, requested_schema: object = None) -> tuple[object, object]: ...
+
+    # One column of values, as accepted by `_as_arrow`: a series of any backend, an array, a kernel result or a list.
+    ColumnLike = Union[nw.Series, IntoSeries, np.ndarray, pa.Array, pa.ChunkedArray, _ArrowExportable, Sequence[Any]]
+
+
+def require_optional(module_name: str, extra: str) -> ModuleType:
     """Import an optional dependency or give its fastmob installation hint."""
     try:
         return import_module(module_name)
@@ -27,7 +50,7 @@ def require_optional(module_name: str, extra: str):
         raise ImportError(f"{module_name} is required: pip install fastmob[{extra}]") from exc
 
 
-def _pick_existing_column(columns: Iterable[str], candidates: list[str]) -> str | None:
+def _pick_existing_column(columns: Iterable[str], candidates: Sequence[str]) -> str | None:
     """Return the first candidate that exists in ``columns``, or None."""
     for candidate in candidates:
         if candidate in columns:
@@ -38,7 +61,7 @@ def _pick_existing_column(columns: Iterable[str], candidates: list[str]) -> str 
 def _detect_required_column(
     df: nw.DataFrame,
     explicit: str | None,
-    candidates: list[str],
+    candidates: Sequence[str],
 ) -> str:
     """Return an explicit or auto-detected column, raising when none is available."""
     column = explicit or _pick_existing_column(df.columns, candidates)
@@ -52,7 +75,7 @@ def _detect_required_column(
     return column
 
 
-def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> Any:
+def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> IntoDataFrame:
     """Build an empty native DataFrame using the same backend as ``nw_df``."""
     return nw.from_dict({col: [] for col in columns}, backend=nw_df.implementation).to_native()
 
@@ -60,10 +83,30 @@ def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> Any:
 def _with_datetime_column(df: nw.DataFrame, column: str) -> nw.DataFrame:
     """Ensure a datetime column has a backend-native datetime dtype.
 
-    Some pandas-backed inputs arrive as object/string columns even though all
-    values are datetime-like.  Narwhals' datetime namespace rejects those
-    columns, so normalize them once at the dataframe boundary before any
-    caller uses ``.dt`` or exports the column to Arrow.
+    1. Cast the column to ``Datetime``.
+    2. If the backend refuses the cast, parse the column as strings.
+
+    This is done once at the dataframe boundary: some pandas inputs hold datetimes as object or string columns, which
+    Narwhals' ``.dt`` namespace and the Arrow export reject.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe holding the column.
+    column : str
+        Name of the datetime column.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        ``df`` with that column typed as a datetime.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"datetime": ["2020-01-01"]}), eager_only=True)
+    >>> isinstance(_with_datetime_column(df, "datetime").schema["datetime"], nw.Datetime)
+    True
     """
     try:
         return df.with_columns(nw.col(column).cast(nw.Datetime).alias(column))
@@ -84,12 +127,12 @@ def _is_arrow_backed(data: nw.DataFrame | nw.Series) -> bool:
     return data.implementation.value in ("polars", "pyarrow")
 
 
-def _backend_values(series: nw.Series) -> Any:
+def _backend_values(series: nw.Series) -> pa.Array | pa.ChunkedArray | np.ndarray:
     """Return a column in its backend's own buffers: Arrow for Polars/PyArrow, NumPy for pandas-like."""
     return series.to_arrow() if _is_arrow_backed(series) else series.to_numpy()
 
 
-def _as_arrow(values: Any) -> pa.Array | pa.ChunkedArray:
+def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
     """Return a concrete Arrow array from a Narwhals, pandas, pyo3-arrow, NumPy or Arrow value.
 
     This is the one conversion used at Python/Rust boundaries. NaN stays a NaN value: it is never turned into an
@@ -103,7 +146,7 @@ def _as_arrow(values: Any) -> pa.Array | pa.ChunkedArray:
 
     Parameters
     ----------
-    values : Any
+    values : ColumnLike
         A series of any Narwhals backend, a native pandas series, a kernel result, or anything `pa.array` accepts.
 
     Returns
@@ -144,8 +187,8 @@ def _present_mask(array: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArr
     return pc.and_kleene(valid, pc.invert(pc.is_nan(array))) if pa.types.is_floating(array.type) else valid
 
 
-def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, Any]:
-    """Return several columns as Arrow arrays, keeping NaN a value as `_as_arrow` does."""
+def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, pa.Array]:
+    """Return several columns as Arrow arrays keyed by name (None names skipped), keeping NaN as `_as_arrow` does."""
     names = list(dict.fromkeys(name for name in columns if name is not None))
     if not names:
         return {}
@@ -157,12 +200,12 @@ def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[s
     return {name: table.column(name).combine_chunks() for name in names}
 
 
-def _decoded_arrow(values: Any) -> pa.Array:
+def _decoded_arrow(values: ColumnLike) -> pa.Array:
     """Return `_as_arrow` values as one plain array: chunks combined and dictionary (categorical) values decoded.
 
     Parameters
     ----------
-    values : Any
+    values : ColumnLike
         A column as accepted by `_as_arrow`.
 
     Returns
@@ -209,60 +252,94 @@ def _poisson_deviance(observed: np.ndarray, fitted: np.ndarray) -> float:
     return float(2.0 * np.sum(term - (observed - fitted)))
 
 
-def _finite_arrow_array(values: Any) -> pa.Array | pa.ChunkedArray:
-    """Cast to a float64 Arrow array and drop non-finite entries."""
+def _finite_arrow_array(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
+    """Cast to a float64 Arrow array and drop null and non-finite entries."""
     arr = pc.cast(_as_arrow(values), pa.float64())
     return pc.filter(arr, pc.is_finite(arr))
 
 
-def _values_to_list(values: Any) -> list[Any]:
-    """Materialize Arrow/NumPy/pandas-like values as a Python list."""
-    values = _as_arrow(values)
-    if hasattr(values, "to_pylist"):
-        return values.to_pylist()
-    if hasattr(values, "to_list"):
-        return values.to_list()
-    if hasattr(values, "tolist"):
-        return values.tolist()
-    return list(values)
+def _values_to_list(values: ColumnLike) -> list[Any]:
+    """Materialize a column as a Python list, nulls as None."""
+    return _as_arrow(values).to_pylist()
 
 
-def _null_sentinel_to_none(values: list[Any], sentinel: Any) -> list[Any]:
+def _null_sentinel_to_none(values: list[int], sentinel: int) -> list[int | None]:
     """Convert sentinel values back to None in a materialized Python list."""
     return [None if value == sentinel else value for value in values]
 
 
-def _list_column_from_offsets(flat_values: Any, offsets: Any) -> list[list[Any]]:
-    """Build list-column values from a flat values buffer and offset buffer."""
+def _list_column_from_offsets(flat_values: ColumnLike, offsets: ColumnLike) -> list[list[Any]]:
+    """Split a flat values buffer into the lists of a list column.
+
+    1. Materialize both buffers as Python lists.
+    2. Row ``i`` gets ``flat_values[offsets[i]:offsets[i + 1]]``.
+
+    Parameters
+    ----------
+    flat_values : ColumnLike
+        The values of all rows, one after another.
+    offsets : ColumnLike
+        Where each row starts in ``flat_values``, plus the total length as a last element.
+
+    Returns
+    -------
+    list of list
+        ``len(offsets) - 1`` lists.
+
+    Examples
+    --------
+    >>> _list_column_from_offsets([7, 8, 9], [0, 2, 3])
+    [[7, 8], [9]]
+    """
     flat_list = _values_to_list(flat_values)
     offset_list = _values_to_list(offsets)
     return [flat_list[start:end] for start, end in zip(offset_list, offset_list[1:])]
 
 
-def _filter_result_values(values: Any, keep: Any, *, dtype: Any = None) -> Any:
-    """Filter NumPy or Arrow-like result values with a boolean keep mask."""
+def _filter_result_values(
+    values: ColumnLike, keep: np.ndarray | pa.Array, *, dtype: type | np.dtype | None = None
+) -> pa.Array | np.ndarray:
+    """Filter result values with a boolean mask: an Arrow array stays Arrow, a chunked one comes back as NumPy.
+
+    ``dtype`` only applies to the NumPy result.
+    """
     values = _as_arrow(values)
     if hasattr(values, "__arrow_c_array__"):
-        import pyarrow as pa
-        import pyarrow.compute as pc
-
         return pc.filter(pa.array(values), pa.array(keep))
     return np.asarray(values, dtype=dtype)[keep]
 
 
-def _result_scalar(values: Any) -> float:
-    """Extract a single Python float from a length-1 NumPy/Arrow result."""
+def _result_scalar(values: ColumnLike) -> float:
+    """Extract a Python float from the first element of a NumPy or Arrow result."""
     if hasattr(values, "to_numpy"):
         return float(values.to_numpy()[0])
     return float(np.asarray(values)[0])
 
 
-def _narwhals_safe_value(values: Any) -> Any:
-    """Downgrade a raw (non-list) Arrow array to NumPy so narwhals can build any backend from it.
+def _narwhals_safe_value(values: ColumnLike) -> ColumnLike:
+    """Convert a flat Arrow array to NumPy, so that ``nw.from_dict`` can use it with any backend.
 
-    ``nw.from_dict`` doesn't accept a bare ``pyarrow.Array`` as a column value for every
-    backend (e.g. pandas) -- only list-typed Arrow arrays (grouped per-user results) are passed
-    through untouched, since those are already handled as list columns downstream.
+    1. A list array (grouped per-user results) is returned unchanged; downstream code handles it as a list column.
+    2. Any other Arrow array becomes NumPy, because backends such as pandas reject a bare ``pyarrow.Array``.
+    3. Anything else is returned unchanged.
+
+    Parameters
+    ----------
+    values : ColumnLike
+        A column about to be put in a ``nw.from_dict`` mapping.
+
+    Returns
+    -------
+    ColumnLike
+        A value ``nw.from_dict`` accepts.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> _narwhals_safe_value(pa.array([1, 2]))
+    array([1, 2])
+    >>> _narwhals_safe_value([1, 2])
+    [1, 2]
     """
     try:
         is_list_array = str(values.type).startswith("list<")
@@ -276,26 +353,26 @@ def _narwhals_safe_value(values: Any) -> Any:
     return values
 
 
-def _to_native(values_dict: dict[str, Any], df: nw.DataFrame) -> Any:
-    """Build a backend-matching result dataframe from a column dict."""
+def _to_native(values_dict: dict[str, ColumnLike], df: nw.DataFrame) -> IntoDataFrame:
+    """Build a result dataframe from a ``{name: column}`` mapping, in the backend of ``df``."""
     arrays = {name: _as_arrow(values) for name, values in values_dict.items()}
     return nw.from_arrow(pa.table(arrays), backend=df.implementation).to_native()
 
 
-def _take_uid_values(uid_values: Any | None, user_indices: Any) -> Any:
-    """Return one UID label per flat output row using vectorized positional take."""
+def _take_uid_values(uid_values: ColumnLike | None, user_indices: ColumnLike) -> pa.Array | pa.ChunkedArray | None:
+    """Return the uid of each flat output row (``uid_values[user_indices]``), or None for a single user."""
     if uid_values is None:
         return None
     return pc.take(_as_arrow(uid_values), _as_arrow(user_indices))
 
 
-def _uint32_series(df: nw.DataFrame, values: Any, name: str) -> nw.Series:
+def _uint32_series(df: nw.DataFrame, values: ColumnLike, name: str) -> nw.Series:
     """Wrap an integer array as a ``UInt32`` series of ``df``'s backend, ready for ``df.with_columns``."""
     table = pa.table({name: pa.array(_as_arrow(values), type=pa.uint32())})
     return nw.from_arrow(table, backend=df.implementation).get_column(name)
 
 
-def _factorize_arrow_values(values: Any, *, sort: bool, labels: bool = True) -> tuple[pa.Array, pa.Array | None]:
+def _factorize_arrow_values(values: ColumnLike, *, sort: bool, labels: bool = True) -> tuple[pa.Array, pa.Array | None]:
     """Replace each value of one column by a dense code, and return the value each code stands for.
 
     1. Converts the input to a single Arrow array.
@@ -307,7 +384,7 @@ def _factorize_arrow_values(values: Any, *, sort: bool, labels: bool = True) -> 
 
     Parameters
     ----------
-    values : Any
+    values : ColumnLike
         A column as accepted by `_as_arrow`: a series or an Arrow array.
     sort : bool
         Whether codes follow the values' sort order; otherwise they follow order of first appearance.
@@ -344,7 +421,7 @@ def _factorize_arrow_values(values: Any, *, sort: bool, labels: bool = True) -> 
     return _as_arrow(raw_codes), distinct
 
 
-def _joint_factorize_arrow_values(*values: Any, mask_missing: bool = True) -> tuple[pa.Array, ...]:
+def _joint_factorize_arrow_values(*values: ColumnLike, mask_missing: bool = True) -> tuple[pa.Array, ...]:
     """Factorize several columns with one codebook, so equal values get equal codes across them.
 
     1. Converts each column to a single Arrow array; their types must match.
@@ -354,7 +431,7 @@ def _joint_factorize_arrow_values(*values: Any, mask_missing: bool = True) -> tu
 
     Parameters
     ----------
-    *values : Any
+    *values : ColumnLike
         Columns as accepted by `_as_arrow`.
     mask_missing : bool, optional
         When False, missing values keep the code of their group.
@@ -394,14 +471,11 @@ def _joint_factorize_arrow_values(*values: Any, mask_missing: bool = True) -> tu
     return tuple(results)
 
 
-def _all_unsigned_integer_arrow(*values: Any) -> bool:
-    """True when every Arrow-compatible value already has an unsigned integer type.
+def _all_unsigned_integer_arrow(*values: ColumnLike) -> bool:
+    """True when every column already has an unsigned integer type.
 
-    Lets a caller skip `_joint_factorize_arrow_values`: equality among
-    already-numeric ids (e.g. H3 cell ids) is well-defined without building a
-    shared dense codebook, so factorization there is pure overhead. Signed
-    integer columns still go through factorization -- narrower, but avoids
-    sign/range edge cases for a first cut.
+    Lets a caller skip `_joint_factorize_arrow_values`: equal unsigned ids (for example H3 cells) are already
+    comparable across columns. Signed integers still go through factorization, to avoid sign and range edge cases.
     """
     return all(pa.types.is_unsigned_integer(_as_arrow(value).type) for value in values)
 
@@ -446,12 +520,10 @@ def _timestamp_arrow(df: nw.DataFrame, datetime_col: str, *, as_ms: bool = False
     return _as_arrow(df.select(milliseconds).get_column(datetime_col))
 
 
-def _timestamps_ms_to_datetime_ns(values: Any) -> np.ndarray:
-    """Convert flat milliseconds-since-epoch values (NumPy or Arrow) to a naive ``datetime64[ns]`` NumPy array.
+def _timestamps_ms_to_datetime_ns(values: ColumnLike) -> np.ndarray:
+    """Convert milliseconds since the epoch to a naive ``datetime64[ns]`` NumPy array.
 
-    Inverse of ``_timestamp_arrow(..., as_ms=True)``, shared by every measure that reconstructs a
-    datetime column from Rust kernel output (e.g. ``fastmob/preprocessing/_stay_locations.py``,
-    ``fastmob/trajectory/_interpolate.py``).
+    The inverse of ``_timestamp_arrow(..., as_ms=True)``, used to rebuild a datetime column from kernel output.
     """
     values = _as_arrow(values)
     if hasattr(values, "to_numpy"):
@@ -499,24 +571,37 @@ def _hour_of_day(df: nw.DataFrame, datetime_col: str) -> nw.Series:
 def _rechunk_kernel_columns(nw_df: nw.DataFrame, columns: Iterable[str | None]) -> nw.DataFrame:
     """Consolidate the columns a Rust kernel will read into one chunk each.
 
-    Polars parses and sorts in parallel and leaves one chunk per split -- 641
-    straight out of `read_csv`, 40 after a `sort` -- because rechunking is a
-    copy most polars pipelines never need.  The kernels do need it: they take a
-    single contiguous slice, so `.to_arrow()` consolidates the column on every
-    call.  Doing it here instead, once, is worth roughly 2x: four separate
-    `.to_arrow()` calls measured 17.7ms on a 4M-row frame against 8.9ms for one
-    `rechunk` of the same four columns, because polars rechunks columns
-    concurrently while four Series calls run one after another.  Extraction
-    afterwards is a zero-copy view (0.07ms for all four).
+    1. Return any backend but Polars unchanged.
+    2. Find the named columns that have more than one chunk.
+    3. Rechunk those in one frame-level call and put them back.
 
-    Only the columns the kernels read are touched, so a wide frame does not pay
-    to consolidate columns nobody looks at, and a frame that is already
-    contiguous returns untouched.
+    Polars parses and sorts in parallel and leaves one chunk per split (641 straight out of ``read_csv``, 40 after a
+    ``sort``), while the kernels take one contiguous slice, so every ``.to_arrow()`` call would consolidate the column
+    again. Doing it once here is worth about 2x: four ``.to_arrow()`` calls on a 4M-row frame measured 17.7 ms, against
+    8.9 ms for one ``rechunk`` of the same four columns, because Polars rechunks the columns of a frame concurrently.
+    ``Series.rechunk()`` in a Python loop is serial and gains nothing (17.8 ms).
 
-    This is the one place in `fastmob/` that reaches past Narwhals to a specific
-    backend, because Narwhals has no `rechunk` and chunking is not part of its
-    model.  It is a memory-layout normalization, not a computation: no result
-    depends on which branch runs.
+    Narwhals has no ``rechunk``, so this reaches the Polars frame directly. It only changes the memory layout.
+
+    Parameters
+    ----------
+    nw_df : narwhals.DataFrame
+        Dataframe about to be read by a kernel.
+    columns : iterable of str or None
+        Columns the kernel reads. None and unknown names are ignored.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        The same data, with those columns in one chunk each.
+
+    Examples
+    --------
+    >>> import narwhals as nw, polars as pl
+    >>> chunked = pl.concat([pl.DataFrame({"lat": [1.0]}), pl.DataFrame({"lat": [2.0]})], rechunk=False)
+    >>> df = nw.from_native(chunked, eager_only=True)
+    >>> _rechunk_kernel_columns(df, ["lat"]).to_native()["lat"].n_chunks()
+    1
     """
     if nw_df.implementation.value != "polars":
         return nw_df
@@ -525,17 +610,38 @@ def _rechunk_kernel_columns(nw_df: nw.DataFrame, columns: Iterable[str | None]) 
     chunked = [name for name in wanted if native[name].n_chunks() > 1]
     if not chunked:
         return nw_df
-    # One frame-level `rechunk`, not one per column: polars consolidates the
-    # columns of a frame concurrently, whereas `Series.rechunk()` in a Python
-    # loop is serial and costs exactly what the serial `.to_arrow()` calls it
-    # replaces (17.8ms either way on four 4M-row columns, against 8.8ms here).
-    # Selecting first keeps a wide frame from consolidating columns no kernel
-    # reads; splicing the results back is metadata only.
+    # Selecting first keeps a wide frame from consolidating columns no kernel reads; splicing them back is metadata only.
     consolidated = native.select(chunked).rechunk()
     return nw.from_native(
         native.with_columns([consolidated[name] for name in chunked]),
         eager_only=True,
     )
+
+
+@overload
+def _detect_trajectory_columns(
+    nw_df: nw.DataFrame,
+    datetime_col: str | None = ...,
+    lat_col: str | None = ...,
+    lng_col: str | None = ...,
+    uid_col: str | None = ...,
+    *,
+    cast_float_coordinates: Literal[False] = ...,
+    require_datetime: bool = ...,
+) -> tuple[str | None, str, str, str | None]: ...
+
+
+@overload
+def _detect_trajectory_columns(
+    nw_df: nw.DataFrame,
+    datetime_col: str | None = ...,
+    lat_col: str | None = ...,
+    lng_col: str | None = ...,
+    uid_col: str | None = ...,
+    *,
+    cast_float_coordinates: Literal[True],
+    require_datetime: bool = ...,
+) -> tuple[nw.DataFrame, str | None, str, str, str | None]: ...
 
 
 def _detect_trajectory_columns(
@@ -547,43 +653,48 @@ def _detect_trajectory_columns(
     *,
     cast_float_coordinates: bool = False,
     require_datetime: bool = True,
-) -> Any:
-    """Auto-detect trajectory column names from a Narwhals DataFrame.
+) -> tuple[str | None, str, str, str | None] | tuple[nw.DataFrame, str | None, str, str, str | None]:
+    """Resolve the datetime, latitude, longitude and user column names of a trajectory.
 
-    Accepts explicit overrides for any column; auto-detects the rest from the
-    authoritative candidate lists defined in this module.
+    1. Keep every name passed explicitly.
+    2. Pick the others from the candidate lists in `fastmob.constants`.
+    3. Raise if latitude or longitude is missing, or datetime when ``require_datetime``.
+    4. With ``cast_float_coordinates``, cast the coordinates to ``Float64`` and rechunk the columns kernels read.
 
     Parameters
     ----------
-    nw_df:
-        A Narwhals DataFrame (already wrapped via ``nw.from_native``).
-    datetime_col:
-        Explicit datetime column name; auto-detected when None.
-    lat_col:
-        Explicit latitude column name; auto-detected when None.
-    lng_col:
-        Explicit longitude column name; auto-detected when None.
-    uid_col:
-        Explicit user-ID column name; auto-detected when None. When no
-        user-ID column is found the whole frame is treated as one user.
-    cast_float_coordinates:
-        When True, cast latitude and longitude columns to Float64 and return
-        the possibly updated DataFrame before the column names.
-    require_datetime:
-        When False, datetime is resolved when present but is not required.
+    nw_df : narwhals.DataFrame
+        Trajectory dataframe.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None. A frame without one is a single user.
+    cast_float_coordinates : bool, optional
+        Whether to cast the coordinates and return the dataframe along with the names.
+    require_datetime : bool, optional
+        When False, a missing datetime column is not an error.
 
     Returns
     -------
-    tuple
-        By default, ``(datetime_col, lat_col, lng_col, uid_col)`` where
-        ``uid_col`` may be None if no user-ID column exists. With
-        ``cast_float_coordinates=True``, returns
-        ``(nw_df, datetime_col, lat_col, lng_col, uid_col)``.
+    df : narwhals.DataFrame
+        The cast dataframe. Only returned with ``cast_float_coordinates=True``.
+    datetime_col : str or None
+        Datetime column; None only with ``require_datetime=False``.
+    lat_col : str
+        Latitude column.
+    lng_col : str
+        Longitude column.
+    uid_col : str or None
+        User-ID column, or None.
 
     Raises
     ------
     ValueError
-        When a required column (datetime, lat, or lng) cannot be found.
+        When a required column cannot be found.
 
     Examples
     --------
@@ -632,7 +743,7 @@ def _detect_trajectory_columns(
                 nw.col(lat_col).cast(nw.Float64),
                 nw.col(lng_col).cast(nw.Float64),
             )
-        # Returning the frame means a kernel is about to read these columns.
+        # A caller asking for the cast frame is about to hand these columns to a kernel.
         nw_df = _rechunk_kernel_columns(nw_df, (lat_col, lng_col, uid_col))
         return nw_df, datetime_col, lat_col, lng_col, uid_col
 
@@ -640,7 +751,7 @@ def _detect_trajectory_columns(
 
 
 def _prepare_trajectory(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
@@ -725,13 +836,32 @@ def _prepare_trajectory(
 
 
 def _value_offsets_from_index_ranges(
-    index_starts: Any,
-    index_ends: Any,
+    index_starts: ColumnLike,
+    index_ends: ColumnLike,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Convert row-index ranges to value-array offsets for non-ordered results.
+    """Turn per-user row ranges into per-user slices of a flat array with one value per consecutive pair of rows.
 
-    For a group of n rows, the kernel produces n-1 jump values.  This converts
-    the per-user row-index spans into half-open slices into the flat output array.
+    A user with ``n`` rows has ``n - 1`` values (jumps, waiting times), and a user with one row or none has zero.
+
+    Parameters
+    ----------
+    index_starts : ColumnLike
+        First row of each user's range.
+    index_ends : ColumnLike
+        Exclusive end row of each user's range.
+
+    Returns
+    -------
+    value_starts : numpy.ndarray
+        ``uint64`` start of each user's slice.
+    value_ends : numpy.ndarray
+        ``uint64`` exclusive end of each user's slice.
+
+    Examples
+    --------
+    >>> starts, ends = _value_offsets_from_index_ranges([0, 3, 4], [3, 4, 6])
+    >>> starts.tolist(), ends.tolist()
+    ([0, 2, 2], [2, 2, 3])
     """
     starts = np.asarray(index_starts, dtype=np.uint64)
     ends = np.asarray(index_ends, dtype=np.uint64)
@@ -742,22 +872,44 @@ def _value_offsets_from_index_ranges(
 
 
 def _grouped_arrow_values(
-    starts: Any,
-    ends: Any,
-    values: Any,
+    starts: ColumnLike,
+    ends: ColumnLike,
+    values: ColumnLike,
     *,
     value_offsets: bool = False,
-) -> Any:
-    """Group a flat Arrow values array into a ``pa.ListArray`` of per-user sub-arrays."""
-    import pyarrow as pa
+) -> pa.ListArray:
+    """Group a flat values array into one list per user.
 
+    1. Unless ``value_offsets``, convert row ranges to value slices with `_value_offsets_from_index_ranges`.
+    2. Build the list array over ``values`` without copying them.
+
+    Parameters
+    ----------
+    starts : ColumnLike
+        Start of each user's range. With ``value_offsets``, each must equal the previous user's end.
+    ends : ColumnLike
+        Exclusive end of each user's range.
+    values : ColumnLike
+        The values of all users, one after another.
+    value_offsets : bool, optional
+        True when ``starts``/``ends`` already index ``values``; False when they are row ranges of the trajectory.
+
+    Returns
+    -------
+    pyarrow.ListArray
+        One list of values per user.
+
+    Examples
+    --------
+    >>> _grouped_arrow_values([0, 3], [3, 5], [1.0, 2.0, 3.0]).to_pylist()
+    [[1.0, 2.0], [3.0]]
+    """
     if value_offsets:
         starts = np.asarray(starts, dtype=np.uint64)
         ends = np.asarray(ends, dtype=np.uint64)
     else:
         starts, ends = _value_offsets_from_index_ranges(starts, ends)
-    # PyArrow's ListArray constructor accepts int64 offsets; semantic row and
-    # value offsets remain UInt64 throughout this path.
+    # PyArrow's ListArray constructor takes int64 offsets; row and value offsets are otherwise UInt64.
     offsets = np.empty(len(starts) + 1, dtype=np.int64)
     offsets[:-1] = starts
     offsets[-1] = ends[-1] if len(ends) else 0

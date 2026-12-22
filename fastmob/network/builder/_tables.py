@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple
+from typing import Literal, NamedTuple, TypedDict
 
 import pyarrow as pa
+
+# The directions a segment piece can be travelled, seen from its first connector.
+_Direction = Literal["both", "forward", "backward"]
 
 _NODES_SCHEMA = pa.schema(
     [
@@ -29,6 +32,23 @@ _EDGES_SCHEMA = pa.schema(
 
 # A piece with no measurable length still gets this many metres, so that it has a travel time.
 _MIN_LENGTH_M = 0.1
+
+
+class _Piece(TypedDict):
+    """One row of `_fetch_pieces`: the part of a segment between two consecutive connectors."""
+
+    segment_id: str
+    name: str | None
+    segment_class: str
+    from_connector: str
+    from_at: float
+    to_connector: str
+    to_at: float
+    from_lat: float
+    from_lng: float
+    to_lat: float
+    to_lng: float
+    length_m: float | None
 
 
 class _Edge(NamedTuple):
@@ -66,7 +86,7 @@ class _GraphTables:
         self.node_coords: dict[str, tuple[float, float]] = {}
         self.edges: list[_Edge] = []
 
-    def add_piece(self, row: dict[str, Any], speed_kmh: float, speed_mps: float, direction: str) -> None:
+    def add_piece(self, row: _Piece, speed_kmh: float, speed_mps: float, direction: _Direction) -> None:
         """Add one segment piece as one or two directed edges.
 
         1. Take the length measured along the segment, or a tiny one when there is none.
@@ -75,7 +95,7 @@ class _GraphTables:
 
         Parameters
         ----------
-        row : dict
+        row : _Piece
             One row of `_fetch_pieces`.
         speed_kmh : float
             Speed stored on the edge.

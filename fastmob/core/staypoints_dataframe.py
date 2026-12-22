@@ -1,10 +1,9 @@
 """Staypoints — validated, chronologically-bounded stop-location dataframe.
 
 The second level of the Positionfixes -> Staypoints -> Triplegs -> Trips ->
-Tours hierarchy (see `fastmob/core/positionfixes_dataframe.py`). Built via
-`Positionfixes.generate_staypoints()`, which wraps the existing
-`fastmob.preprocessing.stay_locations` Rust-backed detector -- no new Rust
-kernel is needed for this level.
+Tours hierarchy (see `Positionfixes`). Built by
+`Positionfixes.generate_staypoints`, which wraps the
+`fastmob.preprocessing.stay_locations` detector.
 """
 
 from __future__ import annotations
@@ -12,7 +11,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
+import pyarrow as pa
 
+from fastmob._core import h3_to_latlng_arrow, latlng_to_h3_arrow
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
 from fastmob.utils._common import _as_arrow, _detect_required_column, _pick_existing_column
 
@@ -20,6 +21,8 @@ from ._hierarchy_common import _detect_interval_columns
 from .base import BaseDataFrame
 
 if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
     from .locations_dataframe import Locations
 
 
@@ -31,15 +34,17 @@ class Staypoints(BaseDataFrame):
     df : dataframe
         Source data; any Narwhals-compatible eager backend.
     uid_col : str, optional
-        Explicit column name overrides; auto-detected when None.
+        User-ID column; auto-detected when None.
     lat_col : str, optional
-        Explicit column name overrides; auto-detected when None.
+        Latitude column; auto-detected when None.
     lng_col : str, optional
-        Explicit column name overrides; auto-detected when None.
+        Longitude column; auto-detected when None.
     started_at_col : str, optional
-        Explicit column name overrides; auto-detected when None.
+        Arrival-time column; auto-detected when None.
     finished_at_col : str, optional
-        Explicit column name overrides; auto-detected when None.
+        Leaving-time column; auto-detected when None.
+    parameters : dict, optional
+        Stop-detection settings that produced the table, reused by `Positionfixes.generate_triplegs`.
     validate : bool, optional
         When True (default), check that required columns are present and
         that ``finished_at >= started_at`` for every row.
@@ -47,15 +52,15 @@ class Staypoints(BaseDataFrame):
 
     def __init__(
         self,
-        df: Any,
+        df: IntoDataFrame,
         uid_col: str | None = None,
         lat_col: str | None = None,
         lng_col: str | None = None,
         started_at_col: str | None = None,
         finished_at_col: str | None = None,
-        parameters: dict | None = None,
+        parameters: dict[str, Any] | None = None,
         validate: bool = True,
-    ):
+    ) -> None:
         super().__init__(df)
         nw_df = nw.from_native(df, eager_only=True)
         columns = nw_df.columns
@@ -79,7 +84,7 @@ class Staypoints(BaseDataFrame):
             self.validate(nw_df, started_at_col, finished_at_col)
 
     @classmethod
-    def coerce(cls, value: Any | Staypoints, **column_overrides: Any) -> Staypoints:
+    def coerce(cls, value: IntoDataFrame | Staypoints, **column_overrides: Any) -> Staypoints:
         """Return a validated Staypoints wrapper for ``value``.
 
         Existing instances are returned unchanged. Raw dataframe-like inputs
@@ -105,7 +110,8 @@ class Staypoints(BaseDataFrame):
         >>> from fastmob import Staypoints
         >>> raw = pd.DataFrame({"started_at": [pd.Timestamp("2024-01-01")],
         ...                     "finished_at": [pd.Timestamp("2024-01-01 01:00")]})
-        >>> Staypoints.coerce(raw)
+        >>> Staypoints.coerce(raw).started_at_col
+        'started_at'
         """
         if isinstance(value, cls):
             if column_overrides:
@@ -114,7 +120,7 @@ class Staypoints(BaseDataFrame):
         return cls(value, **column_overrides)
 
     @staticmethod
-    def validate(df: Any, started_at_col: str, finished_at_col: str | None = None) -> None:
+    def validate(df: IntoDataFrame | nw.DataFrame, started_at_col: str, finished_at_col: str | None = None) -> None:
         """Check required interval columns and chronological ordering.
 
         Parameters
@@ -154,7 +160,7 @@ class Staypoints(BaseDataFrame):
 
     @staticmethod
     def resolve_dataframe(
-        staypoints: Any | Staypoints,
+        staypoints: IntoDataFrame | Staypoints,
         user_id_col: str | None = None,
         timestamp_col: str | None = None,
         lat_col: str | None = None,
@@ -163,14 +169,39 @@ class Staypoints(BaseDataFrame):
     ) -> tuple[nw.DataFrame, str, str, str | None, str | None]:
         """Normalize staypoint input, resolve measure columns, and validate starts.
 
-        ``Staypoints`` metadata takes precedence over candidate detection. Raw
-        dataframe inputs stay supported for measures whose historical API did
-        not require an interval end column.
+        1. For a `Staypoints`, take the column names it holds as defaults.
+        2. Detect the remaining user, start-time and, with ``require_coordinates``, coordinate columns.
+        3. Check that the start-time column exists.
+
+        Raw dataframes need no end column, unlike the `Staypoints` constructor.
+
+        Parameters
+        ----------
+        staypoints : dataframe or Staypoints
+            Staypoints to read.
+        user_id_col : str, optional
+            User-ID column.
+        timestamp_col : str, optional
+            Start-time column.
+        lat_col : str, optional
+            Latitude column.
+        lng_col : str, optional
+            Longitude column.
+        require_coordinates : bool, optional
+            Whether the measure needs latitude and longitude.
 
         Returns
         -------
-        tuple
-            Normalized Narwhals frame and resolved user, time, and coordinate names.
+        df : narwhals.DataFrame
+            The staypoints.
+        user_id_col : str
+            User-ID column.
+        timestamp_col : str
+            Start-time column.
+        lat_col : str or None
+            Latitude column.
+        lng_col : str or None
+            Longitude column.
 
         Examples
         --------
@@ -224,6 +255,10 @@ class Staypoints(BaseDataFrame):
     ) -> tuple[Locations, Staypoints]:
         """Cluster each user's staypoints into recurring locations.
 
+        1. Cluster the coordinates with `fastmob.preprocessing.cluster` (adjacent H3 cells, per user).
+        2. Store the cluster number as ``location_id``, null for noise.
+        3. Describe each location by the mean coordinates and count of its staypoints.
+
         Parameters
         ----------
         epsilon_km : float, optional
@@ -232,6 +267,7 @@ class Staypoints(BaseDataFrame):
         min_samples : int, optional
             Minimum staypoints in an H3 cell for it to be active. Default
             ``1``.
+
         Returns
         -------
         tuple[Locations, Staypoints]
@@ -268,15 +304,7 @@ class Staypoints(BaseDataFrame):
             nw.len().alias("n_staypoints"),
         )
 
-        staypoints_with_location = Staypoints(
-            nwc.to_native(),
-            uid_col=self.uid_col,
-            lat_col=self.lat_col,
-            lng_col=self.lng_col,
-            started_at_col=self.started_at_col,
-            finished_at_col=self.finished_at_col,
-            parameters=self.parameters,
-        )
+        staypoints_with_location = self._with_frame(nwc.to_native())
         locations = Locations(locations_df.to_native(), uid_col=self.uid_col, scope="user", scheme="cluster")
         return locations, staypoints_with_location
 
@@ -302,10 +330,6 @@ class Staypoints(BaseDataFrame):
         """
         if isinstance(h3_resolution, bool) or not isinstance(h3_resolution, int) or not 0 <= h3_resolution <= 15:
             raise ValueError("h3_resolution must be an integer between 0 and 15")
-        import pyarrow as pa
-
-        from fastmob._core import h3_to_latlng_arrow, latlng_to_h3_arrow
-
         from .locations_dataframe import Locations
 
         nwc = nw.from_native(self.df, eager_only=True)
@@ -333,15 +357,7 @@ class Staypoints(BaseDataFrame):
         )
         assigned = assigned.drop("__center_lat__", "__center_lng__")
         locations = Locations(locations_df.to_native(), scope="global", scheme="h3")
-        return locations, Staypoints(
-            assigned.to_native(),
-            uid_col=self.uid_col,
-            lat_col=self.lat_col,
-            lng_col=self.lng_col,
-            started_at_col=self.started_at_col,
-            finished_at_col=self.finished_at_col,
-            parameters=self.parameters,
-        )
+        return locations, self._with_frame(assigned.to_native())
 
     def associate_global_locations(self, locations: Locations, location_id_col: str = "location_id") -> Staypoints:
         """Validate preassigned exact global IDs against a location catalogue.
@@ -373,19 +389,19 @@ class Staypoints(BaseDataFrame):
         if location_id_col not in df.columns:
             raise ValueError(f"Staypoints is missing global location-ID column {location_id_col!r}")
         known = set(nw.from_native(locations.df, eager_only=True).get_column(locations.location_id_col).to_list())
-        # `.unique()` before `.to_list()`: without it, every row (not just
-        # every distinct location) gets boxed into a Python object before
-        # the set is built -- at 100M rows with a catalogue of tens of
-        # thousands of locations, that's ~10s of pure-Python overhead to
-        # validate membership for a column that's ~99.97% duplicates.
+        # `.unique()` first: boxing every row into a Python object costs ~10 s at 100M rows of mostly repeated ids.
         assigned = set(df.get_column(location_id_col).drop_nulls().unique().to_list())
         unknown = assigned - known
         if unknown:
             raise ValueError("Staypoints contains location IDs absent from the global Locations catalogue")
         if location_id_col != "location_id":
             df = df.rename({location_id_col: "location_id"})
+        return self._with_frame(df.to_native())
+
+    def _with_frame(self, df: IntoDataFrame) -> Staypoints:
+        """Return a `Staypoints` over ``df`` with this object's column names and parameters."""
         return Staypoints(
-            df.to_native(),
+            df,
             uid_col=self.uid_col,
             lat_col=self.lat_col,
             lng_col=self.lng_col,
@@ -394,7 +410,7 @@ class Staypoints(BaseDataFrame):
             parameters=self.parameters,
         )
 
-    def build_stvd(self, locations: Locations, **kwargs: Any) -> Any:
+    def build_stvd(self, locations: Locations, **kwargs: Any) -> IntoDataFrame:
         """Aggregate these staypoints against a global Locations catalogue into an STVD frame.
 
         See `fastmob.measures.collective.build_stvd`.
@@ -419,10 +435,15 @@ class Staypoints(BaseDataFrame):
 
         return _build_stvd(self, locations, **kwargs)
 
-    def interest_network(self, locations: Locations) -> Any:
+    def interest_network(self, locations: Locations) -> IntoDataFrame:
         """Return the collective interest network over global ``locations``.
 
         See `fastmob.measures.collective.interest_network`.
+
+        Parameters
+        ----------
+        locations : Locations
+            Global location catalogue.
 
         Returns
         -------
@@ -437,10 +458,7 @@ class Staypoints(BaseDataFrame):
 
         return interest_network(self, locations)
 
-    def generate_daily_motifs(
-        self,
-        locations: Locations,
-    ) -> Any:
+    def generate_daily_motifs(self, locations: Locations) -> IntoDataFrame:
         """Compute one home-anchored mobility motif per user and day.
 
         See `fastmob.measures.individual.motifs.daily_motifs_from_staypoints`.
@@ -449,6 +467,7 @@ class Staypoints(BaseDataFrame):
         ----------
         locations : Locations
             Global catalogue with home-location labels available to the motif method.
+
         Returns
         -------
         DataFrame

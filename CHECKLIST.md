@@ -32,6 +32,8 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/io/file.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/__init__.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/collective/__init__.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/collective/_location_entropy.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/collective/_visit_rows.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/collective/homes_per_location.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/collective/interest_network.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/collective/mean_square_displacement.py` |   |   |   |   |   |   |   |
@@ -65,6 +67,7 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/measures/fitting/visitation_law.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/fitting/xmin_selection.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/__init__.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/measures/individual/_shared.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/activity.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/distance_straight_line.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/diversity.py` |   |   |   |   |   |   |   |
@@ -92,6 +95,8 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/measures/individual/waiting_times.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/measures/individual/work_location.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/models/__init__.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/models/_outputs.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/models/_social.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/models/_validation.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/models/epr.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/models/geosim.py` |   |   |   |   |   |   |   |
@@ -330,4 +335,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/324 files fully audited.
+Progress: 0/329 files fully audited.

@@ -1,22 +1,17 @@
-"""Simple (non-deep-learning) next-location prediction.
+"""Next-location prediction with a Markov chain over each user's own sequence of location ids.
 
-`NextLocationPredictor` is an order-k Markov chain fit directly over a
-user's own location-id *sequence*, used to *predict* the next entry in that
-sequence. Deliberately kept separate from `markov_diary_generator.py`'s
-`MarkovDiaryGenerator`, a fixed-48-state hour-of-day x home/away chain that
-*generates* synthetic mobility diaries -- a different concept despite both
-being "Markov chains over mobility."
+`NextLocationPredictor` is an order-k chain with backoff to lower orders on an unseen context; order 0 is the
+most-frequent-location baseline. It is a port of HuMobi's ``MarkovChain`` and ``TopLoc`` predictors.
 
-Ported from HuMobi's `predictors.markov.MarkovChain` (order-k transition
-counts with backoff to lower orders on an unseen context) and
-`predictors.wrapper.TopLoc` (the order-0, most-frequent-location baseline,
-which `NextLocationPredictor(order=0)` gets "for free" as the order-0
-table).
+It predicts the next entry of a location sequence; `MarkovDiaryGenerator` (another Markov chain, over hour of
+day and home/away) instead generates synthetic diaries. The counting and the predictions run in Rust
+(``fastmob-core/src/models/next_location.rs``).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Hashable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
@@ -28,55 +23,74 @@ from fastmob.constants import LOCATION_CANDIDATES, UID_CANDIDATES
 from fastmob.utils._common import _factorize_arrow_values, _pick_existing_column, _timestamp_arrow
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.base import BaseDataFrame
+
 
 def _batched_tail_contexts(
-    codes_array: pa.Array, indices: pa.Array, ends: pa.Array, order: int
+    codes: pa.Array, indices: pa.Array, ends: pa.Array, order: int
 ) -> tuple[pa.Array, pa.Array, pa.Array]:
-    """Vectorized equivalent of ``[seq[-order:] for seq in per_user_sequences]``.
+    """Take the last ``order`` location codes of every user, the context of a prediction.
 
-    Extracts every user's trailing ``order`` location codes directly from
-    the flat ``(codes_array, indices, ends)`` triple `NextLocationPredictor.fit`
-    already builds, without ever materializing a full per-user Python list.
-    The whole computation is `numpy` array arithmetic plus a single batched
-    `pyarrow.compute.take`, so its cost is ``O(n_users * order)`` rather
-    than ``O(total_rows)`` -- unlike building the full per-user sequence
-    dict (see `NextLocationPredictor._sequences`), which used to be done
-    eagerly in `fit()` purely to serve this one small-context need.
+    1. Find where each user's tail starts inside ``indices``.
+    2. List the positions of all tails in one array.
+    3. Gather the codes at those positions with `pc.take`.
+
+    This works on the flat arrays, so it costs ``O(users * order)`` and never builds the per-user sequences.
+
+    Parameters
+    ----------
+    codes : pyarrow.Array
+        Location code of each row.
+    indices : pyarrow.Array
+        Row numbers, grouped by user and ordered by time within each user.
+    ends : pyarrow.Array
+        End of each user's run inside ``indices``.
+    order : int
+        Most codes to take per user.
+
+    Returns
+    -------
+    context_codes : pyarrow.Array
+        The tails, one user after another.
+    context_starts : pyarrow.Array
+        ``uint64`` start of each user's tail in ``context_codes``.
+    context_ends : pyarrow.Array
+        ``uint64`` end of each user's tail.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> codes = pa.array([0, 1, 2, 3], pa.uint32())
+    >>> context, starts, ends = _batched_tail_contexts(codes, pa.array([0, 1, 2, 3]), pa.array([3, 4]), order=2)
+    >>> context.to_pylist(), starts.to_pylist(), ends.to_pylist()
+    ([1, 2, 3], [0, 2], [2, 3])
     """
-    ends_np = np.asarray(ends.to_numpy(zero_copy_only=False), dtype=np.int64)
-    n_users = len(ends_np)
-    starts_np = np.empty(n_users, dtype=np.int64)
+    user_ends = np.asarray(ends.to_numpy(zero_copy_only=False), dtype=np.int64)
+    n_users = len(user_ends)
+    user_starts = np.empty(n_users, dtype=np.int64)
     if n_users:
-        starts_np[0] = 0
-        starts_np[1:] = ends_np[:-1]
+        user_starts[0] = 0
+        user_starts[1:] = user_ends[:-1]
 
-    ctx_starts = np.maximum(starts_np, ends_np - order) if order > 0 else ends_np.copy()
-    ctx_lengths = ends_np - ctx_starts
+    tail_starts = np.maximum(user_starts, user_ends - order) if order > 0 else user_ends.copy()
+    tail_lengths = user_ends - tail_starts
 
-    context_ends_cum = np.cumsum(ctx_lengths)
-    context_starts_cum = context_ends_cum - ctx_lengths
-    total = int(ctx_lengths.sum())
+    context_ends = np.cumsum(tail_lengths)
+    context_starts = context_ends - tail_lengths
+    total = int(tail_lengths.sum())
 
     if total == 0:
         context_codes = pa.array([], type=pa.uint32())
     else:
-        within_offset = np.arange(total, dtype=np.int64) - np.repeat(context_starts_cum, ctx_lengths)
-        flat_positions = np.repeat(ctx_starts, ctx_lengths) + within_offset
-        # Gather via pc.take (Arrow-native, O(total) in the *small* context
-        # size) rather than `indices.to_numpy()`, which would materialize
-        # the full O(total_rows)-sized `indices` array on every call --
-        # exactly the eager-materialization cost this function exists to
-        # avoid (see docstring). `indices`/`codes_array` stay Arrow arrays
-        # throughout; only the tiny gathered result ever touches Python.
-        flat_positions_arr = pa.array(flat_positions, type=pa.uint64())
-        context_row_indices = pc.take(indices, flat_positions_arr)
-        context_codes = pc.take(codes_array, context_row_indices)
+        offset_in_tail = np.arange(total, dtype=np.int64) - np.repeat(context_starts, tail_lengths)
+        positions = pa.array(np.repeat(tail_starts, tail_lengths) + offset_in_tail, type=pa.uint64())
+        # `take` on the Arrow arrays: converting `indices` to NumPy would copy every row for a few values.
+        context_codes = pc.take(codes, pc.take(indices, positions))
 
-    return (
-        context_codes,
-        pa.array(context_starts_cum, type=pa.uint64()),
-        pa.array(context_ends_cum, type=pa.uint64()),
-    )
+    return context_codes, pa.array(context_starts, type=pa.uint64()), pa.array(context_ends, type=pa.uint64())
 
 
 class NextLocationPredictor:
@@ -107,7 +121,7 @@ class NextLocationPredictor:
     ['A']
     """
 
-    def __init__(self, order: int = 1, backoff: bool = True):
+    def __init__(self, order: int = 1, backoff: bool = True) -> None:
         if order < 0:
             raise ValueError("order must be >= 0")
         self.order = order
@@ -116,12 +130,17 @@ class NextLocationPredictor:
 
     def fit(
         self,
-        traj: Any,
+        traj: IntoDataFrame | BaseDataFrame,
         location_col: str | None = None,
         uid_col: str | None = None,
         started_at_col: str | None = None,
     ) -> NextLocationPredictor:
         """Fit one Markov model per user from each user's location-id sequence.
+
+        1. Resolve the columns, taking the defaults of a `Staypoints` input, and drop rows without a location.
+        2. Turn location ids into integer codes.
+        3. Group the rows by user, ordered by ``started_at_col`` when there is one.
+        4. Count the transitions of every user in Rust (``NextLocationModels``).
 
         Parameters
         ----------
@@ -144,6 +163,11 @@ class NextLocationPredictor:
         -------
         NextLocationPredictor
             ``self``, fitted.
+
+        Raises
+        ------
+        ValueError
+            If no location column is given or found.
         """
         native_df = traj.df if hasattr(traj, "df") else traj
         if location_col is None:
@@ -162,49 +186,39 @@ class NextLocationPredictor:
             uid_col = _pick_existing_column(df.columns, UID_CANDIDATES)
 
         df = df.filter(~nw.col(location_col).is_null())
-        codes_array, labels = _factorize_arrow_values(df.get_column(location_col), sort=False)
-        code_to_label = dict(enumerate(labels.to_pylist()))
+        codes, labels = _factorize_arrow_values(df.get_column(location_col), sort=False)
 
         if started_at_col is not None:
             timestamps = _timestamp_arrow(df, started_at_col)
             uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamps)
         else:
             uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, uid_col))
-            import pyarrow as pa
-
             indices = pa.array(range(len(df)), type=pa.uint64())
 
-        self._models = NextLocationModels(codes_array, indices, ends, self.order, self.backoff)
+        self._models = NextLocationModels(codes, indices, ends, self.order, self.backoff)
         self._uid_values = uid_values.to_pylist() if uid_values is not None else [None]
-        self._code_to_label = code_to_label
+        self._labels = labels.to_pylist()
         self._backend = df.implementation
-        self._codes_array = codes_array
+        self._codes = codes
         self._indices = indices
         self._ends = ends
-        self._sequences_cache: dict[Any, list[int]] | None = None
+        self._sequences_cache: dict[Hashable, list[int]] | None = None
         self.uid_col = uid_col
         self.location_col = location_col
         self._fitted = True
         return self
 
     @property
-    def _sequences(self) -> dict[Any, list[int]]:
-        """Full per-user location-code sequences, lazily materialized.
+    def _sequences(self) -> dict[Hashable, list[int]]:
+        """Each user's whole sequence of location codes, built on first use.
 
-        Only `evaluate` needs each user's *entire* history (to slice
-        progressively longer training windows across holdout steps);
-        `predict_proba` only needs each user's short context tail and
-        gets it from `_batched_tail_contexts` instead, without ever
-        touching this property. Building this dict eagerly in `fit`
-        used to dominate its wall time -- one `pyarrow.compute.take(...).
-        to_pylist()` call per user, proportional to total row count -- for
-        the common case where `evaluate()` is never called.
+        Only `evaluate` needs it; building it in `fit` would cost more than the rest of the fit.
         """
         if self._sequences_cache is None:
             end_values = self._ends.to_pylist()
             starts = [0, *end_values[:-1]]
             self._sequences_cache = {
-                uid: pc.take(self._codes_array, self._indices.slice(start, end - start)).to_pylist()
+                uid: pc.take(self._codes, self._indices.slice(start, end - start)).to_pylist()
                 for uid, start, end in zip(self._uid_values, starts, end_values, strict=True)
             }
         return self._sequences_cache
@@ -213,8 +227,12 @@ class NextLocationPredictor:
         if not self._fitted:
             raise RuntimeError("call fit() before predict()/predict_proba()/evaluate()")
 
-    def predict_proba(self, top_k: int = 1) -> Any:
+    def predict_proba(self, top_k: int = 1) -> IntoDataFrame:
         """Predict each fitted user's next location(s) from their own training history's tail.
+
+        1. Take the last ``order`` locations of every user.
+        2. Look them up in the models in Rust, backing off to shorter contexts when allowed.
+        3. Replace the codes by location ids, one row per candidate.
 
         Parameters
         ----------
@@ -225,46 +243,52 @@ class NextLocationPredictor:
         -------
         DataFrame
             One row per ``(uid, rank)``: columns ``[uid_col, "rank",
-            location_col, "probability"]``, ``rank`` starting at 1, in the
-            same backend `fit` was given. A user with fewer than
+            location_col, "probability"]`` (no ``uid_col`` when the input had none), ``rank`` starting at 1,
+            in the same backend `fit` was given. A user with fewer than
             ``top_k`` observed candidates contributes fewer rows.
         """
         self._require_fitted()
         context_codes, context_starts, context_ends = _batched_tail_contexts(
-            self._codes_array, self._indices, self._ends, self.order
+            self._codes, self._indices, self._ends, self.order
         )
 
-        pred_codes, pred_probs, out_starts, out_ends = self._models.predict_batch(
+        codes, probabilities, starts, ends = self._models.predict_batch(
             context_codes, context_starts, context_ends, top_k
         )
 
-        out_uid: list[Any] = []
+        out_uid: list[Hashable] = []
         out_rank: list[int] = []
-        out_label: list[Any] = []
-        out_prob: list[float] = []
-        pred_code_values = pred_codes.to_pylist()
-        pred_prob_values = pred_probs.to_pylist()
-        output_starts = out_starts.to_pylist()
-        output_ends = out_ends.to_pylist()
+        out_label: list[Hashable] = []
+        out_probability: list[float] = []
+        code_values = codes.to_pylist()
+        probability_values = probabilities.to_pylist()
+        start_values = starts.to_pylist()
+        end_values = ends.to_pylist()
         for i, uid in enumerate(self._uid_values):
-            start, end = output_starts[i], output_ends[i]
-            for rank, (code, prob) in enumerate(zip(pred_code_values[start:end], pred_prob_values[start:end]), start=1):
+            start, end = start_values[i], end_values[i]
+            ranked = zip(code_values[start:end], probability_values[start:end])
+            for rank, (code, probability) in enumerate(ranked, start=1):
                 out_rank.append(rank)
-                out_label.append(self._code_to_label[code])
-                out_prob.append(float(prob))
+                out_label.append(self._labels[code])
+                out_probability.append(float(probability))
                 if self.uid_col is not None:
                     out_uid.append(uid)
 
-        result_dict: dict[str, list] = {}
+        result: dict[str, list] = {}
         if self.uid_col is not None:
-            result_dict[self.uid_col] = out_uid
-        result_dict["rank"] = out_rank
-        result_dict[self.location_col] = out_label
-        result_dict["probability"] = out_prob
-        return nw.from_dict(result_dict, backend=self._backend).to_native()
+            result[self.uid_col] = out_uid
+        result["rank"] = out_rank
+        result[self.location_col] = out_label
+        result["probability"] = out_probability
+        return nw.from_dict(result, backend=self._backend).to_native()
 
-    def predict(self, top_k: int = 1) -> Any:
+    def predict(self, top_k: int = 1) -> IntoDataFrame:
         """Predict each fitted user's single most likely next location.
+
+        Parameters
+        ----------
+        top_k : int, optional
+            Has no effect on the result, which holds the top candidate only. Default ``1``.
 
         Returns
         -------
@@ -275,25 +299,21 @@ class NextLocationPredictor:
             candidates/probabilities).
         """
         proba = nw.from_native(self.predict_proba(top_k=max(top_k, 1)), eager_only=True)
-        top1 = proba.filter(nw.col("rank") == 1).drop("rank", "probability")
-        return top1.to_native()
+        return proba.filter(nw.col("rank") == 1).drop("rank", "probability").to_native()
 
     def evaluate(self, top_k: int = 1, n_holdout: int = 1) -> float:
         """Holdout-last-``n_holdout`` accuracy over the data given to `fit`.
 
         For each user with more than ``n_holdout`` observations, walks
-        forward through the held-out tail one step at a time: at each step,
+        forward through the held-out tail one step at a time (`_count_hits`): at each step,
         fits a model on every prior observation (train portion plus any
-        already-revealed holdout steps -- never the true value being
+        already-revealed holdout steps, never the true value being
         predicted) and checks whether the true next location is among the
         top-``top_k`` predictions. Accuracy is averaged over every
         (user, step) pair across every user and step.
 
-        This evaluates directly against `fit`'s own input rather than
-        a separate held-out dataframe, since fastmob's `Staypoints`/
-        `Locations` pipeline already produces one canonical per-user
-        location sequence -- there is no second, independently-loaded test
-        sequence to compare against in the common case.
+        It evaluates against `fit`'s own input rather than a separate held-out dataframe, since one location
+        sequence per user is what the `Staypoints`/`Locations` pipeline produces.
 
         Parameters
         ----------
@@ -310,6 +330,13 @@ class NextLocationPredictor:
             Fraction of (user, holdout step) pairs where the true next
             location was among the top-``top_k`` predictions. ``NaN`` if no
             user has enough observations to evaluate.
+
+        Raises
+        ------
+        RuntimeError
+            If `fit` has not been called.
+        ValueError
+            If ``n_holdout`` is less than 1.
         """
         self._require_fitted()
         if n_holdout < 1:
@@ -318,56 +345,41 @@ class NextLocationPredictor:
         eligible = [uid for uid in self._uid_values if len(self._sequences[uid]) > n_holdout]
         if not eligible:
             return float("nan")
+        sequences = [self._sequences[uid] for uid in eligible]
+        hits = sum(self._count_hits(sequences, n_holdout - step, top_k) for step in range(n_holdout))
+        return hits / (len(eligible) * n_holdout)
 
-        correct = 0
-        total = 0
-        for step in range(n_holdout):
-            codes_flat: list[int] = []
-            ends: list[int] = []
-            context_flat: list[int] = []
-            context_starts: list[int] = []
-            context_ends: list[int] = []
-            truths: list[int] = []
-            cursor = 0
-            ctx_cursor = 0
-            for uid in eligible:
-                seq = self._sequences[uid]
-                train_end = len(seq) - n_holdout + step
-                train_seq = seq[:train_end]
-                codes_flat.extend(train_seq)
-                cursor += len(train_seq)
-                ends.append(cursor)
+    def _count_hits(self, sequences: list[list[int]], held_out: int, top_k: int) -> int:
+        """Predict the first of the last ``held_out`` entries of every sequence, and count the right ones.
 
-                ctx = train_seq[-self.order :] if self.order > 0 else []
-                context_starts.append(ctx_cursor)
-                context_flat.extend(ctx)
-                ctx_cursor += len(ctx)
-                context_ends.append(ctx_cursor)
+        1. Fit fresh models on everything before that entry.
+        2. Predict from the last ``order`` training codes.
 
-                truths.append(seq[train_end])
+        Parameters
+        ----------
+        sequences : list of list of int
+            Location codes per user, each longer than ``held_out``.
+        held_out : int
+            Entries still unrevealed at this step.
+        top_k : int
+            Candidates checked per user.
 
-            indices = pa.array(range(len(codes_flat)), type=pa.uint64())
-            models = NextLocationModels(
-                pa.array(codes_flat, type=pa.uint32()),
-                indices,
-                pa.array(ends, type=pa.uint64()),
-                self.order,
-                self.backoff,
-            )
-            pred_codes, _pred_probs, out_starts, out_ends = models.predict_batch(
-                pa.array(context_flat, type=pa.uint32()),
-                pa.array(context_starts, type=pa.uint64()),
-                pa.array(context_ends, type=pa.uint64()),
-                top_k,
-            )
+        Returns
+        -------
+        int
+            Number of users whose true next location is among the candidates.
+        """
+        train = [sequence[:-held_out] for sequence in sequences]
+        flat_codes = pa.array([code for sequence in train for code in sequence], type=pa.uint32())
+        indices = pa.array(range(len(flat_codes)), type=pa.uint64())
+        train_ends = pa.array(np.cumsum([len(sequence) for sequence in train]), type=pa.uint64())
+        models = NextLocationModels(flat_codes, indices, train_ends, self.order, self.backoff)
 
-            prediction_values = pred_codes.to_pylist()
-            output_starts = out_starts.to_pylist()
-            output_ends = out_ends.to_pylist()
-            for i in range(len(eligible)):
-                preds = prediction_values[output_starts[i] : output_ends[i]]
-                if truths[i] in preds:
-                    correct += 1
-                total += 1
-
-        return correct / total if total else float("nan")
+        codes, _probabilities, starts, ends = models.predict_batch(
+            *_batched_tail_contexts(flat_codes, indices, train_ends, self.order), top_k
+        )
+        code_values = codes.to_pylist()
+        return sum(
+            sequence[-held_out] in code_values[start:end]
+            for sequence, start, end in zip(sequences, starts.to_pylist(), ends.to_pylist())
+        )
