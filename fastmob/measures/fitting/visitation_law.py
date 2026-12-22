@@ -23,6 +23,7 @@ from fastmob.utils._common import (
     _arrow_series,
     _as_arrow,
     _detect_required_column,
+    _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
     _strip_time_zone,
@@ -299,12 +300,12 @@ def _prepare_visitation_law_data(
         lng_col=lng_col,
         require_coordinates=True,
     )
-    df = _strip_time_zone(df, timestamp_col)
+    df = _strip_time_zone(_drop_null_datetimes(df, timestamp_col), timestamp_col)
     if locations is None:
         placed = _h3_centered_staypoints(df, lat_col=lat_col, lng_col=lng_col, h3_resolution=h3_resolution)
     else:
         placed = _staypoints_at_locations(df, locations, lat_col, lng_col)
-    placed = placed.drop_nulls(subset=[user_id_col, timestamp_col, lat_col, lng_col])
+    placed = placed.drop_nulls(subset=[user_id_col, lat_col, lng_col])
     empty_columns = [user_id_col, *_DATA_COLUMNS]
     if len(placed) == 0:
         return _empty_like(df, empty_columns)

@@ -9,6 +9,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _hour_of_day,
     _with_datetime_column,
 )
@@ -92,6 +93,7 @@ def work_location(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
     hours = _hour_of_day(df, datetime_col)
     weekday = nw.col(datetime_col).dt.weekday()

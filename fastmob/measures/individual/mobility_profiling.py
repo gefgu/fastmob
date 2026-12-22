@@ -26,6 +26,7 @@ from fastmob.constants import (
 )
 from fastmob.utils._common import (
     _as_arrow,
+    _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
     _pick_existing_column,
@@ -529,6 +530,7 @@ def intermittance_and_degree_of_return(
     if datetime_col is None:
         datetime_col = _pick_existing_column(nw_df.columns, _TIMESTAMP_CANDIDATES)
 
+    nw_df = _drop_null_datetimes(nw_df, datetime_col)
     timestamp_col = datetime_col
     if use_trajectory:
         end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES)

@@ -15,6 +15,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _grouped_arrow_values,
     _is_arrow_backed,
     _timestamp_arrow,
@@ -104,6 +105,7 @@ def waiting_times(
         lng_col=lng_col,
         uid_col=uid_col,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
     timestamps_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
     uid_values, indices, ends = _build_user_ranges_auto(

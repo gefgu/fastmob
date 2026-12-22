@@ -15,13 +15,13 @@ from fastmob._core import (
     SegmentConfig,
     segment_trajectory_indexed,
     segment_trajectory_presorted,
-    timestamps_ms_all_valid,
 )
 from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _factorize_arrow_values,
     _timestamp_arrow,
     _uint32_series,
@@ -474,16 +474,15 @@ def _segment_dataframe(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
     timestamps = _timestamp_arrow(df, datetime_col)
-    if isinstance(timestamps, pa.TimestampArray) and timestamps.type.unit == "ms" and timestamps.null_count == 0:
+    if isinstance(timestamps, pa.TimestampArray) and timestamps.type.unit == "ms":
         # Arrow timestamps store epoch ticks in an Int64 buffer.
         times_ms = timestamps.view(pa.int64())
-        timestamps_valid = True
     else:
         times_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
-        timestamps_valid = timestamps_ms_all_valid(times_ms)
 
     bucket_ids = None
     if bucket_col is not None:
@@ -493,12 +492,11 @@ def _segment_dataframe(
         bucket_ids = _temporal_bucket_ids(df, datetime_col, temporal_unit)
 
     # Rows already in time order are read in place; otherwise each user's rows are ordered by time. The contiguous
-    # kernel also needs real timestamps (checked here), finite coordinates and grouped users (checked by
-    # `_build_user_ranges_auto`). Float uids stay on the indexed route because its factorizer treats -0.0 and 0.0
+    # kernel also needs finite coordinates and grouped users (checked by `_build_user_ranges_auto`). Float uids stay on the indexed route because its factorizer treats -0.0 and 0.0
     # as one user while a run scan sees two.
     uid_values = _uid_arrow(df, uid_col)
     ranges = None
-    if timestamps_valid and not (uid_col is not None and df.schema[uid_col].is_float()):
+    if not (uid_col is not None and df.schema[uid_col].is_float()):
         try:
             ranges = _build_user_ranges_auto(len(df), uid_values, timestamps, coordinates=(lats_data, lngs_data))
         except pa.ArrowNotImplementedError:

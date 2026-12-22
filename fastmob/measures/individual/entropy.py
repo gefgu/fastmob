@@ -8,7 +8,7 @@ from narwhals.typing import IntoDataFrame
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
 from fastmob._core import trajectory_predictability_batch as _trajectory_predictability_batch_rust
 from fastmob.constants import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _pick_existing_column
+from fastmob.utils._common import _drop_null_datetimes, _pick_existing_column
 
 from ._shared import _location_sequences, _visit_user_frame
 
@@ -61,6 +61,7 @@ def _ordered_visits(
     timestamp_col = timestamp_col or _pick_existing_column(df.columns, TIMESTAMP_CANDIDATES)
 
     if timestamp_col:
+        df = _drop_null_datetimes(df, timestamp_col)
         df = df.sort([user_id_col, timestamp_col] if user_id_col else timestamp_col)
     if location_id_col:
         df = df.filter(~nw.col(location_id_col).is_null())

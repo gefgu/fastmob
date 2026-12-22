@@ -16,7 +16,13 @@ from fastmob._core import (
     daily_activity_percentages,
 )
 from fastmob.constants import ACTIVITY_CANDIDATES, DAY_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _pick_existing_column, _with_datetime_column
+from fastmob.utils._common import (
+    _as_arrow,
+    _drop_null_datetimes,
+    _factorize_arrow_values,
+    _pick_existing_column,
+    _with_datetime_column,
+)
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 # Day names, lower-cased, that each `day_filter` value keeps.
@@ -322,6 +328,7 @@ def daily_activity_distribution(
     df = _select_visit_columns(
         nw_df, [start_time_col, activity_col, end_time_col], day_col=day_col, day_filter=day_filter
     )
+    df = _drop_null_datetimes(df, start_time_col)
     df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
     codes, labels = _factorize_arrow_values(df.get_column(activity_col), sort=True)
@@ -483,6 +490,7 @@ def activity_transition_matrix(
     df = _select_visit_columns(
         nw_df, [activity_col, user_id_col, timestamp_col], day_col=day_col, day_filter=day_filter
     )
+    df = _drop_null_datetimes(df, timestamp_col)
     df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
     sort_cols = [col for col in (user_id_col, timestamp_col) if col]

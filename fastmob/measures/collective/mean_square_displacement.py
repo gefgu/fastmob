@@ -10,6 +10,7 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
@@ -123,7 +124,7 @@ def mean_square_displacement(
         lng_col=lng_col,
         uid_col=uid_col,
     )
-    df = df.with_columns(
+    df = _drop_null_datetimes(df, datetime_col).with_columns(
         nw.col(lat_col).cast(nw.Float64),
         nw.col(lng_col).cast(nw.Float64),
     )

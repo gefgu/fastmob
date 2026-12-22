@@ -17,6 +17,7 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _factorize_arrow_values,
     _timestamp_arrow,
 )
@@ -226,6 +227,8 @@ def assess_risk(
         cast_float_coordinates=True,
         require_datetime=require_datetime,
     )
+    if require_datetime or time_precision is not None or attack == "sequence":
+        df = _drop_null_datetimes(df, datetime_col)
     location_ids = None
     if locations is not None:
         if locations.scope != "global":

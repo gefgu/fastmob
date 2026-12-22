@@ -20,7 +20,7 @@ import pyarrow.compute as pc
 
 from fastmob._core import NextLocationModels
 from fastmob.constants import LOCATION_CANDIDATES, UID_CANDIDATES
-from fastmob.utils._common import _factorize_arrow_values, _pick_existing_column, _timestamp_arrow
+from fastmob.utils._common import _drop_null_datetimes, _factorize_arrow_values, _pick_existing_column, _timestamp_arrow
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
 
 if TYPE_CHECKING:
@@ -198,7 +198,7 @@ class NextLocationPredictor:
         if uid_col is None:
             uid_col = _pick_existing_column(df.columns, UID_CANDIDATES)
 
-        df = df.filter(~nw.col(location_col).is_null())
+        df = _drop_null_datetimes(df, started_at_col).filter(~nw.col(location_col).is_null())
         codes, labels = _factorize_arrow_values(df.get_column(location_col), sort=False)
 
         if started_at_col is not None:

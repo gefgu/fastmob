@@ -8,6 +8,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _timestamp_arrow,
     _with_datetime_column,
 )
@@ -85,6 +86,7 @@ def recency_rank(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
 
     lats = _as_arrow(df.get_column(lat_col))

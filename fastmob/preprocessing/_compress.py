@@ -12,6 +12,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _indices_or_identity, _uid_arrow
@@ -117,6 +118,7 @@ def compress(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
 
     lats_data = _as_arrow(df.get_column(lat_col))

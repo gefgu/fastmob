@@ -25,6 +25,7 @@ import pyarrow.compute as pc
 from fastmob.core import Locations, Staypoints
 from fastmob.utils._common import (
     _as_arrow,
+    _drop_null_datetimes,
     _factorize_arrow_values,
     _with_datetime_column,
 )
@@ -237,9 +238,8 @@ def _prepare(staypoints: Staypoints, locations: Locations) -> _PreparedStaypoint
     if assigned.finished_at_col is None:
         raise ValueError("RECAST requires Staypoints with finished_at timestamps")
     uid_col, start_col, end_col = assigned.uid_col, assigned.started_at_col, assigned.finished_at_col
-    work = (
-        nw.from_native(assigned.df, eager_only=True).select([uid_col, "location_id", start_col, end_col]).drop_nulls()
-    )
+    work = nw.from_native(assigned.df, eager_only=True).select([uid_col, "location_id", start_col, end_col])
+    work = _drop_null_datetimes(work, start_col, end_col).drop_nulls()
     work = _with_datetime_column(work, start_col)
     work = _with_datetime_column(work, end_col)
     if len(work) == 0:

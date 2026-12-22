@@ -9,6 +9,9 @@ A measure usually goes through this module in the same order:
 
 from __future__ import annotations
 
+import os
+import sys
+import warnings
 from collections.abc import Iterable, Sequence
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
@@ -198,6 +201,67 @@ def _with_datetime_column(df: nw.DataFrame, column: str) -> nw.DataFrame:
         return df.with_columns(nw.col(column).cast(nw.Datetime).alias(column))
     except Exception:  # noqa: BLE001
         return df.with_columns(nw.col(column).str.to_datetime().alias(column))
+
+
+_PACKAGE_DIR = os.path.dirname(os.path.dirname(__file__)) + os.sep
+
+
+def _warn_user(message: str) -> None:
+    """Emit a ``UserWarning`` that points at the first caller outside fastmob."""
+    level = 2
+    frame = sys._getframe(1)
+    while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE_DIR):
+        frame = frame.f_back
+        level += 1
+    warnings.warn(message, UserWarning, stacklevel=level)
+
+
+def _drop_null_datetimes(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
+    """Drop the rows with a null datetime, and warn once with the number of rows dropped.
+
+    This is the one rule for null datetimes: every function that reads them calls this on its input, before it picks a
+    presorted or indexed kernel, so no backend or row order treats such a row differently.
+
+    1. Parse a column that does not have a datetime dtype, to find the values that only become null when parsed.
+    2. Return ``df`` unchanged when no column has a null, which on Polars and PyArrow only reads the null count.
+    3. Otherwise drop the rows that are null in any of the columns. The columns themselves are not converted.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Input of a public function.
+    *columns : str or None
+        Datetime columns a row needs. None and names that are not columns are ignored.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        The rows where every one of those columns holds a value.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd, warnings
+    >>> df = nw.from_native(pd.DataFrame({"datetime": ["2020-01-01", None]}), eager_only=True)
+    >>> with warnings.catch_warnings():
+    ...     warnings.simplefilter("ignore")
+    ...     len(_drop_null_datetimes(df, "datetime"))
+    1
+    """
+    missing = None
+    for column in dict.fromkeys(columns):
+        if column is None or column not in df.columns:
+            continue
+        series = df.get_column(column)
+        if not isinstance(series.dtype, (nw.Datetime, nw.Date)):
+            series = _with_datetime_column(df.select(column), column).get_column(column)
+        if series.null_count():
+            nulls = series.is_null()
+            missing = nulls if missing is None else missing | nulls
+    if missing is None:
+        return df
+    kept = df.filter(~missing)
+    _warn_user(f"Dropped {len(df) - len(kept)} row(s) with a null datetime.")
+    return kept
 
 
 def _strip_time_zone(df: nw.DataFrame, column: str) -> nw.DataFrame:
@@ -957,7 +1021,7 @@ def _prepare_trajectory(
     if sort:
         df = df.with_row_index(ROW_ORDER_COL)
     df = _with_datetime_column(df, datetime_col)
-    df = df.drop_nulls(subset=[datetime_col, lat_col, lng_col])
+    df = _drop_null_datetimes(df, datetime_col).drop_nulls(subset=[lat_col, lng_col])
     if sort:
         sort_cols = [uid_col, datetime_col, ROW_ORDER_COL] if uid_col else [datetime_col, ROW_ORDER_COL]
         df = df.sort(*sort_cols)

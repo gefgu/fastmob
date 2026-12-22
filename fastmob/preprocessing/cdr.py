@@ -14,7 +14,7 @@ from fastmob._core import cdr_trip_indices as _cdr_trip_indices
 from fastmob._core import cdr_visitation_stays as _cdr_visitation_stays
 from fastmob.constants import ROW_ORDER_COL
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import _empty_like, _require_columns, _with_datetime_column
+from fastmob.utils._common import _drop_null_datetimes, _empty_like, _require_columns, _with_datetime_column
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 if TYPE_CHECKING:
@@ -171,10 +171,11 @@ def cdr_to_visitation_df(
     df = nw.from_native(unwrap_native(trajectory_df), eager_only=True).with_row_index(ROW_ORDER_COL)
     _require_columns(df, [user_id_column, timestamp_column, venue_column, lat_column, lon_column])
 
+    df = _drop_null_datetimes(df, timestamp_column)
     df = (
         _with_datetime_column(df, timestamp_column)
         .select([user_id_column, timestamp_column, venue_column, lat_column, lon_column, ROW_ORDER_COL])
-        .drop_nulls(subset=[user_id_column, timestamp_column, venue_column, lat_column, lon_column])
+        .drop_nulls(subset=[user_id_column, venue_column, lat_column, lon_column])
         .sort(user_id_column, timestamp_column, ROW_ORDER_COL)
         .with_columns(
             nw.col(lat_column).cast(nw.Float64),
@@ -323,6 +324,7 @@ def cdr_to_trips_df(
         ],
     )
 
+    df = _drop_null_datetimes(df, "start_timestamp")
     df = _with_datetime_column(df, "start_timestamp")
     df = _with_datetime_column(df, "end_timestamp")
     df = df.sort(user_id_column, "start_timestamp", ROW_ORDER_COL).drop(ROW_ORDER_COL)

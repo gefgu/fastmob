@@ -23,6 +23,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -146,6 +147,7 @@ def smooth(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))

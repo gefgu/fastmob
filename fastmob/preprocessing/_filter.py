@@ -22,6 +22,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _narwhals_safe_value,
     _timestamp_arrow,
     _with_datetime_column,
@@ -132,6 +133,7 @@ def _filter_speed(
         lng_col=lng_col,
         uid_col=uid_col,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
     config = FilterConfig(
         max_speed_kmh=max_speed_kmh,
@@ -324,6 +326,7 @@ def filter(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
     return _filter_rows(
         df,

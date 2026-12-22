@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, TypeVar, overload
 import narwhals as nw
 
 from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
+from fastmob.utils._common import _drop_null_datetimes
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -212,6 +213,7 @@ def calculate_modal_split(
         group_cols = [uid_col, *group_cols]
     if freq is not None:
         unit = _FREQ_TRUNCATE_UNITS[freq]
+        nw_df = _drop_null_datetimes(nw_df, "started_at")
         nw_df = nw_df.with_columns(nw.col("started_at").dt.truncate(unit).alias("__freq_bucket__"))
         group_cols = ["__freq_bucket__", *group_cols]
 

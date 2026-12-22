@@ -14,6 +14,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _take_uid_values,
     _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
@@ -199,6 +200,7 @@ def stay_locations(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
 
     detected = _detect_stays(

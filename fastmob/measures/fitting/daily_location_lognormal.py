@@ -15,6 +15,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _as_naive_microseconds,
     _detect_required_column,
+    _drop_null_datetimes,
     _present_mask,
     _values_to_list,
     _with_datetime_column,
@@ -98,6 +99,7 @@ def fit_daily_location_lognormal(
             location_id_col=location_id_col,
         )
 
+    df = _drop_null_datetimes(df, timestamp_col)
     df = _as_naive_microseconds(_with_datetime_column(df, timestamp_col), timestamp_col)
     users, places, starts = (_as_arrow(df.get_column(col)) for col in (user_id_col, location_id_col, timestamp_col))
     if pa.types.is_floating(users.type) or pa.types.is_floating(places.type):

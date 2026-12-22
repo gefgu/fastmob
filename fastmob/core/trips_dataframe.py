@@ -22,6 +22,7 @@ from fastmob._core import trips_from_timeline
 from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _as_arrow,
+    _drop_null_datetimes,
     _list_column_from_offsets,
     _narwhals_safe_value,
     _null_sentinel_to_none,
@@ -113,6 +114,7 @@ class Trips(BaseDataFrame):
         del gap_threshold_min  # reserved; the current method needs only the activity flag
 
         sp_nw = nw.from_native(staypoints.df, eager_only=True)
+        sp_nw = _drop_null_datetimes(sp_nw, staypoints.started_at_col)
         if "activity" not in sp_nw.columns:
             raise ValueError(
                 "Trips.from_triplegs requires staypoints to have an 'activity' column; "

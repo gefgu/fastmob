@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, overload
 import narwhals as nw
 
 from fastmob.preprocessing._transport_mode import _as_native_and_wrapper
-from fastmob.utils._common import _with_datetime_column
+from fastmob.utils._common import _drop_null_datetimes, _with_datetime_column
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -237,6 +237,7 @@ def identify_locations(
 
     started_at_col = staypoints.started_at_col
     finished_at_col = staypoints.finished_at_col
+    stops = _drop_null_datetimes(stops, started_at_col)
     stops = _with_datetime_column(stops, started_at_col)
     stops = _with_datetime_column(stops, finished_at_col)
 

@@ -11,6 +11,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _hour_of_day,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -106,6 +107,7 @@ def max_distance_from_home(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
     hours = _as_arrow(_hour_of_day(df, datetime_col))
     lats = _as_arrow(df.get_column(lat_col))

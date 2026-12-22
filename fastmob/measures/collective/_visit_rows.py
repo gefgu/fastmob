@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _detect_trajectory_columns, _with_datetime_column
+from fastmob.utils._common import _detect_trajectory_columns, _drop_null_datetimes, _with_datetime_column
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -81,5 +81,5 @@ def _visit_rows(
     )
     columns = [datetime_col, lat_col, lng_col] + ([uid_col] if keep_uid and uid_col is not None else [])
     df = _with_datetime_column(df.select(columns), datetime_col)
-    df = df.drop_nulls(subset=[datetime_col, lat_col, lng_col])
+    df = _drop_null_datetimes(df, datetime_col).drop_nulls(subset=[lat_col, lng_col])
     return df, datetime_col, lat_col, lng_col, uid_col

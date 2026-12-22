@@ -23,6 +23,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _as_naive_microseconds,
     _detect_visit_columns,
+    _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
     _with_datetime_column,
@@ -90,6 +91,9 @@ def _aggregate_mean_area_volume(
     >>> _aggregate_mean_area_volume(visits, "area", "uid", "start", "end")["time_bin"].tolist()
     ['08:00']
     """
+    nw_df = _drop_null_datetimes(nw_df, start_col, end_col)
+    if len(nw_df) == 0:
+        return _empty_like(nw_df, ["area", "time_bin", "mean_volume"])
     nw_df = _with_datetime_column(_with_datetime_column(nw_df, start_col), end_col)
     nw_df = _as_naive_microseconds(nw_df, start_col, end_col)
 

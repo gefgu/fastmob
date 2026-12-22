@@ -22,6 +22,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _as_naive_microseconds,
     _detect_visit_columns,
+    _drop_null_datetimes,
     _joint_factorize_arrow_values,
     _pick_existing_column,
     _timestamp_arrow,
@@ -278,6 +279,7 @@ def daily_motifs(
         duration_col=duration_col,
     )
     uid_dtype = df.schema[columns.uid]
+    df = _drop_null_datetimes(df, columns.start, columns.end)
     df = _as_naive_microseconds(df, columns.start, columns.end)
     df = df.with_columns(nw.col(columns.purpose).cast(nw.String).alias(columns.purpose))
 
@@ -437,6 +439,7 @@ def daily_motifs_from_staypoints(
 
     started_at_col = staypoints.started_at_col
     finished_at_col = staypoints.finished_at_col
+    sp_nw = _drop_null_datetimes(sp_nw, started_at_col, finished_at_col)
     sp_nw = _as_naive_microseconds(sp_nw, started_at_col, finished_at_col)
     uid_dtype = sp_nw.schema[uid_col]
     backend = sp_nw.implementation

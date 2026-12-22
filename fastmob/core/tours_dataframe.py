@@ -17,6 +17,7 @@ from fastmob._core import tours_from_trips
 from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
     _as_arrow,
+    _drop_null_datetimes,
     _list_column_from_offsets,
     _narwhals_safe_value,
     _require_columns,
@@ -117,7 +118,7 @@ class Tours(BaseDataFrame):
         uid_col = trips.uid_col
         group_key = uid_col if uid_col else "__uid__"
 
-        tl_nw = nw.from_native(trips.df, eager_only=True)
+        tl_nw = _drop_null_datetimes(nw.from_native(trips.df, eager_only=True), "started_at")
         if not uid_col:
             tl_nw = tl_nw.with_columns(nw.lit(0, dtype=nw.Int64).alias(group_key))
 

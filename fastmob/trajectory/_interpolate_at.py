@@ -12,10 +12,12 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _take_uid_values,
     _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
     _to_native,
+    _warn_user,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -39,7 +41,14 @@ def _query_timestamps_s(at: str | datetime | np.datetime64 | Iterable[str | date
     (forbidden under `fastmob/`, see AGENTS.md).
     """
     values = [at] if isinstance(at, (str, bytes)) or not hasattr(at, "__iter__") else at
+    if not hasattr(values, "dtype"):
+        # `pandas.NaT` is a `datetime` to NumPy and fails to convert; NaN and NaT are the values unequal to themselves.
+        values = [np.datetime64("NaT") if value is None or value != value else value for value in values]  # noqa: PLR0124
     arr = np.asarray(values, dtype="datetime64[ns]")
+    null = np.isnat(arr)
+    if null.any():
+        _warn_user(f"Dropped {int(null.sum())} null query time(s).")
+        arr = arr[~null]
     return arr.astype("int64").astype("float64") / 1e9
 
 
@@ -117,6 +126,7 @@ def interpolate_at(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))

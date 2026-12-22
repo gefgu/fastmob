@@ -19,6 +19,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _narwhals_safe_value,
     _timestamp_arrow,
     _to_arrow_columns,
@@ -188,6 +189,7 @@ def simplify(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
     # With is_sorted the datetime column is not fetched for ordering, so each user's rows keep their stored order.
     arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, None if is_sorted else datetime_col, uid_col))

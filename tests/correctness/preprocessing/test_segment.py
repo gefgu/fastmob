@@ -95,7 +95,7 @@ def test_temporal_hour_mode_matches_value_change_on_truncated_hour(segment_tdf):
     assert result["segment_id"].tolist() == [0, 0, 0, 0, 0]
 
 
-def test_temporal_with_a_null_datetime_row_does_not_raise():
+def test_temporal_drops_a_null_datetime_row():
     """A null datetime anywhere in the trajectory must not crash the
     bucket-id builder on pandas: casting a NaT-derived NaN straight to
     Int64 raises there (unlike Polars' nullable Int64), discovered via a
@@ -112,8 +112,9 @@ def test_temporal_with_a_null_datetime_row_does_not_raise():
             "lng": [10.0, 10.0, 10.0, 10.0],
         }
     )
-    result = segment(df, method="temporal", mode="hour")
-    assert len(result) == len(df)
+    with pytest.warns(UserWarning, match=r"1 row\(s\) with a null datetime"):
+        result = segment(df, method="temporal", mode="hour")
+    assert len(result) == len(df) - 1
 
 
 def test_angle_change_a_ninety_degree_turn_starts_a_new_segment(segment_tdf):
@@ -460,7 +461,8 @@ def test_sorted_input_segment_ids_match_the_indexed_route(monkeypatch, method, k
         _force_indexed_route(m)
         want = np.asarray(segment(df, method=method, **columns, **kwargs)["segment_id"])
 
-    assert len(got) == len(df)
+    n_null = 20 if scenario == "null_datetime" else 0
+    assert len(got) == len(df) - n_null
     np.testing.assert_array_equal(got, want)
     if method != "value_change" or scenario == "clean":
         # guard against a vacuous comparison: the method has to split something
@@ -566,7 +568,7 @@ def _count_kernel_calls(monkeypatch):
         ("clean", "float", "indexed"),
         ("nan_coordinate", "str", "indexed"),
         ("infinite_coordinate", "str", "indexed"),
-        ("null_datetime", "str", "indexed"),
+        ("null_datetime", "str", "presorted"),
         ("interleaved_users", "str", "indexed"),
         ("repeated_uid_not_adjacent", "str", "indexed"),
         ("null_uid_split", "str", "indexed"),

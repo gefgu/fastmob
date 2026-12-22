@@ -20,6 +20,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
     _take_uid_values,
     _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
@@ -142,6 +143,8 @@ def interpolate(
     """
     if method not in INTERPOLATE_METHODS:
         raise ValueError(f"unknown interpolate method: {method!r}; choose from {sorted(INTERPOLATE_METHODS)}")
+    if not sampling_rate_s > 0:
+        raise ValueError(f"sampling_rate_s must be a positive number of seconds, got {sampling_rate_s!r}")
     method_name, params = INTERPOLATE_METHODS[method](**method_kwargs)
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
@@ -153,6 +156,7 @@ def interpolate(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))

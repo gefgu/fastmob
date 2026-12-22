@@ -11,6 +11,7 @@ from fastmob.constants import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
+    _drop_null_datetimes,
     _factorize_arrow_values,
     _pick_existing_column,
     _timestamp_arrow,
@@ -92,8 +93,8 @@ def real_entropy(
     uid_col = uid_col or _pick_existing_column(df.columns, USER_ID_CANDIDATES)
     if datetime_col is None or location_id_col is None:
         raise ValueError("real_entropy requires datetime and location_id columns")
-    df = _with_datetime_column(df, datetime_col)
-    df = df.drop_nulls(subset=[datetime_col, location_id_col])
+    df = _drop_null_datetimes(_with_datetime_column(df, datetime_col), datetime_col)
+    df = df.drop_nulls(subset=[location_id_col])
 
     timestamps = _timestamp_arrow(df, datetime_col)
     uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamps)
