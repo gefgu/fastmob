@@ -28,13 +28,12 @@ from fastmob.utils._common import (
     LOCATION_CANDIDATES,
     UID_CANDIDATES,
     _as_arrow,
-    _build_indexed_user_ranges,
-    _build_presorted_user_ends,
     _extract_timestamp_arrow,
     _factorize_arrow_values,
     _pick_existing_column,
     _uint32_series,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
 
 
 def _batched_tail_contexts(
@@ -178,9 +177,9 @@ class NextLocationPredictor:
 
         if started_at_col is not None:
             timestamps = _extract_timestamp_arrow(df, started_at_col)
-            uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamps)
+            uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamps)
         else:
-            uid_values, ends = _build_presorted_user_ends(df, uid_col)
+            uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, uid_col))
             import pyarrow as pa
 
             indices = pa.array(range(len(df)), type=pa.uint64())

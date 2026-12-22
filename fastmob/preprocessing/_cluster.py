@@ -10,11 +10,11 @@ from fastmob._core import h3_cluster_labels_arrow as _h3_cluster_labels
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_presorted_user_ends,
     _detect_trajectory_columns,
     _prepare_trajectory,
     _to_arrow_columns,
 )
+from fastmob.utils._user_ranges import _build_presorted_user_ends
 
 # Calibrated around H3's average cell edge lengths.  The automatic path keeps
 # the long-standing kilometre-radius API useful; callers needing exact grid
@@ -94,7 +94,7 @@ def cluster(
 
     arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, uid_col))
     uid_values = arrow_columns.get(uid_col) if uid_col is not None else None
-    _, group_ends = _build_presorted_user_ends(df, uid_col, uid_values)
+    _, group_ends = _build_presorted_user_ends(len(df), uid_values)
     all_labels = _as_arrow(
         _h3_cluster_labels(
             arrow_columns[lat_col],

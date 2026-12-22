@@ -1,8 +1,9 @@
 """Compatibility re-exports for shared internal helpers.
 
-General backend, Arrow, grouping, and column-detection utilities live in
-``fastmob.utils._common``. This module remains so existing private imports
-continue to work.
+General backend, Arrow, and column-detection utilities live in
+``fastmob.utils._common``; per-user row ranges live in
+``fastmob.utils._user_ranges``. This module remains so existing private
+imports of the former continue to work.
 """
 
 from __future__ import annotations

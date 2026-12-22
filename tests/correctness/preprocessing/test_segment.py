@@ -428,8 +428,8 @@ def _force_indexed_route(monkeypatch):
     """Reproduce the behaviour from before the contiguous route existed: always build indexed ranges."""
     import fastmob.preprocessing._segment as seg
 
-    def always_indexed(df, uid_col, timestamps=None, *, coordinates=None, uid_values=None):
-        return seg._build_indexed_user_ranges(df, uid_col, timestamps, uid_values)
+    def always_indexed(n_rows, uid_values, timestamps=None, *, coordinates=None):
+        return seg._build_indexed_user_ranges(n_rows, uid_values, timestamps)
 
     monkeypatch.setattr(seg, "_build_user_ranges_auto", always_indexed)
 

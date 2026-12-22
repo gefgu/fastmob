@@ -8,10 +8,10 @@ from fastmob._core import number_of_locations_indexed, number_of_locations_preso
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def number_of_locations(
@@ -101,7 +101,9 @@ def number_of_locations(
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), coordinates=(lats_data, lngs_data)
+    )
     if indices is None:
         n_locs = _as_arrow(number_of_locations_presorted(lats_data, lngs_data, ends))
         if uid_col is None:

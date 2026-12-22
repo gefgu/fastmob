@@ -8,13 +8,13 @@ from fastmob._core import recency_rank_presorted, recency_rank_values_indexed
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
     _take_uid_values,
     _to_native,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def _unpack_rank(raw: tuple[Any, Any, Any, Any]) -> tuple[Any, Any, Any, Any]:
@@ -121,7 +121,9 @@ def recency_rank(
     lngs_data = _as_arrow(df.get_column(lng_col))
 
     timestamps = _extract_timestamp_arrow(df, datetime_col)
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamps, coordinates=(lats_data, lngs_data))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), timestamps, coordinates=(lats_data, lngs_data)
+    )
     if indices is None:
         raw = recency_rank_presorted(lats_data, lngs_data, ends)
     else:

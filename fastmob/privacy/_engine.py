@@ -10,11 +10,11 @@ from fastmob._core import privacy_assess_risk
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
     _factorize_arrow_values,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 _NO_ROW = (1 << 64) - 1
 
@@ -162,8 +162,8 @@ def assess_risk(
     time_keys = _time_keys(df, datetime_col, time_precision) if time_precision is not None else None
     timestamps = _extract_timestamp_arrow(df, datetime_col) if attack == "sequence" else None
     uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        _uid_arrow(df, uid_col),
         timestamps,
         coordinates=(_as_arrow(df.get_column(lat_col)), _as_arrow(df.get_column(lng_col))),
     )

@@ -12,12 +12,12 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _backend_values,
-    _build_indexed_user_ranges,
     _detect_trajectory_columns,
     _extract_timestamps,
     _narwhals_safe_value,
     _to_arrow_columns,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges
 
 
 def _prepare_douglas_peucker(epsilon_km: float = 0.001, **_: Any) -> tuple[str, dict]:
@@ -215,14 +215,13 @@ def simplify(
     config = SimplifyConfig(method=method_name, **params)
 
     if is_sorted:
-        _, sorted_indices, ends = _build_indexed_user_ranges(df, uid_col, uid_values=uid_values)
+        _, sorted_indices, ends = _build_indexed_user_ranges(len(df), uid_values)
         raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
-            df,
-            uid_col,
+            len(df),
+            uid_values,
             timestamps=timestamp_arrow,
-            uid_values=uid_values,
         )
         raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
 

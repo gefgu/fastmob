@@ -8,11 +8,11 @@ from fastmob._core import frequency_rank_indexed, frequency_rank_presorted
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _take_uid_values,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def _unpack_rank(raw: tuple[Any, Any, Any, Any]) -> tuple[Any, Any, Any, Any]:
@@ -118,7 +118,9 @@ def frequency_rank(
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
 
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), coordinates=(lats_data, lngs_data)
+    )
     if indices is None:
         raw = frequency_rank_presorted(lats_data, lngs_data, ends)
     else:

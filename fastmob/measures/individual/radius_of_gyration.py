@@ -13,12 +13,12 @@ from fastmob._core import (
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _filter_result_values,
     _result_scalar,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def radius_of_gyration(
@@ -123,8 +123,8 @@ def radius_of_gyration(
     lngs_data = _as_arrow(df.get_column(lng_col))
     # Order-independent, so the fast path only asks for grouping, not time order.
     uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        _uid_arrow(df, uid_col),
         coordinates=(lats_data, lngs_data),
     )
     if indices is None:

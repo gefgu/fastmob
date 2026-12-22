@@ -8,12 +8,12 @@ from fastmob._core import location_frequency_presorted, location_frequency_value
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _take_uid_values,
     _to_native,
     _values_to_list,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def _unpack_location_frequency(raw: tuple[Any, ...]) -> tuple[Any, ...]:
@@ -148,7 +148,9 @@ def location_frequency(
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
 
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), coordinates=(lats_data, lngs_data)
+    )
     if indices is None:
         raw = location_frequency_presorted(lats_data, lngs_data, ends, normalize)
     else:

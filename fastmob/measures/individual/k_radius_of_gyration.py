@@ -8,11 +8,11 @@ from fastmob._core import k_radius_of_gyration_indexed, k_radius_of_gyration_pre
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamps,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def k_radius_of_gyration(
@@ -124,7 +124,7 @@ def k_radius_of_gyration(
     timestamps = _extract_timestamps(df, datetime_col)
     timestamps_data = _as_arrow(timestamps)
 
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats, lngs))
+    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
     if indices is None:
         krg_values = _as_arrow(k_radius_of_gyration_presorted(lats, lngs, timestamps_data, ends, k))
         if uid_col is None:

@@ -14,10 +14,10 @@ from fastmob.utils._common import (
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
     _as_arrow,
-    _build_presorted_user_ends,
     _factorize_arrow_values,
     _pick_existing_column,
 )
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 
 def _sort_visits(
@@ -112,14 +112,14 @@ def trajectory_entropy(
     )
 
     if user_id_col:
-        uid_values, ends = _build_presorted_user_ends(df, user_id_col)
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_col))
         entropies = _real_entropy_users_rust(location_ids, ends, normalized)
         return nw.from_dict(
             {user_id_col: uid_values.to_pylist(), "entropy": entropies},
             backend=df.implementation,
         ).to_native()
 
-    _, ends = _build_presorted_user_ends(df, None)
+    _, ends = _build_presorted_user_ends(len(df), None)
     entropies = _real_entropy_users_rust(location_ids, ends, normalized)
     return nw.from_dict(
         {"entropy": entropies},
@@ -202,7 +202,7 @@ def trajectory_predictability(
     )
 
     if user_id_col:
-        uid_values, ends = _build_presorted_user_ends(df, user_id_col)
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_col))
         real_entropies, predictabilities, n_unique_locations, n_steps = _trajectory_predictability_batch_rust(
             location_ids,
             ends,
@@ -218,7 +218,7 @@ def trajectory_predictability(
             backend=df.implementation,
         ).to_native()
 
-    _, ends = _build_presorted_user_ends(df, None)
+    _, ends = _build_presorted_user_ends(len(df), None)
     real_entropies, predictabilities, n_unique_locations, n_steps = _trajectory_predictability_batch_rust(
         location_ids, ends
     )

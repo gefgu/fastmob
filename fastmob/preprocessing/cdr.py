@@ -10,7 +10,8 @@ from fastmob._core import cdr_approx_travel_minutes as _cdr_approx_travel_minute
 from fastmob._core import cdr_trip_indices as _cdr_trip_indices
 from fastmob._core import cdr_visitation_stays as _cdr_visitation_stays
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _ROW_ORDER_COL, _build_presorted_user_ends
+from fastmob.utils._common import _ROW_ORDER_COL
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 _VISITATION_COLUMNS = [
     "user_id",
@@ -181,7 +182,7 @@ def cdr_to_visitation_df(
     if len(df) == 0:
         return _empty_native(_VISITATION_COLUMNS, df.implementation)
 
-    _, group_ends = _build_presorted_user_ends(df, user_id_column)
+    _, group_ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_column))
 
     user_values = df.get_column(user_id_column).to_list()
     venues = df.get_column(venue_column).to_list()
@@ -312,7 +313,7 @@ def cdr_to_trips_df(
     if len(df) == 0:
         return _empty_native(_TRIPS_COLUMNS, df.implementation)
 
-    _, group_ends = _build_presorted_user_ends(df, user_id_column)
+    _, group_ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_column))
 
     users = df.get_column(user_id_column).to_list()
     areas = df.get_column("area").to_list()

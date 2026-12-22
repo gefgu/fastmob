@@ -12,7 +12,6 @@ from fastmob.utils._common import (
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
     _as_arrow,
-    _build_indexed_user_ranges,
     _empty_like,
     _extract_timestamp_arrow,
     _extract_timestamps,
@@ -21,6 +20,7 @@ from fastmob.utils._common import (
     _timestamps_ms_to_datetime_ns,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 COLD_START_STRATEGIES = Literal["frequency", "baseline", "max_frequency", "suffix", "none"]
 CLUSTERING_METHODS = Literal["kmeans", "gmm"]
@@ -92,7 +92,9 @@ def _expand_to_5min_trajectory(
     start_ms = _extract_timestamps(nw_df, start_col)
     end_ms = _extract_timestamps(nw_df, end_col)
     start_timestamps = _extract_timestamp_arrow(nw_df, start_col)
-    uid_values, sorted_indices, ends = _build_indexed_user_ranges(nw_df, user_id_col, timestamps=start_timestamps)
+    uid_values, sorted_indices, ends = _build_indexed_user_ranges(
+        len(nw_df), _uid_arrow(nw_df, user_id_col), timestamps=start_timestamps
+    )
 
     if impute_gaps:
         from fastmob._core import expand_5min_trajectory_with_imputation_batch_indexed

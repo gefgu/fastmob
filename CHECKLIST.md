@@ -133,6 +133,7 @@ A file is done when every column is ticked.
 | `fastmob/fastmob/utils/_common.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/utils/_distance.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/utils/_profiling.py` |   |   |   |   |   |   |   |
+| `fastmob/fastmob/utils/_user_ranges.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob/vis.py` |   |   |   |   |   |   |   |
 | `fastmob/fastmob-py/src/adapters/mod.rs` |   |   |   |   |   |   |   |
 | `fastmob/fastmob-py/src/adapters/trajectory.rs` |   |   |   |   |   |   |   |
@@ -277,6 +278,7 @@ A file is done when every column is ticked.
 | `fastmob-core/src/preprocessing/filter_traj.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/preprocessing/h3.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/preprocessing/h3_cluster.rs` |   |   |   |   |   |   |   |
+| `fastmob-core/src/preprocessing/keep_mask.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/preprocessing/mod.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/preprocessing/outliers/greedy.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/preprocessing/outliers/hampel.rs` |   |   |   |   |   |   |   |
@@ -313,4 +315,4 @@ A file is done when every column is ticked.
 | `fastmob-core/src/utils/helpers.rs` |   |   |   |   |   |   |   |
 | `fastmob-core/src/utils/mod.rs` |   |   |   |   |   |   |   |
 
-Progress: 0/307 files fully audited.
+Progress: 0/309 files fully audited.

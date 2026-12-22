@@ -14,7 +14,6 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _backend_values,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
     _extract_timestamps,
@@ -22,6 +21,7 @@ from fastmob.utils._common import (
     _is_arrow_backed,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def waiting_times(
@@ -128,7 +128,7 @@ def waiting_times(
     timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
     timestamps_data = _backend_values(timestamps)
     is_numpy_backend = not _is_arrow_backed(df)
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamp_arrow)
+    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), timestamp_arrow)
     if indices is None:
         if merge:
             flat = _as_arrow(waiting_times_presorted_flat(timestamps_data, ends))

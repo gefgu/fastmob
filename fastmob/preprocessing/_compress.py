@@ -9,10 +9,10 @@ from fastmob._core import compress_trajectory_representatives_indexed, single_us
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def _unpack_result(result: tuple[Any, Any, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -116,13 +116,12 @@ def compress(
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
     timestamp_arrow = _as_arrow(df.get_column(datetime_col))
-    uid_values = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
+    uid_values = _uid_arrow(df, uid_col)
     _, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        uid_values,
         timestamp_arrow,
         coordinates=(lats_data, lngs_data),
-        uid_values=uid_values,
     )
     del timestamp_arrow, uid_values
     if indices is None:

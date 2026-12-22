@@ -20,14 +20,13 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     TEMPORAL_TRUNCATE_UNITS,
     _as_arrow,
-    _build_indexed_user_ranges,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
     _extract_timestamps,
     _factorize_arrow_values,
     _uint32_series,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_user_ranges_auto, _uid_arrow
 
 __all__ = [
     "segment",
@@ -351,14 +350,15 @@ def _segment_dataframe(
     # kernel also needs real timestamps (checked here), finite coordinates and grouped users (checked by
     # `_build_user_ranges_auto`). Float uids stay on the indexed route because its factorizer treats -0.0 and 0.0
     # as one user while a run scan sees two.
+    uid_values = _uid_arrow(df, uid_col)
     ranges = None
     if timestamps_valid and not (uid_col is not None and df.schema[uid_col].is_float()):
         try:
-            ranges = _build_user_ranges_auto(df, uid_col, timestamps, coordinates=(lats_data, lngs_data))
+            ranges = _build_user_ranges_auto(len(df), uid_values, timestamps, coordinates=(lats_data, lngs_data))
         except pa.ArrowNotImplementedError:
             pass  # run-end encoding has no kernel for this uid type (dictionary, string_view, ...)
     if ranges is None:
-        ranges = _build_indexed_user_ranges(df, uid_col, timestamps)
+        ranges = _build_indexed_user_ranges(len(df), uid_values, timestamps)
     _, indices, ends = ranges
 
     if indices is None:

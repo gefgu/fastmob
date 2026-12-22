@@ -14,13 +14,12 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _backend_values,
-    _build_indexed_user_ranges,
-    _build_presorted_indices_and_ends,
     _detect_trajectory_columns,
     _extract_timestamps,
     _narwhals_safe_value,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_indices_and_ends
 
 
 def _filter_speed(
@@ -75,13 +74,12 @@ def _filter_speed(
     )
 
     if is_sorted:
-        _, sorted_indices, ends = _build_presorted_indices_and_ends(df, uid_col, uid_values)
+        _, sorted_indices, ends = _build_presorted_indices_and_ends(len(df), uid_values)
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
-            df,
-            uid_col,
+            len(df),
+            uid_values,
             timestamps=timestamp_arrow,
-            uid_values=uid_values,
         )
     del timestamp_arrow, uid_values
     raw_mask = filter_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
@@ -304,13 +302,12 @@ def filter(
     config = OutlierConfig(method=method_name, **params)
 
     if is_sorted:
-        _, sorted_indices, ends = _build_presorted_indices_and_ends(df, uid_col, uid_values)
+        _, sorted_indices, ends = _build_presorted_indices_and_ends(len(df), uid_values)
     else:
         _, sorted_indices, ends = _build_indexed_user_ranges(
-            df,
-            uid_col,
+            len(df),
+            uid_values,
             timestamps=timestamp_arrow,
-            uid_values=uid_values,
         )
     del timestamp_arrow, uid_values
     raw_mask = outlier_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)

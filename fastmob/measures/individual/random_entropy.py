@@ -9,10 +9,10 @@ from fastmob._core import number_of_locations_indexed
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_indexed_user_ranges,
     _detect_trajectory_columns,
     _narwhals_safe_value,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 
 def random_entropy(
@@ -110,7 +110,7 @@ def random_entropy(
         nw.col(lng_col).cast(nw.Float64),
     )
 
-    uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col)
+    uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col))
 
     n_locs = _narwhals_safe_value(
         _as_arrow(

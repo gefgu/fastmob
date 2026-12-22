@@ -11,10 +11,10 @@ from fastmob.utils._common import (
     LOCATION_CANDIDATES,
     USER_ID_CANDIDATES,
     _as_arrow,
-    _build_presorted_user_ends,
     _factorize_arrow_values,
     _pick_existing_column,
 )
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 
 def diversity(
@@ -69,7 +69,7 @@ def diversity(
     if user_id_col:
         nw_df = nw_df.sort(user_id_col)
         location_codes, _ = _factorize_arrow_values(_as_arrow(nw_df.get_column(location_id_col)), sort=False)
-        uid_values, ends = _build_presorted_user_ends(nw_df, user_id_col)
+        uid_values, ends = _build_presorted_user_ends(len(nw_df), _uid_arrow(nw_df, user_id_col))
         values = diversity_users(location_codes, ends)
         return nw.from_dict(
             {user_id_col: uid_values.to_pylist(), "diversity": values},
@@ -77,6 +77,6 @@ def diversity(
         ).to_native()
 
     location_codes, _ = _factorize_arrow_values(_as_arrow(nw_df.get_column(location_id_col)), sort=False)
-    _, ends = _build_presorted_user_ends(nw_df, None)
+    _, ends = _build_presorted_user_ends(len(nw_df), None)
     div = diversity_users(location_codes, ends)[0]
     return nw.from_dict({"diversity": [div]}, backend=nw_df.implementation).to_native()

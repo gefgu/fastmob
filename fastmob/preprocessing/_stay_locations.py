@@ -10,7 +10,6 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _backend_values,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamps,
     _take_uid_values,
@@ -18,6 +17,7 @@ from fastmob.utils._common import (
     _to_native,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def _unwrap_stay(_l: Any, _g: Any, _e: Any, _lv: Any, _r: Any) -> tuple:
@@ -141,17 +141,16 @@ def stay_locations(
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
     timestamp_arrow = _as_arrow(df.get_column(datetime_col))
-    uid_values_input = _as_arrow(df.get_column(uid_col)) if uid_col is not None else None
+    uid_values_input = _uid_arrow(df, uid_col)
     timestamps_data = _backend_values(timestamps)
     del timestamps
 
     effective_min_speed = min_speed_kmh if min_speed_kmh is not None else math.inf
     uid_values, sorted_indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        uid_values_input,
         timestamp_arrow,
         coordinates=(lats_data, lngs_data),
-        uid_values=uid_values_input,
     )
     del timestamp_arrow, uid_values_input
     if sorted_indices is None:

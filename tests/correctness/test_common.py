@@ -492,7 +492,8 @@ class TestPrepareTrajectory:
 class TestBuildTimeOrderedUserRanges:
     def test_pandas_string_uids_use_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges, _extract_timestamp_arrow
+        from fastmob.measures._common import _extract_timestamp_arrow
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(
             {
@@ -513,8 +514,8 @@ class TestBuildTimeOrderedUserRanges:
         timestamps = _extract_timestamp_arrow(nw_df, "datetime")
 
         uid_values, indices, ends = _build_indexed_user_ranges(
-            nw_df,
-            "uid",
+            len(nw_df),
+            _uid_arrow(nw_df, "uid"),
             timestamps,
         )
 
@@ -524,7 +525,8 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_polars_string_uids_use_first_seen_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges, _extract_timestamp_arrow
+        from fastmob.measures._common import _extract_timestamp_arrow
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         pl = pytest.importorskip("polars", reason="Polars not installed")
         df = pl.DataFrame(
@@ -544,8 +546,8 @@ class TestBuildTimeOrderedUserRanges:
         timestamps = _extract_timestamp_arrow(nw_df, "datetime")
 
         uid_values, indices, ends = _build_indexed_user_ranges(
-            nw_df,
-            "uid",
+            len(nw_df),
+            _uid_arrow(nw_df, "uid"),
             timestamps,
         )
 
@@ -555,7 +557,8 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_equal_timestamps_keep_original_row_order(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges, _extract_timestamp_arrow
+        from fastmob.measures._common import _extract_timestamp_arrow
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(
             {
@@ -566,7 +569,7 @@ class TestBuildTimeOrderedUserRanges:
         nw_df = nw.from_native(df, eager_only=True)
         timestamps = _extract_timestamp_arrow(nw_df, "datetime")
 
-        uid_values, indices, ends = _build_indexed_user_ranges(nw_df, "uid", timestamps)
+        uid_values, indices, ends = _build_indexed_user_ranges(len(nw_df), _uid_arrow(nw_df, "uid"), timestamps)
 
         assert uid_values.to_pylist() == ["b", "a"]
         assert indices.to_pylist() == [0, 2, 1, 3]
@@ -576,14 +579,14 @@ class TestBuildTimeOrderedUserRanges:
 class TestBuildIndexedUserRangesFast:
     def test_pandas_string_uids_use_first_seen_numpy_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = nw.from_native(
             pd.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}),
             eager_only=True,
         )
 
-        uid_values, indices, ends = _build_indexed_user_ranges(df, "uid")
+        uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["b", "a", "c"]
         assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -591,7 +594,7 @@ class TestBuildIndexedUserRangesFast:
 
     def test_polars_string_uids_use_first_seen_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         pl = pytest.importorskip("polars", reason="Polars not installed")
         df = nw.from_native(
@@ -599,7 +602,7 @@ class TestBuildIndexedUserRangesFast:
             eager_only=True,
         )
 
-        uid_values, indices, ends = _build_indexed_user_ranges(df, "uid")
+        uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["b", "a", "c"]
         assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -614,25 +617,25 @@ class TestBuildIndexedUserRangesFast:
 class TestBuildPresortedUserEnds:
     def test_builds_ends_from_pandas_contiguous_uid_groups(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pd.DataFrame({"uid": ["a", "a", "b", "b", "b", "c"]}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["a", "b", "c"]
         assert ends.to_pylist() == [2, 5, 6]
 
     def test_builds_ends_from_pandas_uint64_uid_groups(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(
             pd.DataFrame({"uid": pd.Series([1, 1, 3, 3, 9], dtype="uint64")}),
             eager_only=True,
         )
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == [1, 3, 9]
         assert ends.to_pylist() == [2, 4, 5]
@@ -650,12 +653,12 @@ class TestBuildPresortedUserEnds:
     )
     def test_reports_whether_uids_are_grouped_only_when_the_scan_can_tell(self, uids, grouped):
         import narwhals as nw
-        from fastmob.utils._common import _presorted_user_ends_and_grouped
+        from fastmob.utils._user_ranges import _presorted_user_ends_and_grouped, _uid_arrow
 
         df = nw.from_native(pd.DataFrame({"uid": uids}), eager_only=True)
 
-        labels, ends, checked = _presorted_user_ends_and_grouped(df, "uid", check_grouped=True)
-        unchecked_labels, unchecked_ends, unchecked = _presorted_user_ends_and_grouped(df, "uid")
+        labels, ends, checked = _presorted_user_ends_and_grouped(len(df), _uid_arrow(df, "uid"), check_grouped=True)
+        unchecked_labels, unchecked_ends, unchecked = _presorted_user_ends_and_grouped(len(df), _uid_arrow(df, "uid"))
 
         assert checked is grouped
         assert unchecked is None
@@ -668,22 +671,22 @@ class TestBuildPresortedUserEnds:
 
     def test_builds_empty_ends_for_empty_uid_dataframe(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pd.DataFrame({"uid": []}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == []
         assert ends.to_pylist() == []
 
     def test_builds_single_end_without_uid_column(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends
 
         df = nw.from_native(pd.DataFrame({"lat": [1.0, 2.0, 3.0]}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, None)
+        uid_values, ends = _build_presorted_user_ends(len(df), None)
 
         assert uid_values is None
         assert ends.to_pylist() == [3]
@@ -691,11 +694,11 @@ class TestBuildPresortedUserEnds:
     def test_builds_ends_from_polars_contiguous_uid_groups(self):
         pl = pytest.importorskip("polars", reason="Polars not installed")
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pl.DataFrame({"uid": ["a", "a", "b", "b", "c"]}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["a", "b", "c"]
         assert ends.to_pylist() == [2, 4, 5]
@@ -703,14 +706,14 @@ class TestBuildPresortedUserEnds:
     def test_builds_ends_from_polars_uint64_uid_groups(self):
         pl = pytest.importorskip("polars", reason="Polars not installed")
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(
             pl.DataFrame({"uid": [1, 1, 3, 3, 9]}, schema={"uid": pl.UInt64}),
             eager_only=True,
         )
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == [1, 3, 9]
         assert ends.to_pylist() == [2, 4, 5]

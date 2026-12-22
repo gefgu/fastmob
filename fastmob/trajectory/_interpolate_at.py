@@ -10,7 +10,6 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _backend_values,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _extract_timestamp_arrow,
     _extract_timestamps,
@@ -18,6 +17,7 @@ from fastmob.utils._common import (
     _timestamps_ms_to_datetime_ns,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 _INTERPOLATE_AT_METHODS = ("linear", "nearest")
 
@@ -123,7 +123,7 @@ def interpolate_at(
     query_times_s = _query_timestamps_s(at)
 
     uid_values, indices, ends = _build_user_ranges_auto(
-        df, uid_col, timestamp_arrow, coordinates=(lats_data, lngs_data)
+        len(df), _uid_arrow(df, uid_col), timestamp_arrow, coordinates=(lats_data, lngs_data)
     )
     if indices is None:
         out_lats, out_lngs, out_valid = interpolate_at_presorted(

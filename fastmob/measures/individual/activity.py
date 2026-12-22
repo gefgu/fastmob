@@ -20,11 +20,11 @@ from fastmob.utils._common import (
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
     _as_arrow,
-    _build_indexed_user_ranges,
     _factorize_arrow_values,
     _pick_existing_column,
     _uint32_series,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 _WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday"}
 _WEEKENDS = {"saturday", "sunday"}
@@ -402,7 +402,7 @@ def activity_transition_matrix(
 
     activities, codes = _factorize_activities(df, activity_col)
     n_activities = len(activities)
-    _, indices, ends = _build_indexed_user_ranges(df, user_id_col)
+    _, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, user_id_col))
     flat_counts = _kernel_result(activity_transition_counts(_as_arrow(codes), indices, ends, n_activities))
     transition_matrix = np.asarray(flat_counts, dtype=float).reshape(n_activities, n_activities)
     total = transition_matrix.sum()

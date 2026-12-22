@@ -8,10 +8,10 @@ from fastmob._core import number_of_visits_indexed, number_of_visits_presorted
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def number_of_visits(
@@ -95,8 +95,8 @@ def number_of_visits(
     )
 
     uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        _uid_arrow(df, uid_col),
         coordinates=(_as_arrow(df.get_column(lat_col)), _as_arrow(df.get_column(lng_col))),
     )
     if indices is None:

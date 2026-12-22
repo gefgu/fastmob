@@ -8,11 +8,11 @@ import numpy as np
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_presorted_user_ends,
     _detect_trajectory_columns,
     _prepare_trajectory,
     _to_native,
 )
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 from ._h3 import latlng_to_h3
 
@@ -140,7 +140,7 @@ def _paired_od_edges(df: nw.DataFrame, uid_col: str | None, drop_self_loops: boo
     from fastmob._core import od_edge_counts_presorted
 
     cells = _as_arrow(df.get_column(_ORIGIN_COL))
-    _, ends = _build_presorted_user_ends(df, uid_col)
+    _, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, uid_col))
     origins, destinations, counts = od_edge_counts_presorted(cells, ends, drop_self_loops)
     return _as_arrow(origins), _as_arrow(destinations), _as_arrow(counts)
 
@@ -148,7 +148,7 @@ def _paired_od_edges(df: nw.DataFrame, uid_col: str | None, drop_self_loops: boo
 def _pair_locations(df: nw.DataFrame, uid_col: str | None, drop_self_loops: bool):
     """Return paired H3 IDs and source/destination row indices."""
     cells = df.get_column(_ORIGIN_COL).to_numpy().astype(np.uint64)
-    _, group_ends = _build_presorted_user_ends(df, uid_col)
+    _, group_ends = _build_presorted_user_ends(len(df), _uid_arrow(df, uid_col))
     ends = np.asarray(group_ends, dtype=np.int64)
     starts = np.concatenate(([0], ends[:-1]))
     next_idx = np.full(len(cells), -1, dtype=np.int64)

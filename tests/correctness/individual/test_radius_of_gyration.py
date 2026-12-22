@@ -385,11 +385,11 @@ def test_build_indexed_user_ranges_sorts_stable_row_indices():
     """Indexed grouping keeps original row order within each sorted uid group."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     import narwhals as nw
-    from fastmob.measures._common import _build_indexed_user_ranges
+    from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
     df = nw.from_native(pd.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}), eager_only=True)
 
-    uid_values, indices, ranges = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ranges = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
     assert uid_values.to_pylist() == ["b", "a", "c"]
     assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -400,11 +400,11 @@ def test_build_indexed_user_ranges_handles_empty_dataframe():
     """Indexed grouping handles empty inputs without touching backend sort."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     import narwhals as nw
-    from fastmob.measures._common import _build_indexed_user_ranges
+    from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
     df = nw.from_native(pd.DataFrame({"uid": []}), eager_only=True)
 
-    uid_values, indices, ends = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
     assert uid_values.to_pylist() == []
     assert indices.to_pylist() == []
     assert ends.to_pylist() == []
@@ -449,11 +449,11 @@ def test_build_indexed_user_ranges_uses_arrow_for_polars_strings():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pl = pytest.importorskip("polars", reason="Polars not installed")
     import narwhals as nw
-    from fastmob.measures._common import _build_indexed_user_ranges
+    from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
     df = nw.from_native(pl.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}), eager_only=True)
 
-    uid_values, indices, ranges = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ranges = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
     assert uid_values.to_pylist() == ["b", "a", "c"]
     assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
