@@ -33,8 +33,7 @@ def work_location(
 
     1. Checks the hour bounds, resolves the column names and casts the coordinates to ``Float64``.
     2. Keeps the rows with ``start_work <= hour < end_work`` (local clock hours, no time-zone
-       conversion) on Monday to Thursday. Friday is left out: the filter is
-       ``dt.weekday() < 5``, and Narwhals numbers Monday as 1.
+       conversion) on Monday to Friday.
     3. Picks each user's most frequent ``(lat, lng)`` pair among those rows, with the kernel
        behind `home_location`. Users without a row in the window are omitted.
 
@@ -98,7 +97,8 @@ def work_location(
     df = _with_datetime_column(df, datetime_col)
     hours = _hour_of_day(df, datetime_col)
     weekday = nw.col(datetime_col).dt.weekday()
-    work = df.filter((weekday < 5) & (hours >= start_work) & (hours < end_work))
+    # Monday to Friday: Narwhals numbers Monday as 1.
+    work = df.filter((weekday <= 5) & (hours >= start_work) & (hours < end_work))
     if len(work) == 0:
         empty = {lat_col: _as_arrow([]), lng_col: _as_arrow([])}
         return _to_user_frame(df, uid_col, _as_arrow([]), empty)
