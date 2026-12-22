@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+import narwhals as nw
+
 from fastmob._core import DistanceConfig
 from fastmob._core import trajectory_distance as _trajectory_distance_kernel
 from fastmob.utils._common import (
     _as_arrow,
     _prepare_trajectory,
-    _trajectory_input,
 )
 
 
@@ -39,51 +40,73 @@ DISTANCE_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
 }
 
 
+_ONE_USER = "trajectory_distance compares two single point-sequences"
+
+
 def _single_sequence(
     traj: Any,
     *,
-    datetime_col: str | None,
-    lat_col: str | None,
-    lng_col: str | None,
-    uid_col: str | None,
-) -> tuple[Any, str, str]:
-    """Prepare one side of a trajectory-pair comparison: a single,
-    chronologically-sorted, null-cleaned point sequence.
+    requirement: str,
+    datetime_col: str | None = None,
+    lat_col: str | None = None,
+    lng_col: str | None = None,
+    uid_col: str | None = None,
+) -> tuple[nw.DataFrame, str, str]:
+    """Prepare one user's trajectory as a chronologically sorted point sequence without nulls.
 
-    Deliberately deviates from Rule 2's nullable-indexed-path convention:
-    this always calls ``_prepare_trajectory(sort=True, drop_nulls=True)``
-    rather than passing an Arrow validity mask into the Rust kernel. DTW,
-    Fréchet, Hausdorff, and LCSS each compare exactly one trajectory per
-    side -- there is no per-user grouping to preserve partial validity
-    across, and none of the four define a "skip this point but keep the
-    sequence" semantics distinct from "drop the null row and shrink the
-    sequence." Cleaning once, up front, in Python is both correct and
-    simpler than threading a validity mask through a kernel that has no
-    group boundaries to align it with.
+    1. Cleans and sorts the input with `_prepare_trajectory`.
+    2. Drops rows without a user id and refuses more than one user.
+
+    Nulls are dropped here rather than passed to the kernel as a validity mask: the sequence-shape kernels compare
+    whole sequences, so there is no per-user range whose partial validity would have to be preserved.
+
+    Parameters
+    ----------
+    traj : dataframe or TrajDataFrame
+        One user's trajectory.
+    requirement : str
+        Start of the error message raised for several users, naming what the caller needs.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
+    Returns
+    -------
+    df : narwhals.DataFrame
+        The sorted rows.
+    lat_col : str
+        Resolved latitude column.
+    lng_col : str
+        Resolved longitude column.
+
+    Raises
+    ------
+    ValueError
+        When the input holds several users.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({"datetime": pd.to_datetime(["2020-01-01"]), "lat": [0.0], "lng": [1.0]})
+    >>> df, lat_col, lng_col = _single_sequence(traj, requirement="needs one user")
+    >>> df.get_column(lng_col).to_list()
+    [1.0]
     """
-    df, datetime_col, lat_col, lng_col, uid_col = _trajectory_input(
-        traj,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
+    df, _, lat_col, lng_col, uid_col = _prepare_trajectory(
+        traj, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
     )
     if uid_col is not None:
+        df = df.drop_nulls(subset=[uid_col])
         n_unique = df.get_column(uid_col).n_unique()
         if n_unique > 1:
             raise ValueError(
-                "trajectory_distance compares two single point-sequences; got "
-                f"{n_unique} distinct users in column {uid_col!r}. Slice to one user first."
+                f"{requirement}; got {n_unique} distinct users in column {uid_col!r}. Slice to one user first."
             )
-    df = _prepare_trajectory(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
-        sort=True,
-        drop_nulls=True,
-    )
     return df, lat_col, lng_col
 
 
@@ -182,6 +205,7 @@ def trajectory_distance(
 
     df_a, lat_a, lng_a = _single_sequence(
         traj_a,
+        requirement=_ONE_USER,
         datetime_col=datetime_col_a,
         lat_col=lat_col_a,
         lng_col=lng_col_a,
@@ -189,6 +213,7 @@ def trajectory_distance(
     )
     df_b, lat_b, lng_b = _single_sequence(
         traj_b,
+        requirement=_ONE_USER,
         datetime_col=datetime_col_b,
         lat_col=lat_col_b,
         lng_col=lng_col_b,

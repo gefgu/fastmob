@@ -15,23 +15,9 @@ import narwhals as nw
 import numpy as np
 
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import LAT_CANDIDATES, LNG_CANDIDATES, _pick_existing_column
+from fastmob.utils._common import _detect_trajectory_columns
 
 from ..network._nearest import nearest_candidate
-
-
-def _detect_lat_lng(df: nw.DataFrame, lat_col: str | None, lng_col: str | None) -> tuple[str, str]:
-    if lat_col is None:
-        lat_col = _pick_existing_column(df.columns, LAT_CANDIDATES)
-    if lng_col is None:
-        lng_col = _pick_existing_column(df.columns, LNG_CANDIDATES)
-    missing = [name for name, col in [("latitude", lat_col), ("longitude", lng_col)] if col is None]
-    if missing:
-        raise ValueError(
-            f"Could not detect required column(s): {missing}. Available columns: {df.columns}. "
-            "Pass the column name(s) explicitly."
-        )
-    return lat_col, lng_col
 
 
 def join_with_pois(
@@ -81,7 +67,7 @@ def join_with_pois(
         ``None``/``inf``/``None`` for every trajectory point.
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    lat_col, lng_col = _detect_lat_lng(df, lat_col, lng_col)
+    _, lat_col, lng_col, _ = _detect_trajectory_columns(df, lat_col=lat_col, lng_col=lng_col, require_datetime=False)
 
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = pois.get_column(poi_lat_col).to_numpy().astype(np.float64)
@@ -136,7 +122,7 @@ def join_with_pois_by_category(
         the same backend as `traj`.
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    lat_col, lng_col = _detect_lat_lng(df, lat_col, lng_col)
+    _, lat_col, lng_col, _ = _detect_trajectory_columns(df, lat_col=lat_col, lng_col=lng_col, require_datetime=False)
     query_lat = df.get_column(lat_col).to_numpy().astype(np.float64)
     query_lng = df.get_column(lng_col).to_numpy().astype(np.float64)
 

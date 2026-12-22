@@ -16,32 +16,9 @@ import numpy as np
 
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
-    DATETIME_CANDIDATES,
-    LAT_CANDIDATES,
-    LNG_CANDIDATES,
+    _detect_trajectory_columns,
     _extract_timestamps,
-    _pick_existing_column,
 )
-
-
-def _detect_lat_lng_datetime(
-    df: nw.DataFrame, lat_col: str | None, lng_col: str | None, datetime_col: str | None
-) -> tuple[str, str, str]:
-    if lat_col is None:
-        lat_col = _pick_existing_column(df.columns, LAT_CANDIDATES)
-    if lng_col is None:
-        lng_col = _pick_existing_column(df.columns, LNG_CANDIDATES)
-    if datetime_col is None:
-        datetime_col = _pick_existing_column(df.columns, DATETIME_CANDIDATES)
-    missing = [
-        name for name, col in [("latitude", lat_col), ("longitude", lng_col), ("datetime", datetime_col)] if col is None
-    ]
-    if missing:
-        raise ValueError(
-            f"Could not detect required column(s): {missing}. Available columns: {df.columns}. "
-            "Pass the column name(s) explicitly."
-        )
-    return lat_col, lng_col, datetime_col
 
 
 def join_with_events(
@@ -98,7 +75,7 @@ def join_with_events(
     from fastmob._core import nearest_event_within_window
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    lat_col, lng_col, datetime_col = _detect_lat_lng_datetime(df, lat_col, lng_col, datetime_col)
+    datetime_col, lat_col, lng_col, _ = _detect_trajectory_columns(df, datetime_col, lat_col, lng_col)
 
     query_lat = df.get_column(lat_col).to_numpy().astype(np.float64)
     query_lng = df.get_column(lng_col).to_numpy().astype(np.float64)

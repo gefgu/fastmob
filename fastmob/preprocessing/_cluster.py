@@ -83,14 +83,7 @@ def cluster(
         uid_col=uid_col,
         cast_float_coordinates=True,
     )
-    df = _prepare_trajectory(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
-        sort=True,
-    )
+    df, *_ = _prepare_trajectory(df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col)
 
     arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, uid_col))
     uid_values = arrow_columns.get(uid_col) if uid_col is not None else None

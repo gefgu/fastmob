@@ -178,13 +178,14 @@ class TrajDataFrame(BaseDataFrame):
 
         if sort:
             nw_df = nw.from_native(self.df, eager_only=True)
-            self.df = _prepare_trajectory(
+            sorted_df, *_ = _prepare_trajectory(
                 nw_df,
                 datetime_col=self.datetime_col,
                 lat_col=self.lat_col,
                 lng_col=self.lng_col,
                 uid_col=self.uid_col,
-            ).to_native()
+            )
+            self.df = sorted_df.to_native()
             self.sorted = True
 
     # ------------------------------------------------------------------

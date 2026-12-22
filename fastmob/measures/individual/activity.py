@@ -86,18 +86,6 @@ def _with_activity_fallback(
     return df, activity_col
 
 
-def _resolve_start_column(columns: list[str], start_time_col: str | None) -> str | None:
-    if start_time_col is not None:
-        return start_time_col
-    return _pick_existing_column(columns, TIMESTAMP_CANDIDATES)
-
-
-def _resolve_end_column(columns: list[str], end_time_col: str | None) -> str | None:
-    if end_time_col is not None:
-        return end_time_col
-    return _pick_existing_column(columns, _END_TIMESTAMP_CANDIDATES)
-
-
 def _factorize_activities(df: nw.DataFrame, activity_col: str) -> tuple[list[Any], nw.Series]:
     import pyarrow.compute as pc
 
@@ -214,8 +202,8 @@ def daily_activity_distribution(
         activity_col = _pick_existing_column(nw_df.columns, ACTIVITY_CANDIDATES)
     if day_col is None:
         day_col = _pick_existing_column(nw_df.columns, DAY_CANDIDATES)
-    start_time_col = _resolve_start_column(nw_df.columns, start_time_col)
-    end_time_col = _resolve_end_column(nw_df.columns, end_time_col)
+    start_time_col = start_time_col or _pick_existing_column(nw_df.columns, TIMESTAMP_CANDIDATES)
+    end_time_col = end_time_col or _pick_existing_column(nw_df.columns, _END_TIMESTAMP_CANDIDATES)
     if start_time_col is None or start_time_col not in nw_df.columns:
         raise ValueError(
             "start_time_col could not be auto-detected. "

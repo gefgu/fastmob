@@ -379,7 +379,7 @@ class TestPrepareTrajectory:
 
         nw_df = nw.from_native(df_in, eager_only=True)
         datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(nw_df)
-        df = _prepare_trajectory(
+        df, *_ = _prepare_trajectory(
             nw_df,
             datetime_col=datetime_col,
             lat_col=lat_col,
@@ -394,7 +394,7 @@ class TestPrepareTrajectory:
         from fastmob.measures._common import _prepare_trajectory
 
         nw_df = nw.from_native(self._make_df(), eager_only=True)
-        result = _prepare_trajectory(
+        result, *_ = _prepare_trajectory(
             nw_df,
             datetime_col="datetime",
             lat_col="lat",
@@ -474,10 +474,6 @@ class TestPrepareTrajectory:
         assert df.get_column(lat_col).to_list() == [0.0, 1.0, 3.0]
         assert df.get_column(lat_col).dtype == nw.Float64
         assert df.get_column(lng_col).dtype == nw.Float64
-
-    def test_drop_nulls_false_preserves_null_coordinate_rows(self):
-        df, *_ = self._prepare(self._make_df(), sort=False, drop_nulls=False)
-        assert len(df) == 4
 
     def test_detect_raises_on_missing_column_before_prepare(self):
         import narwhals as nw

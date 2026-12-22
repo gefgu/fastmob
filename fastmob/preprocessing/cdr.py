@@ -10,7 +10,7 @@ from fastmob._core import cdr_approx_travel_minutes as _cdr_approx_travel_minute
 from fastmob._core import cdr_trip_indices as _cdr_trip_indices
 from fastmob._core import cdr_visitation_stays as _cdr_visitation_stays
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _ROW_ORDER_COL
+from fastmob.utils._common import _ROW_ORDER_COL, _empty_like, _with_datetime_column
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 _VISITATION_COLUMNS = [
@@ -53,13 +53,6 @@ def _require_columns(df: nw.DataFrame, columns: list[str]) -> None:
         raise ValueError(f"Missing required column(s): {missing}. Available columns: {df.columns}.")
 
 
-def _with_datetime_column(df: nw.DataFrame, column: str) -> nw.DataFrame:
-    try:
-        return df.with_columns(nw.col(column).cast(nw.Datetime).alias(column))
-    except Exception:  # noqa: BLE001
-        return df.with_columns(nw.col(column).str.to_datetime().alias(column))
-
-
 def _timestamp_seconds(df: nw.DataFrame, column: str) -> list[float]:
     return (
         df.with_columns((nw.col(column).dt.timestamp("ms") / 1000.0).alias("__fastmob_ts_s__"))
@@ -86,10 +79,6 @@ def _stable_codes(values: list[Any]) -> list[int]:
             codes[value] = len(codes)
         out.append(codes[value])
     return out
-
-
-def _empty_native(columns: list[str], backend: Any) -> Any:
-    return nw.from_dict({col: [] for col in columns}, backend=backend).to_native()
 
 
 def _validate_travel_parameters(avg_speed_kmh: float, circuity: float) -> None:
@@ -180,7 +169,7 @@ def cdr_to_visitation_df(
     )
 
     if len(df) == 0:
-        return _empty_native(_VISITATION_COLUMNS, df.implementation)
+        return _empty_like(df, _VISITATION_COLUMNS)
 
     _, group_ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_column))
 
@@ -197,7 +186,7 @@ def cdr_to_visitation_df(
     )
 
     if not starts:
-        return _empty_native(_VISITATION_COLUMNS, df.implementation)
+        return _empty_like(df, _VISITATION_COLUMNS)
 
     stay_lats = [float(np.median(lats[start:end])) for start, end in zip(starts, ends)]
     stay_lons = [float(np.median(lons[start:end])) for start, end in zip(starts, ends)]
@@ -311,7 +300,7 @@ def cdr_to_trips_df(
     df = df.sort(user_id_column, "start_timestamp", _ROW_ORDER_COL).drop(_ROW_ORDER_COL)
 
     if len(df) == 0:
-        return _empty_native(_TRIPS_COLUMNS, df.implementation)
+        return _empty_like(df, _TRIPS_COLUMNS)
 
     _, group_ends = _build_presorted_user_ends(len(df), _uid_arrow(df, user_id_column))
 
@@ -340,7 +329,7 @@ def cdr_to_trips_df(
 
     origins, destinations = _cdr_trip_indices(has_departure, group_ends)
     if not origins:
-        return _empty_native(_TRIPS_COLUMNS, df.implementation)
+        return _empty_like(df, _TRIPS_COLUMNS)
 
     estimated_travel_minutes = _cdr_approx_travel_minutes(
         [lats[i] for i in origins],

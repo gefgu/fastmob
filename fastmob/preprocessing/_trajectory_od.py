@@ -8,7 +8,6 @@ import numpy as np
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _detect_trajectory_columns,
     _prepare_trajectory,
     _to_native,
 )
@@ -96,23 +95,14 @@ def trajectory_to_od(
     >>> len(result)
     1
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
-    )
 
-    df = _prepare_trajectory(
-        df,
+    df, _, lat_col, lng_col, uid_col = _prepare_trajectory(
+        unwrap_native(traj),
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
         sort=not presorted,
-        drop_nulls=True,
     )
     df = df.filter(nw.col(lat_col).is_between(-90.0, 90.0) & nw.col(lng_col).is_between(-180.0, 180.0))
     if len(df) == 0:
@@ -198,22 +188,13 @@ def trajectory_to_trips(
     """
     from fastmob.core.trips_dataframe import Trips
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
-    )
-    df = _prepare_trajectory(
-        df,
+    df, datetime_col, lat_col, lng_col, uid_col = _prepare_trajectory(
+        unwrap_native(traj),
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
         sort=not presorted,
-        drop_nulls=True,
     )
     df = df.filter(nw.col(lat_col).is_between(-90.0, 90.0) & nw.col(lng_col).is_between(-180.0, 180.0))
     if len(df) == 0:

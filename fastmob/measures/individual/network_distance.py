@@ -19,11 +19,7 @@ import numpy as np
 from fastmob._core import haversine_m_batch
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
-    LAT_CANDIDATES,
-    LNG_CANDIDATES,
-    UID_CANDIDATES,
     _detect_trajectory_columns,
-    _pick_existing_column,
     _prepare_trajectory,
 )
 
@@ -89,12 +85,8 @@ def jump_lengths_road(
     numpy.ndarray
         One value per consecutive same-user pair (length: `len(traj) - n_users`).
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
-    )
-    df = _prepare_trajectory(
-        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, sort=True, drop_nulls=True
+    df, _, lat_col, lng_col, uid_col = _prepare_trajectory(
+        unwrap_native(traj), datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
     )
     # Polars keeps NaN through drop_nulls; a fix without coordinates cannot be snapped.
     df = df.filter(~nw.col(lat_col).is_nan(), ~nw.col(lng_col).is_nan())
@@ -170,18 +162,9 @@ def radius_of_gyration_road(
         backend as input.
     """
     df = nw.from_native(unwrap_native(traj), eager_only=True)
-    if lat_col is None:
-        lat_col = _pick_existing_column(df.columns, LAT_CANDIDATES)
-    if lng_col is None:
-        lng_col = _pick_existing_column(df.columns, LNG_CANDIDATES)
-    if uid_col is None:
-        uid_col = _pick_existing_column(df.columns, UID_CANDIDATES)
-    missing = [name for name, col in [("latitude", lat_col), ("longitude", lng_col)] if col is None]
-    if missing:
-        raise ValueError(
-            f"Could not detect required column(s): {missing}. Available columns: {df.columns}. "
-            "Pass the column name(s) explicitly."
-        )
+    _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+        df, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, require_datetime=False
+    )
     if uid_col is None:
         raise ValueError(
             f"Could not detect a user-id column. Available columns: {df.columns}. Pass uid_col explicitly."

@@ -20,49 +20,7 @@ import numpy as np
 
 from fastmob._core import cluster_trajectory_shape_signatures, trajectory_shape_signatures
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _prepare_trajectory, _trajectory_input
-
-
-def _single_trajectory_lat_lng(
-    traj: Any,
-    *,
-    datetime_col: str | None,
-    lat_col: str | None,
-    lng_col: str | None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Prepare one trajectory into a chronologically-sorted, null-cleaned
-    (lats, lngs) NumPy pair.
-
-    Deliberately deviates from Rule 2's nullable-indexed-path convention,
-    the same documented precedent `fastmob/trajectory/_distance.py`'s
-    `_single_sequence` already established: each list element here is
-    already one independent whole sequence, with no per-user grouping to
-    preserve partial validity across.
-    """
-    df, datetime_col, lat_col, lng_col, uid_col = _trajectory_input(
-        traj,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=None,
-    )
-    if uid_col is not None and uid_col in df.columns:
-        n_unique = df.get_column(uid_col).n_unique()
-        if n_unique > 1:
-            raise ValueError(
-                "cluster_trajectory_shapes requires each list element to be a single "
-                f"user's trajectory; got {n_unique} distinct users in column {uid_col!r}."
-            )
-    df = _prepare_trajectory(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
-        sort=True,
-        drop_nulls=True,
-    )
-    return df.get_column(lat_col).to_numpy(), df.get_column(lng_col).to_numpy()
+from fastmob.trajectory._distance import _single_sequence
 
 
 def cluster_trajectory_shapes(
@@ -133,10 +91,17 @@ def cluster_trajectory_shapes(
     if len(trajectories) == 0:
         return np.empty(0, dtype=np.int64)
 
-    prepared = [
-        _single_trajectory_lat_lng(traj, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col)
-        for traj in trajectories
-    ]
+    requirement = "cluster_trajectory_shapes requires each list element to be a single user's trajectory"
+    prepared = []
+    for traj in trajectories:
+        df, lat, lng = _single_sequence(
+            traj,
+            requirement=requirement,
+            datetime_col=datetime_col,
+            lat_col=lat_col,
+            lng_col=lng_col,
+        )
+        prepared.append((df.get_column(lat).to_numpy(), df.get_column(lng).to_numpy()))
 
     signature_len = depth * (depth + 1) // 2
     flat_signatures = trajectory_shape_signatures(prepared, depth)

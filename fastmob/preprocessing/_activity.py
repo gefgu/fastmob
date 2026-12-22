@@ -16,16 +16,8 @@ from typing import Any
 
 import narwhals as nw
 
+from fastmob.preprocessing._transport_mode import _as_native_and_wrapper
 from fastmob.utils._common import _with_datetime_column
-
-
-def _as_native_and_wrapper(staypoints: Any) -> tuple[Any, Any]:
-    """Return ``(native_df, staypoints_or_None)`` -- mirrors
-    `_transport_mode._as_native_and_wrapper`.
-    """
-    if hasattr(staypoints, "df"):
-        return staypoints.df, staypoints
-    return staypoints, None
 
 
 def create_activity_flag(

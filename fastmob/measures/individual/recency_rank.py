@@ -6,6 +6,7 @@ import narwhals as nw
 
 from fastmob._core import recency_rank_presorted, recency_rank_values_indexed
 from fastmob.core.base import unwrap_native
+from fastmob.measures.individual.frequency_rank import _unpack_rank
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
@@ -15,15 +16,6 @@ from fastmob.utils._common import (
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
-
-
-def _unpack_rank(raw: tuple[Any, Any, Any, Any]) -> tuple[Any, Any, Any, Any]:
-    return (
-        _as_arrow(raw[0]),
-        _as_arrow(raw[1]),
-        _as_arrow(raw[2]),
-        raw[3],
-    )
 
 
 def recency_rank(

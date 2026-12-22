@@ -564,109 +564,89 @@ def _detect_trajectory_columns(
     return datetime_col, lat_col, lng_col, uid_col
 
 
-def _trajectory_input(
+def _prepare_trajectory(
     traj: Any,
     *,
-    datetime_col: str | None,
-    lat_col: str | None,
-    lng_col: str | None,
-    uid_col: str | None,
+    datetime_col: str | None = None,
+    lat_col: str | None = None,
+    lng_col: str | None = None,
+    uid_col: str | None = None,
+    sort: bool = True,
 ) -> tuple[nw.DataFrame, str, str, str, str | None]:
-    """Normalize a TrajDataFrame or dataframe-like trajectory input."""
-    native = getattr(traj, "df", traj)
-    datetime_col = datetime_col or getattr(traj, "datetime_col", None)
-    lat_col = lat_col or getattr(traj, "lat_col", None)
-    lng_col = lng_col or getattr(traj, "lng_col", None)
-    uid_col = uid_col or getattr(traj, "uid_col", None)
+    """Turn a trajectory input into a clean, optionally sorted, Narwhals dataframe.
+
+    1. Unwraps a fastmob dataframe wrapper such as ``TrajDataFrame``, taking its column names as defaults.
+    2. Resolves the columns not named with `_detect_trajectory_columns`.
+    3. Ensures the datetime column has a datetime dtype.
+    4. Drops rows with a null datetime, latitude or longitude.
+    5. Optionally sorts by ``[uid, datetime]``; rows with equal keys keep their input order.
+    6. Casts latitude and longitude to ``Float64``.
+
+    Parameters
+    ----------
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend, wrapped or not.
+    datetime_col : str, optional
+        Datetime column; taken from the wrapper or auto-detected when None.
+    lat_col : str, optional
+        Latitude column; taken from the wrapper or auto-detected when None.
+    lng_col : str, optional
+        Longitude column; taken from the wrapper or auto-detected when None.
+    uid_col : str, optional
+        User-ID column; taken from the wrapper or auto-detected when None. A frame without one is a single user.
+    sort : bool, optional
+        Whether to sort. When False, rows keep their input order.
+
+    Returns
+    -------
+    df : narwhals.DataFrame
+        The cleaned rows.
+    datetime_col : str
+        Resolved datetime column.
+    lat_col : str
+        Resolved latitude column.
+    lng_col : str
+        Resolved longitude column.
+    uid_col : str or None
+        Resolved user-ID column, or None.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({
+    ...     "datetime": pd.to_datetime(["2020-01-02", "2020-01-01"]),
+    ...     "lat": [1, 0],
+    ...     "lng": [0, 0],
+    ... })
+    >>> df, datetime_col, lat_col, lng_col, uid_col = _prepare_trajectory(traj)
+    >>> df.get_column(lat_col).to_list(), uid_col
+    ([0.0, 1.0], None)
+    """
+    from fastmob.core.base import unwrap_native
+
+    native = unwrap_native(traj)
+    if native is not traj:
+        datetime_col = datetime_col or getattr(traj, "datetime_col", None)
+        lat_col = lat_col or getattr(traj, "lat_col", None)
+        lng_col = lng_col or getattr(traj, "lng_col", None)
+        uid_col = uid_col or getattr(traj, "uid_col", None)
     df = nw.from_native(native, eager_only=True)
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col
     )
-    df = _with_datetime_column(df, datetime_col)
-    if df.schema[lat_col] != nw.Float64 or df.schema[lng_col] != nw.Float64:
-        df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
-    required = [datetime_col, lat_col, lng_col] + ([uid_col] if uid_col is not None else [])
-    return df.drop_nulls(subset=required), datetime_col, lat_col, lng_col, uid_col
 
-
-def _prepare_trajectory(
-    nw_df: nw.DataFrame,
-    *,
-    datetime_col: str,
-    lat_col: str,
-    lng_col: str,
-    uid_col: str | None = None,
-    sort: bool = True,
-    drop_nulls: bool = True,
-) -> nw.DataFrame:
-    """Optionally sort and cast a trajectory into a clean DataFrame.
-
-    This is the standard preprocessing pipeline shared by all trajectory-based
-    measures (jump lengths, radius of gyration, etc.).  It:
-
-    1. Drops nulls in the required coordinate/datetime columns.
-    2. Optionally sorts by ``[uid, datetime]`` (with a stable row-order
-       tiebreaker) to ensure chronological order within each user.
-    3. Casts lat/lng to ``Float64``.
-
-    Parameters
-    ----------
-    nw_df:
-        Narwhals trajectory dataframe.
-    datetime_col
-        Resolved column names. Use ``_detect_trajectory_columns`` before
-        calling this function.
-    lat_col
-        Resolved column names. Use ``_detect_trajectory_columns`` before
-        calling this function.
-    lng_col
-        Resolved column names. Use ``_detect_trajectory_columns`` before
-        calling this function.
-    uid_col
-        Resolved column names. Use ``_detect_trajectory_columns`` before
-        calling this function.
-    sort:
-        Whether to sort by user and datetime. When False, rows keep their
-        input order after null rows are dropped.
-    drop_nulls:
-        Whether to drop rows with null datetime/lat/lng values before returning.
-
-    Returns
-    -------
-    nw.DataFrame
-        The cleaned Narwhals DataFrame.
-
-    Examples
-    --------
-    >>> import pandas as pd, narwhals as nw
-    >>> df = pd.DataFrame({
-    ...     "datetime": pd.date_range("2020-01-01", periods=3, freq="h"),
-    ...     "lat": [0.0, 1.0, 2.0],
-    ...     "lng": [0.0, 0.0, 0.0],
-    ...     "uid": ["u1", "u1", "u1"],
-    ... })
-    >>> nw_df = nw.from_native(df, eager_only=True)
-    >>> clean_df = _prepare_trajectory(nw_df, datetime_col="datetime", lat_col="lat", lng_col="lng", uid_col="uid")
-    """
     if sort:
-        nw_df = nw_df.with_row_index(_ROW_ORDER_COL)
-
-    nw_df = _with_datetime_column(nw_df, datetime_col)
-
-    if drop_nulls:
-        nw_df = nw_df.drop_nulls(subset=[datetime_col, lat_col, lng_col])
+        df = df.with_row_index(_ROW_ORDER_COL)
+    df = _with_datetime_column(df, datetime_col)
+    df = df.drop_nulls(subset=[datetime_col, lat_col, lng_col])
     if sort:
         sort_cols = [uid_col, datetime_col, _ROW_ORDER_COL] if uid_col else [datetime_col, _ROW_ORDER_COL]
-        nw_df = nw_df.sort(*sort_cols)
-
-    nw_df = nw_df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
+        df = df.sort(*sort_cols)
+    df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
     if sort:
-        nw_df = nw_df.drop(_ROW_ORDER_COL)
+        df = df.drop(_ROW_ORDER_COL)
 
-    return nw_df
+    return df, datetime_col, lat_col, lng_col, uid_col
 
 
 def _value_offsets_from_index_ranges(

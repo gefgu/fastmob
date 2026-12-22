@@ -6,7 +6,7 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._common import _as_arrow, _detect_required_column
 
 try:
     from fastmob._core import stvd_emd as _stvd_emd
@@ -17,13 +17,6 @@ _TIME_CANDIDATES = ["time_bin", "time", "hour", "timestamp"]
 _WEIGHT_CANDIDATES = ["mean_volume", "volume", "weight", "count", "density"]
 _LAT_CANDIDATES = ["center_lat", "lat", "latitude"]
 _LNG_CANDIDATES = ["center_lng", "lng", "lon", "longitude"]
-
-
-def _detect_column(columns: list[str], candidates: list[str], role: str) -> str:
-    for c in candidates:
-        if c in columns:
-            return c
-    raise ValueError(f"Could not find a {role!r} column. Tried: {candidates}. Available: {columns}")
 
 
 def _route_and_call(
@@ -133,13 +126,12 @@ def stvd_emd(
     nw_a = nw.from_native(dist_a, eager_only=True)
     nw_b = nw.from_native(dist_b, eager_only=True)
 
-    cols_a = nw_a.columns
     cols_b = nw_b.columns
 
-    tc = time_col or _detect_column(cols_a, _TIME_CANDIDATES, "time")
-    wc = weight_col or _detect_column(cols_a, _WEIGHT_CANDIDATES, "weight")
-    lac = lat_col or _detect_column(cols_a, _LAT_CANDIDATES, "latitude")
-    lnc = lng_col or _detect_column(cols_a, _LNG_CANDIDATES, "longitude")
+    tc = _detect_required_column(nw_a, time_col, _TIME_CANDIDATES)
+    wc = _detect_required_column(nw_a, weight_col, _WEIGHT_CANDIDATES)
+    lac = _detect_required_column(nw_a, lat_col, _LAT_CANDIDATES)
+    lnc = _detect_required_column(nw_a, lng_col, _LNG_CANDIDATES)
 
     for col, role in [(tc, "time"), (wc, "weight"), (lac, "latitude"), (lnc, "longitude")]:
         if col not in cols_b:
