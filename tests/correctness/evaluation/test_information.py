@@ -27,6 +27,11 @@ def test_information_gain_known_value():
     assert information_gain(true, pred) == pytest.approx(float(expected), rel=1e-9)
 
 
+def test_information_gain_counts_a_zero_observation_as_zero():
+    # 0 * log 0 = 0, so the zero entries add nothing, whatever was predicted for them.
+    assert information_gain([0, 0, 4], [1, 0, 2]) == pytest.approx(np.log(2.0))
+
+
 # ---------------------------------------------------------------------------
 # kullback_leibler_divergence
 # ---------------------------------------------------------------------------

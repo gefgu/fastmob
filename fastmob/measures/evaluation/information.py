@@ -20,16 +20,16 @@ def information_gain(true: ArrayLike, pred: ArrayLike) -> float:
     \\mathrm{IG} = \\sum_i \\frac{y_i}{N} \\log\\left(\\frac{y_i}{\\hat{y}_i}\\right)
     \\]
 
-    where \\(N = \\sum_i y_i\\).
+    where \\(N = \\sum_i y_i\\). A term with \\(y_i = 0\\) is 0, the limit of \\(y \\log y\\).
 
     Only ``true`` is scaled by its total; ``pred`` is used as given, unlike in `kullback_leibler_divergence`.
 
     Parameters
     ----------
     true : array-like
-        Ground truth target values (must be positive).
+        Ground truth target values, zero or positive.
     pred : array-like
-        Estimated target values (must be positive).
+        Estimated target values, positive wherever ``true`` is; a 0 there gives infinity.
 
     Returns
     -------
@@ -49,7 +49,9 @@ def information_gain(true: ArrayLike, pred: ArrayLike) -> float:
     n = float(np.sum(t))
     if n == 0.0:
         return 0.0
-    return float(np.sum((t / n) * np.log(t / p)))
+    t, p = np.broadcast_arrays(t, p)
+    observed = t != 0
+    return float(np.sum((t[observed] / n) * np.log(t[observed] / p[observed])))
 
 
 def kullback_leibler_divergence(true: ArrayLike, pred: ArrayLike) -> float:
