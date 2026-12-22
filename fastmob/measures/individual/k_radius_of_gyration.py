@@ -54,7 +54,7 @@ def k_radius_of_gyration(
         Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
         columns. Without a user-ID column the whole frame is one individual.
     k : int, optional
-        Number of most-visited locations to consider, meant to be at least 2 (not validated).
+        Number of most-visited locations to consider, at least 1; with 1 the radius is 0.
         Default 2.
     datetime_col : str, optional
         Datetime column; auto-detected when None.
@@ -70,6 +70,11 @@ def k_radius_of_gyration(
     dataframe
         One row per user with columns ``[uid_col, "k_radius_of_gyration"]`` (without the uid
         column for a single individual), in the input's backend.
+
+    Raises
+    ------
+    ValueError
+        If ``k`` is below 1.
 
     Examples
     --------
@@ -93,6 +98,8 @@ def k_radius_of_gyration(
     --------
     radius_of_gyration : Radius of gyration over all visited locations.
     """
+    if k < 1:
+        raise ValueError(f"k must be at least 1, got {k}")
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,

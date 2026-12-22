@@ -59,7 +59,7 @@ def _select_visit_columns(
     1. Selects the named ``columns``, plus ``day_col`` when ``day_filter`` needs it. When none is
        named, keeps the first column so the number of visits is not lost.
     2. With ``day_filter`` ``"weekdays"`` or ``"weekends"``, keeps the rows whose day name
-       (case-insensitive) belongs to it. Any other value keeps every row.
+       (case-insensitive) belongs to it. None keeps every row.
 
     Parameters
     ----------
@@ -80,7 +80,7 @@ def _select_visit_columns(
     Raises
     ------
     ValueError
-        When ``day_filter`` is requested without a day column.
+        When ``day_filter`` is unknown, or requested without a day column.
 
     Examples
     --------
@@ -89,6 +89,8 @@ def _select_visit_columns(
     >>> _select_visit_columns(df, ["purpose"], day_col="day", day_filter="weekends").rows()
     [('B', 'Sunday')]
     """
+    if day_filter is not None and day_filter not in _DAY_FILTERS:
+        raise ValueError(f"day_filter must be one of {list(_DAY_FILTERS)} or None, got {day_filter!r}")
     allowed_days = _DAY_FILTERS.get(day_filter)
     wanted = [*columns, day_col if allowed_days else None]
     names = list(dict.fromkeys(name for name in wanted if name)) or df.columns[:1]

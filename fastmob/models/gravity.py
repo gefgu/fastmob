@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from fastmob.core.locations_dataframe import ModelLocations
 
 _COV_TYPES = ("nonrobust", "HC0", "HC1")
+_GRAVITY_TYPES = ("singly constrained", "globally constrained")
 # Two-sided 95% quantile of the normal distribution.
 _Z_95 = 1.959964
 # Mean Earth radius in km; keep in sync with `EARTH_RADIUS_KM` in fastmob-core/src/utils/haversine.rs.
@@ -338,6 +339,11 @@ class Gravity:
     The places are given as a ``Locations`` catalogue (``Locations.from_tessellation`` builds one from a table with
     a tile id, latitude, longitude, a relevance column and, to generate flows, a total outflow column).
 
+    Raises
+    ------
+    ValueError
+        If ``gravity_type`` is not one of the two accepted values.
+
     Examples
     --------
     >>> import pandas as pd
@@ -381,6 +387,8 @@ class Gravity:
         gravity_type: str = "singly constrained",
         name: str = "Gravity model",
     ) -> None:
+        if gravity_type not in _GRAVITY_TYPES:
+            raise ValueError(f"gravity_type must be one of {list(_GRAVITY_TYPES)}, got {gravity_type!r}")
         if deterrence_func_args is None:
             deterrence_func_args = [-2.0]
         self._name = name

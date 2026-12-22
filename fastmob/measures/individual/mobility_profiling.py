@@ -528,6 +528,10 @@ def intermittance_and_degree_of_return(
          u1            2.5             0.588          1.0               1.5
          u2            3.0             0.464          1.0               2.0
     """
+    if cold_start_strategy not in get_args(COLD_START_STRATEGIES):
+        raise ValueError(
+            f"cold_start_strategy must be one of {list(get_args(COLD_START_STRATEGIES))}, got {cold_start_strategy!r}"
+        )
     nw_df = nw.from_native(unwrap_native(visits), eager_only=True)
     user_id_col = user_id_col or _column_attribute(visits, "uid_col")
     datetime_col = datetime_col or _column_attribute(visits, "datetime_col")
