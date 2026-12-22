@@ -10,7 +10,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.constants import DEST_CANDIDATES, DESTINATION, FLOW, FLOW_CANDIDATES, ORIGIN, ORIGIN_CANDIDATES
-from fastmob.utils._common import _all_unsigned_integer_arrow, _as_arrow, _joint_factorize_arrow_values, _present_mask
+from fastmob.utils._common import (
+    _all_unsigned_integer_arrow,
+    _as_arrow,
+    _decoded_arrow,
+    _joint_factorize_arrow_values,
+    _present_mask,
+)
 
 _FLOW_ROLES = ("origin", "destination", "flow")
 
@@ -95,11 +101,43 @@ def _endpoint_kind(dtype: pa.DataType):
 def _harmonised_endpoints(
     observed_origin: Any, observed_destination: Any, predicted_origin: Any, predicted_destination: Any
 ) -> list[pa.Array]:
-    """Preserve endpoint identities across backends and Arrow representations."""
+    """Preserve endpoint identities across backends and Arrow representations.
+
+    1. Decodes each column to a plain Arrow array.
+    2. Rejects origins (or destinations) whose kinds of id differ between the two tables.
+    3. Casts the four columns to one type, so that equal ids compare equal.
+    4. When they cannot share a type, replaces the values by codes instead.
+
+    Parameters
+    ----------
+    observed_origin : Any
+        Origin ids of the observed table, as accepted by `_as_arrow`.
+    observed_destination : Any
+        Destination ids of the observed table.
+    predicted_origin : Any
+        Origin ids of the predicted table.
+    predicted_destination : Any
+        Destination ids of the predicted table.
+
+    Returns
+    -------
+    list of pyarrow.Array
+        The four columns in the order given, all of one Arrow type.
+
+    Raises
+    ------
+    ValueError
+        When the ids of the two tables have incompatible types.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> a, b, c, d = _harmonised_endpoints(pa.array([1], pa.int32()), pa.array([2]), pa.array([1]), pa.array([2]))
+    >>> a.type, c.type
+    (DataType(int64), DataType(int64))
+    """
     columns = (observed_origin, observed_destination, predicted_origin, predicted_destination)
-    arrays = [_as_arrow(column) for column in columns]
-    arrays = [a.combine_chunks() if isinstance(a, pa.ChunkedArray) else a for a in arrays]
-    arrays = [a.dictionary_decode() if pa.types.is_dictionary(a.type) else a for a in arrays]
+    arrays = [_decoded_arrow(column) for column in columns]
     kinds = [_endpoint_kind(a.type) if pc.any(_present_mask(a)).as_py() else None for a in arrays]
     for role, observed, predicted in (("origin", 0, 2), ("destination", 1, 3)):
         left, right = kinds[observed], kinds[predicted]
@@ -248,7 +286,7 @@ def common_part_of_commuters(
     >>> observed = pd.DataFrame({"origin": ["a", "a"], "destination": ["b", "c"], "flow": [10, 5]})
     >>> predicted = pd.DataFrame({"origin_area": ["a", "a"], "destination_area": ["b", "c"], "count": [10, 10]})
     >>> round(common_part_of_commuters(observed, predicted), 3)
-    0.8
+    0.857
     """
     from fastmob._core import common_part_of_commuters as _cpc
     from fastmob._core import common_part_of_commuters_u64 as _cpc_u64

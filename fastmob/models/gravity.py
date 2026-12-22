@@ -11,7 +11,7 @@ import pyarrow.compute as pc
 from fastmob import _core
 from fastmob.constants import FLOW, RELEVANCE, TOT_OUTFLOW
 from fastmob.core import FlowDataFrame, Locations
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._common import _as_arrow, _poisson_deviance
 
 
 def ci(i, number_locs):
@@ -141,12 +141,6 @@ def _concentrated_poisson(design, response, origin, robust):
     pvalues = np.array([math.erfc(abs(v) / math.sqrt(2.0)) for v in z])
     interval = np.column_stack([beta - 1.959964 * bse, beta + 1.959964 * bse])
 
-    def deviance(fitted):
-        positive = y > 0
-        term = np.zeros_like(y)
-        term[positive] = y[positive] * np.log(y[positive] / fitted[positive])
-        return float(2.0 * np.sum(term - (y - fitted)))
-
     unique, inverse_index = np.unique(y, return_inverse=True)
     log_factorial = np.array([math.lgamma(v + 1.0) for v in unique])[inverse_index]
     llf = float(np.sum(y * np.log(mu) - mu - log_factorial))
@@ -155,8 +149,8 @@ def _concentrated_poisson(design, response, origin, robust):
         bse=bse,
         pvalues=pvalues,
         _interval=interval,
-        deviance=deviance(mu),
-        null_deviance=deviance(np.full_like(y, y.mean())),
+        deviance=_poisson_deviance(y, mu),
+        null_deviance=_poisson_deviance(y, np.full_like(y, y.mean())),
         nobs=len(y),
         llf=llf,
         pearson_chi2=float(np.sum((y - mu) ** 2 / mu)),

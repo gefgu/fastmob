@@ -157,6 +157,58 @@ def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[s
     return {name: table.column(name).combine_chunks() for name in names}
 
 
+def _decoded_arrow(values: Any) -> pa.Array:
+    """Return `_as_arrow` values as one plain array: chunks combined and dictionary (categorical) values decoded.
+
+    Parameters
+    ----------
+    values : Any
+        A column as accepted by `_as_arrow`.
+
+    Returns
+    -------
+    pyarrow.Array
+        The same values, typed as the dictionary's value type when the input was dictionary-encoded.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> _decoded_arrow(pa.array(["a", "b", "a"]).dictionary_encode()).type
+    DataType(string)
+    """
+    array = _as_arrow(values)
+    if isinstance(array, pa.ChunkedArray):
+        array = array.combine_chunks()
+    return array.dictionary_decode() if pa.types.is_dictionary(array.type) else array
+
+
+def _poisson_deviance(observed: np.ndarray, fitted: np.ndarray) -> float:
+    """Return the Poisson deviance ``2 * sum(y * log(y / mu) - (y - mu))``, a zero count contributing ``2 * mu``.
+
+    Parameters
+    ----------
+    observed : numpy.ndarray
+        Observed counts ``y``, zero or positive.
+    fitted : numpy.ndarray
+        Expected counts ``mu``, positive wherever the observed count is positive.
+
+    Returns
+    -------
+    float
+        The deviance, 0 for a perfect fit.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> _poisson_deviance(np.array([0.0, 2.0]), np.array([1.0, 2.0]))
+    2.0
+    """
+    positive = observed > 0
+    term = np.zeros_like(observed, dtype=np.float64)
+    term[positive] = observed[positive] * np.log(observed[positive] / fitted[positive])
+    return float(2.0 * np.sum(term - (observed - fitted)))
+
+
 def _finite_arrow_array(values: Any) -> pa.Array | pa.ChunkedArray:
     """Cast to a float64 Arrow array and drop non-finite entries."""
     arr = pc.cast(_as_arrow(values), pa.float64())

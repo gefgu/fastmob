@@ -20,9 +20,8 @@ from fastmob.integration._columns import (
     _coordinate_arrow,
     _object_series,
     _result_series,
-    _values_arrow,
 )
-from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _timestamp_arrow
+from fastmob.utils._common import _as_arrow, _decoded_arrow, _detect_trajectory_columns, _timestamp_arrow
 
 
 def join_with_events(
@@ -104,8 +103,8 @@ def join_with_events(
     events = nw.from_native(events_df, eager_only=True)
     event_lat = _coordinate_arrow(events, event_lat_col)
     event_lng = _coordinate_arrow(events, event_lng_col)
-    event_ids = _values_arrow(events, event_id_col)
-    event_types = _values_arrow(events, event_type_col)
+    event_ids = _decoded_arrow(events.get_column(event_id_col))
+    event_types = _decoded_arrow(events.get_column(event_type_col))
 
     n_points = len(df)
     if len(events) == 0:

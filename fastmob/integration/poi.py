@@ -16,8 +16,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core.base import unwrap_native
-from fastmob.integration._columns import _coordinate_arrow, _result_series, _values_arrow
-from fastmob.utils._common import _detect_trajectory_columns
+from fastmob.integration._columns import _coordinate_arrow, _result_series
+from fastmob.utils._common import _decoded_arrow, _detect_trajectory_columns
 
 from ..network._nearest import nearest_candidate
 
@@ -125,8 +125,8 @@ def join_with_pois(
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
-    poi_ids = _values_arrow(pois, poi_id_col)
-    poi_names = _values_arrow(pois, poi_name_col)
+    poi_ids = _decoded_arrow(pois.get_column(poi_id_col))
+    poi_names = _decoded_arrow(pois.get_column(poi_name_col))
 
     rows, distances_m = _nearest_poi_rows(
         _coordinate_arrow(df, lat_col), _coordinate_arrow(df, lng_col), poi_lat, poi_lng
@@ -207,8 +207,8 @@ def join_with_pois_by_category(
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
-    poi_ids = _values_arrow(pois, poi_id_col)
-    categories = _values_arrow(pois, category_col)
+    poi_ids = _decoded_arrow(pois.get_column(poi_id_col))
+    categories = _decoded_arrow(pois.get_column(category_col))
 
     columns = []
     for category in sorted(pc.unique(categories).to_pylist()):

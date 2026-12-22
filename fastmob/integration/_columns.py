@@ -39,14 +39,6 @@ def _coordinate_arrow(df: nw.DataFrame, column: str) -> pa.Array:
     return pc.fill_null(pc.cast(_as_arrow(df.get_column(column)), pa.float64()), float("nan"))
 
 
-def _values_arrow(df: nw.DataFrame, column: str) -> pa.Array:
-    """Return a column as plain Arrow values, decoding a categorical (dictionary) column."""
-    values = _as_arrow(df.get_column(column))
-    if pa.types.is_dictionary(values.type):
-        return values.cast(values.type.value_type)
-    return values
-
-
 def _result_series(df: nw.DataFrame, name: str, values: pa.Array | pa.ChunkedArray) -> nw.Series:
     """Wrap an Arrow array as a series of ``df``'s backend, ready for ``df.with_columns``.
 

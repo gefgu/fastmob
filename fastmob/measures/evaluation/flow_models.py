@@ -12,7 +12,7 @@ import pyarrow.compute as pc
 
 from fastmob.constants import DESTINATION, FLOW, ORIGIN
 from fastmob.measures.evaluation.cpc import common_part_of_commuters, common_part_of_links
-from fastmob.utils._common import _as_arrow, _present_mask
+from fastmob.utils._common import _as_arrow, _poisson_deviance, _present_mask
 
 
 def _pairs(flows: Any) -> pa.Table:
@@ -38,13 +38,6 @@ def _pairs(flows: Any) -> pa.Table:
         .aggregate([("flow", "sum")])
         .rename_columns(["origin", "destination", "flow"])
     )
-
-
-def _deviance(y: np.ndarray, fitted: np.ndarray) -> float:
-    fitted = np.clip(fitted, 1e-12, None)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        term = np.where(y > 0, y * np.log(y / fitted), 0.0)
-    return float(2.0 * np.sum(term - (y - fitted)))
 
 
 def _ranks(values: np.ndarray) -> np.ndarray:
@@ -178,23 +171,19 @@ def compare_flow_models(observed: Any, models: Mapping[str, Any] | Any, pairs: s
         y = np.nan_to_num(joined["observed"].to_numpy(zero_copy_only=False).astype(float))
         mu = np.nan_to_num(joined["predicted"].to_numpy(zero_copy_only=False).astype(float))
 
-        dev, null = _deviance(y, mu), _deviance(y, np.full_like(y, y.mean()))
+        # A model flow of 0 on a pair with observed flow would make the deviance infinite.
+        dev = _poisson_deviance(y, np.clip(mu, 1e-12, None))
+        null = _poisson_deviance(y, np.clip(np.full_like(y, y.mean()), 1e-12, None))
         r = np.corrcoef(y, mu)[0, 1] if y.std() > 0 and mu.std() > 0 else float("nan")
         rho = np.corrcoef(_ranks(y), _ranks(mu))[0, 1] if y.std() > 0 and mu.std() > 0 else float("nan")
         out["model"].append(name)
         out["n_pairs"].append(len(y))
         out["observed_flow"].append(float(y.sum()))
         out["model_flow"].append(float(mu.sum()))
-        out["cpc"].append(float(common_part_of_commuters(_as_flow(obs_pairs), _as_flow(pred_pairs))))
-        out["cpl"].append(float(common_part_of_links(_as_flow(obs_pairs), _as_flow(pred_pairs))))
+        out["cpc"].append(float(common_part_of_commuters(obs_pairs, pred_pairs)))
+        out["cpl"].append(float(common_part_of_links(obs_pairs, pred_pairs)))
         out["r_squared"].append(float(r * r))
         out["spearman"].append(float(rho))
         out["poisson_deviance"].append(dev)
         out["pseudo_r_squared"].append(1.0 - dev / null if null > 0 else float("nan"))
     return pa.table(out)
-
-
-def _as_flow(pairs: pa.Table) -> Any:
-    from fastmob.core.flow_dataframe import FlowDataFrame
-
-    return FlowDataFrame(pairs, tile_id="tile_id")
