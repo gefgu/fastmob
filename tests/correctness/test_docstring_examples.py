@@ -1,4 +1,4 @@
-"""The examples in the docstrings of the fitting, flow-comparison and network APIs must run."""
+"""The examples in the docstrings of the fitting, flow-comparison, network and stay-detection APIs must run."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ import pytest
         "fastmob.network.od_flow",
         "fastmob.network.road_graph",
         "fastmob.network.snap",
+        "fastmob.preprocessing._stay_locations",
     ],
 )
 def test_docstring_examples_run(module):
