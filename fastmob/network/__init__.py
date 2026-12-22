@@ -1,4 +1,16 @@
-"""Network-constrained distance: road/rail graph construction and routing."""
+"""Distances and flows along road and rail networks.
+
+The usual steps:
+
+1. Build a graph: `build_road_graph` or `build_rail_graph`.
+2. Prepare it for routing: `RoadNetwork.build`.
+3. Attach points to it: `snap_locations_to_graph`.
+4. Ask for route distances, geometries or flows, or map-match a trace with `match_trajectory`.
+"""
+
+from typing import Any
+
+import numpy as np
 
 from fastmob.constants import (
     CAR_SPEED_FACTOR,
@@ -15,8 +27,31 @@ from .road_graph import RoadNetwork
 from .snap import snap_locations_to_graph
 
 
-def haversine_m_batch(lat1, lng1, lat2, lng2):
-    """Compute distances in metres; prefer ``fastmob.utils.haversine``."""
+def haversine_m_batch(lat1: Any, lng1: Any, lat2: Any, lng2: Any) -> np.ndarray:
+    """Compute straight-line distances in metres; prefer ``fastmob.utils.haversine``.
+
+    Parameters
+    ----------
+    lat1 : array-like of float
+        Origin latitudes in degrees.
+    lng1 : array-like of float
+        Origin longitudes in degrees.
+    lat2 : array-like of float
+        Destination latitudes in degrees.
+    lng2 : array-like of float
+        Destination longitudes in degrees.
+
+    Returns
+    -------
+    numpy.ndarray
+        One distance per pair.
+
+    Examples
+    --------
+    >>> from fastmob.network import haversine_m_batch
+    >>> round(float(haversine_m_batch([0.0], [0.0], [0.0], [1.0])[0]))
+    111195
+    """
     from fastmob.utils import haversine
 
     return haversine(lat1, lng1, lat2, lng2)

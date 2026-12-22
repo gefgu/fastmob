@@ -22,11 +22,16 @@ import pytest
         "fastmob.measures.fitting.xmin_selection",
         "fastmob.measures.evaluation.flow_models",
         "fastmob.models.gravity",
+        "fastmob.network",
+        "fastmob.network._nearest",
         "fastmob.network.builder._access",
         "fastmob.network.builder._cache",
         "fastmob.network.builder._road",
         "fastmob.network.builder._tables",
         "fastmob.network.match",
+        "fastmob.network.od_flow",
+        "fastmob.network.road_graph",
+        "fastmob.network.snap",
     ],
 )
 def test_docstring_examples_run(module):
