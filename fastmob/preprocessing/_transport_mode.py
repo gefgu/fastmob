@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, TypeVar, overload
 import narwhals as nw
 
 from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
-from fastmob.utils._common import _drop_null_datetimes
+from fastmob.utils._common import _arrow_series, _as_arrow, _drop_null_datetimes, _present_mask
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -105,7 +105,7 @@ def predict_transport_mode(
     """Classify each tripleg's transport mode from its average speed.
 
     A row gets the label of the smallest threshold that its speed does not exceed. Rows faster than every
-    threshold, and rows with a missing speed, get the label of the largest threshold.
+    threshold get the label of the largest threshold. Rows with a missing speed (null or NaN) get a null label.
 
     Parameters
     ----------
@@ -155,7 +155,13 @@ def predict_transport_mode(
         else:
             mode_expr = nw.when(nw.col(speed_col) <= threshold).then(nw.lit(label)).otherwise(mode_expr)
 
-    result_native = nw_df.with_columns(mode_expr.alias("mode")).to_native()
+    present = _present_mask(_as_arrow(nw_df.get_column(speed_col)))
+    nw_df = nw_df.with_columns(_arrow_series(nw_df, "__has_speed__", present))
+    result_native = (
+        nw_df.with_columns(nw.when(nw.col("__has_speed__")).then(mode_expr).alias("mode"))
+        .drop("__has_speed__")
+        .to_native()
+    )
 
     if wrapper is not None:
         from fastmob.core.triplegs_dataframe import Triplegs

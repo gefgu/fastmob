@@ -6,10 +6,13 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 
 from fastmob._core import od_edge_counts_presorted
 from fastmob.core.base import BaseDataFrame
 from fastmob.utils._common import (
+    _arrow_series,
     _as_arrow,
     _prepare_trajectory,
     _to_native,
@@ -19,7 +22,6 @@ from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 from ._h3 import latlng_to_h3
 
 if TYPE_CHECKING:
-    import pyarrow as pa
     from narwhals.typing import IntoDataFrame
 
     from fastmob.core import Trips
@@ -275,7 +277,7 @@ def trajectory_to_trips(
     2. Pair each point with the same user's next one (`_pair_locations`); each pair is a trip.
 
     These are movements between consecutive points, not the activity-to-activity trips built from triplegs and
-    staypoints. The result has no user column.
+    staypoints. The user column, when there is one, is kept under its own name and is the first column.
 
     Parameters
     ----------
@@ -300,8 +302,9 @@ def trajectory_to_trips(
     Returns
     -------
     Trips
-        Columns ``trip_id``, ``started_at``, ``finished_at``, ``origin_location_id`` and
-        ``destination_location_id`` (H3 cells), for sparse origin-destination comparisons.
+        Columns ``uid_col`` (without it for a single user), ``trip_id``, ``started_at``, ``finished_at``,
+        ``origin_location_id`` and ``destination_location_id`` (H3 cells), for sparse origin-destination
+        comparisons.
 
     Examples
     --------
@@ -326,12 +329,10 @@ def trajectory_to_trips(
         presorted=presorted,
     )
     if len(df) == 0:
-        return _empty_trajectory_trips(df)
+        return _empty_trajectory_trips(df, uid_col)
     origins, destinations, source_idx, destination_idx = _pair_locations(df, uid_col, drop_self_loops)
     if origins.size == 0:
-        return _empty_trajectory_trips(df)
-
-    from fastmob.core.trips_dataframe import Trips
+        return _empty_trajectory_trips(df, uid_col)
 
     timestamps = df.get_column(datetime_col).to_numpy()
     columns = {
@@ -341,13 +342,22 @@ def trajectory_to_trips(
         "origin_location_id": origins,
         "destination_location_id": destinations,
     }
-    return Trips(nw.from_dict(columns, backend=df.implementation).to_native())
+    return _trips_frame(df, uid_col, columns, source_idx)
 
 
-def _empty_trajectory_trips(df: nw.DataFrame) -> Trips:
-    """Return `Trips` with the columns of `trajectory_to_trips` and no row, in the backend of ``df``."""
+def _trips_frame(df: nw.DataFrame, uid_col: str | None, columns: dict[str, np.ndarray], rows: np.ndarray) -> Trips:
+    """Build `Trips` from ``columns``, led by the user of each trip's first point, ``df`` row ``rows``."""
     from fastmob.core.trips_dataframe import Trips
 
+    trips = nw.from_dict(columns, backend=df.implementation)
+    if uid_col is not None:
+        users = pc.take(_uid_arrow(df, uid_col), pa.array(rows, type=pa.int64()))
+        trips = trips.with_columns(_arrow_series(trips, uid_col, users)).select(uid_col, *columns)
+    return Trips(trips.to_native(), uid_col=uid_col)
+
+
+def _empty_trajectory_trips(df: nw.DataFrame, uid_col: str | None) -> Trips:
+    """Return `Trips` with the columns of `trajectory_to_trips` and no row, in the backend of ``df``."""
     columns = {
         "trip_id": np.array([], dtype=np.int64),
         "started_at": np.array([], dtype="datetime64[us]"),
@@ -355,7 +365,7 @@ def _empty_trajectory_trips(df: nw.DataFrame) -> Trips:
         "origin_location_id": np.array([], dtype=np.uint64),
         "destination_location_id": np.array([], dtype=np.uint64),
     }
-    return Trips(nw.from_dict(columns, backend=df.implementation).to_native())
+    return _trips_frame(df, uid_col, columns, np.array([], dtype=np.int64))
 
 
 trajectory_to_od.__module__ = "fastmob.preprocessing"
