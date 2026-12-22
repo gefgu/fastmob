@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
@@ -49,11 +49,22 @@ def _rows_to_table(rows: Sequence[Sequence[Any]] | np.ndarray, names: Sequence[s
     return pa.table(dict(zip(names, arrays)))
 
 
+def _require_rename_sources(mapping: Mapping[Any, str], available: Collection[Any]) -> None:
+    """Raise ``ValueError`` for a column (or row position) to rename that is not in ``available``."""
+    missing = [source for source in mapping if source not in available]
+    if missing:
+        raise ValueError(f"Cannot rename {missing}: not among the columns {list(available)}")
+
+
 def _rename_native_columns(df: IntoDataFrame, mapping: Mapping[Any, str]) -> IntoDataFrame:
-    """Rename the columns of a native dataframe, returning it unchanged if the backend refuses the rename."""
+    """Rename the columns of a native dataframe, returning it unchanged if the backend refuses the rename.
+
+    A column to rename that ``df`` does not have raises ``ValueError``.
+    """
     mapping = {source: target for source, target in mapping.items() if source != target}
     if not mapping:
         return df
+    _require_rename_sources(mapping, nw.from_native(df, eager_only=True).columns)
     try:
         return nw.from_native(df, eager_only=True).rename(mapping).to_native()
     except Exception:  # noqa: BLE001

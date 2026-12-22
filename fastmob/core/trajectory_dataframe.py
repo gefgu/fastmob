@@ -13,7 +13,12 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob.constants import DATETIME, DEFAULT_CRS, TILE_ID, UID
-from fastmob.core.base import BaseDataFrame, _rename_native_columns, _rows_to_table
+from fastmob.core.base import (
+    BaseDataFrame,
+    _rename_native_columns,
+    _require_rename_sources,
+    _rows_to_table,
+)
 from fastmob.measures.individual import jump_lengths
 from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory
 
@@ -107,6 +112,11 @@ class TrajDataFrame(BaseDataFrame):
         Arbitrary metadata dictionary. Default ``{}``.
     **kwargs
         Ignored.
+
+    Raises
+    ------
+    ValueError
+        If a column or row position to rename is not in the data.
 
     Examples
     --------
@@ -247,9 +257,10 @@ class TrajDataFrame(BaseDataFrame):
         mapping = {source: target for source, target in mapping.items() if source != target}
         if isinstance(df, dict):
             table = pa.table(df)
-            filtered = {source: target for source, target in mapping.items() if source in table.column_names}
-            return table.rename_columns(filtered) if filtered else table
+            _require_rename_sources(mapping, table.column_names)
+            return table.rename_columns(mapping) if mapping else table
         if isinstance(df, (list, np.ndarray)) and len(df) > 0:
+            _require_rename_sources(mapping, range(len(df[0])))
             return _rows_to_table(df, [str(mapping.get(idx, idx)) for idx in range(len(df[0]))])
         return _rename_native_columns(df, mapping)
 

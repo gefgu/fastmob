@@ -5,9 +5,10 @@ routes them through pyarrow directly)."""
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pytest
-from fastmob import TrajDataFrame
+from fastmob import FlowDataFrame, TrajDataFrame
 
 
 def test_construct_from_dict_with_canonical_column_names():
@@ -108,3 +109,34 @@ def test_conversions_are_available_for_arrow_backed_trajectory():
     assert isinstance(tdf.to_polars(), pl.DataFrame)
     assert tdf.to_pandas().columns.tolist() == tdf.df.column_names
     assert tdf.to_polars().height == tdf.df.num_rows
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "dict"])
+def test_renaming_a_column_the_data_lacks_raises(backend):
+    """Polars used to rename none of the columns then, and pandas all but the missing one."""
+    data = {"la": [1.0], "lo": [2.0], "when": [pd.Timestamp("2020-01-01")]}
+    frame = data
+    if backend == "pandas":
+        frame = pd.DataFrame(data)
+    elif backend == "polars":
+        frame = pytest.importorskip("polars").DataFrame(data)
+    elif backend == "pyarrow":
+        frame = pa.table(data)
+
+    with pytest.raises(ValueError, match="nope"):
+        TrajDataFrame(frame, latitude="la", longitude="nope", datetime="when")
+
+
+def test_renaming_a_position_the_rows_lack_raises():
+    with pytest.raises(ValueError, match="7"):
+        TrajDataFrame([[1.0, 2.0, "2020-01-01"]], latitude=0, longitude=7, datetime=2)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_flow_frame_renaming_a_missing_column_raises(backend):
+    flows = pd.DataFrame({"src": ["A"], "dst": ["B"], "trips": [10]})
+    if backend == "polars":
+        flows = pytest.importorskip("polars").from_pandas(flows)
+
+    with pytest.raises(ValueError, match="count"):
+        FlowDataFrame(flows, origin="src", destination="dst", flow="count")

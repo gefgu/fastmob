@@ -50,6 +50,11 @@ class FlowDataFrame(BaseDataFrame):
         Only ``columns`` is read: the column names of ``list`` or ``numpy.ndarray`` input (default ``"0"``, ``"1"``,
         ...).
 
+    Raises
+    ------
+    ValueError
+        If ``origin``, ``destination`` or ``flow`` names a column the data does not have.
+
     Examples
     --------
     >>> import pandas as pd
