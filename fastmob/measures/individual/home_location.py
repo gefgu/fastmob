@@ -29,7 +29,7 @@ def _modal_coordinates_in_hours(
     """Find each user's most visited coordinates within a time-of-day window.
 
     1. Calls ``home_location_presorted`` when ``indices`` is None, else ``home_location_indexed``.
-    2. The kernel counts the rows whose hour is ``>= start_hour`` or ``< end_hour``, or all of a
+    2. The kernel counts the rows whose hour is from ``start_hour`` up to ``end_hour``, or all of a
        user's rows when none is; ties go to the smallest latitude, then longitude.
 
     Parameters
@@ -47,7 +47,7 @@ def _modal_coordinates_in_hours(
     start_hour : int
         First hour of the window.
     end_hour : int
-        Hour at which the window ends, excluded. The window wraps past midnight.
+        Hour at which the window ends, excluded. The window wraps past midnight when ``start_hour`` is the larger.
 
     Returns
     -------
@@ -87,8 +87,9 @@ def home_location(
     """Return the most-visited nighttime location for each user.
 
     The home location :math:`h(u)` of an individual :math:`u` is the location
-    visited most often during the nighttime window
-    ``[start_night, 24) ∪ [0, end_night)`` [CBTDHVSB2012], [PSO2012]:
+    visited most often during the nighttime window, the hours from ``start_night``
+    up to, not including, ``end_night`` (through midnight when ``start_night`` is
+    the larger, as with the default ``[22, 24) ∪ [0, 7)``) [CBTDHVSB2012], [PSO2012]:
 
     .. math::
 
@@ -114,8 +115,9 @@ def home_location(
     start_night : int, optional
         Hour (0–23) at which the nighttime window begins. Default 22.
     end_night : int, optional
-        Hour (0–23) at which the nighttime window ends (exclusive). Default 7. It should be
-        smaller than ``start_night``; otherwise the window covers every hour.
+        Hour (0–23) at which the nighttime window ends (exclusive). Default 7. Smaller than
+        ``start_night``, the window runs through midnight; larger, it is that part of one day
+        (1 to 5 is 01:00 to 05:00). Equal values raise.
     datetime_col : str, optional
         Datetime column; auto-detected when None.
     lat_col : str, optional
@@ -130,6 +132,11 @@ def home_location(
     dataframe
         One row per user with columns ``[uid_col, lat_col, lng_col]`` (using the detected column
         names; without the uid column for a single individual), in the input's backend.
+
+    Raises
+    ------
+    ValueError
+        When ``start_night`` equals ``end_night``, or a column is missing.
 
     Examples
     --------

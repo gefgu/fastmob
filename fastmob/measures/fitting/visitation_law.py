@@ -268,7 +268,7 @@ def _prepare_visitation_law_data(
     start_night : int, optional
         Hour at which the nighttime window of `home_location` begins.
     end_night : int, optional
-        Hour at which it ends.
+        Hour at which it ends, excluded; see `home_location`. It must differ from ``start_night``.
 
     Returns
     -------
@@ -280,7 +280,8 @@ def _prepare_visitation_law_data(
     Raises
     ------
     ValueError
-        If ``h3_resolution`` is invalid, ``locations`` is not global, or a column is missing.
+        If ``h3_resolution`` is invalid, the night bounds are equal, ``locations`` is not global, or a column is
+        missing.
 
     Examples
     --------
@@ -288,6 +289,8 @@ def _prepare_visitation_law_data(
     """
     if isinstance(h3_resolution, bool) or not isinstance(h3_resolution, int) or not 0 <= h3_resolution <= 15:
         raise ValueError("h3_resolution must be an integer between 0 and 15")
+    if start_night == end_night:  # `home_location` is not reached when there are no rows
+        raise ValueError("start_night and end_night must differ, or the night window is empty")
 
     if locations is not None:
         if locations.scope != "global":
@@ -648,7 +651,7 @@ def fit_visitation_law(
     start_night : int, optional
         Hour at which the nighttime window used to infer homes begins.
     end_night : int, optional
-        Hour at which it ends.
+        Hour at which it ends, excluded; see `home_location`. It must differ from ``start_night``.
     min_rf : float, optional
         Smallest ``rf`` used in the fit.
     max_rf : float, optional

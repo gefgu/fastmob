@@ -58,8 +58,8 @@ def max_distance_from_home(
     start_night : int, optional
         Hour (0–23) at which the nighttime window begins, as in `home_location`. Default 22.
     end_night : int, optional
-        Hour (0–23) at which the nighttime window ends (exclusive), as in `home_location`.
-        Default 7.
+        Hour (0–23) at which the nighttime window ends (exclusive), as in `home_location`: larger
+        than ``start_night``, the window is that part of one day; equal values raise. Default 7.
     datetime_col : str, optional
         Datetime column; auto-detected when None.
     lat_col : str, optional

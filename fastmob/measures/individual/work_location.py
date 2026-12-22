@@ -107,8 +107,8 @@ def work_location(
     lngs = _as_arrow(work.get_column(lng_col))
     work_hours = _as_arrow(_hour_of_day(work, datetime_col))
     uid_values, indices, ends = _build_user_ranges_auto(len(work), _uid_arrow(work, uid_col), coordinates=(lats, lngs))
-    # With start < end the kernel's wrapping window covers every hour, so it takes the mode of
-    # all the rows kept above.
+    # The kernel's window is the working window itself, so it takes the mode of all the rows
+    # kept above.
     work_lats, work_lngs = _modal_coordinates_in_hours(lats, lngs, work_hours, indices, ends, start_work, end_work)
     return _to_user_frame(work, uid_col, uid_values, {lat_col: work_lats, lng_col: work_lngs})
 

@@ -49,7 +49,8 @@ def homes_per_location(
     start_night : int, optional
         Hour (0–23) at which the nighttime window begins.  Default: 22.
     end_night : int, optional
-        Hour (0–23) at which the nighttime window ends (exclusive).  Default: 7.
+        Hour (0–23) at which the nighttime window ends (exclusive), as in `home_location`; it must differ from
+        ``start_night``.  Default: 7.
     datetime_col : str or None, optional
         Explicit datetime column name.  Auto-detected when None.
     lat_col : str or None, optional
