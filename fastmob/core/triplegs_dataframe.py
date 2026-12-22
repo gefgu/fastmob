@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 import narwhals as nw
 
 from fastmob._core import tripleg_lengths_attributed
-from fastmob.utils._common import _as_arrow, _narwhals_safe_value, _require_columns
+from fastmob.utils._common import _as_arrow, _narwhals_safe_value, _plain_ids, _require_columns, _restore_ids
 
 from ._hierarchy_common import _UID_CODE_COL, _with_uid_codes
 from .base import BaseDataFrame
@@ -220,7 +220,8 @@ class Triplegs(BaseDataFrame):
             uid_col=uid_col,
             **_stop_parameters(staypoints, stop_kwargs),
         )
-        fixes = nw.from_native(segmented, eager_only=True)
+        source = nw.from_native(segmented, eager_only=True)
+        fixes = _plain_ids(source, uid_col)
         fixes = fixes.sort(([uid_col] if uid_col else []) + [datetime_col])
         fixes = _with_uid_codes(fixes, uid_col)
 
@@ -229,7 +230,8 @@ class Triplegs(BaseDataFrame):
         runs = _add_stop_flags(runs, staypoints, uid_col)
         lengths = _run_lengths(fixes, runs, lat_col, lng_col)
 
-        return Triplegs(_triplegs_table(runs, lengths).to_native(), uid_col=uid_col)
+        table = _restore_ids(_triplegs_table(runs, lengths).to_native(), source, uid_col)
+        return Triplegs(table, uid_col=uid_col)
 
 
 def _stop_parameters(staypoints: Staypoints, overrides: dict[str, Any]) -> dict[str, Any]:
@@ -267,8 +269,10 @@ def _add_door_to_door_times(runs: nw.DataFrame, uid_col: str | None) -> nw.DataF
     prev_finished = nw.col("finished_at").shift(1)
     next_started = nw.col("started_at").shift(-1)
     if uid_col:
-        prev_finished = prev_finished.over(uid_col)
-        next_started = next_started.over(uid_col)
+        # The rows are sorted by user, so a neighbour of another user is no neighbour. PyArrow has no `shift().over()`.
+        code = nw.col(_UID_CODE_COL)
+        prev_finished = nw.when(code == code.shift(1)).then(prev_finished)
+        next_started = nw.when(code == code.shift(-1)).then(next_started)
     runs = runs.with_columns(
         prev_finished.alias("__prev_finished_at__"),
         next_started.alias("__next_started_at__"),
@@ -286,7 +290,7 @@ def _add_stop_flags(runs: nw.DataFrame, staypoints: Staypoints, uid_col: str | N
     # a nanosecond column), which a join on the datetime columns rejects as a type mismatch.
     runs = runs.with_columns(nw.col("started_at").dt.timestamp("ms").alias("__started_at_ms__"))
     stop_keys = (
-        nw.from_native(staypoints.df, eager_only=True)
+        _plain_ids(nw.from_native(staypoints.df, eager_only=True), uid_col)
         .select(user + [staypoints.started_at_col])
         .with_columns(
             nw.col(staypoints.started_at_col).dt.timestamp("ms").alias("__started_at_ms__"),
@@ -350,7 +354,7 @@ def _run_lengths(fixes: nw.DataFrame, runs: nw.DataFrame, lat_col: str, lng_col:
             "length_km": _narwhals_safe_value(_as_arrow(lengths_km)),
         },
         backend=fixes.implementation,
-    )
+    ).with_columns(nw.col(_UID_CODE_COL, "segment_id").cast(nw.UInt32))  # PyArrow joins only on equal key types
 
 
 def _triplegs_table(runs: nw.DataFrame, lengths: nw.DataFrame) -> nw.DataFrame:

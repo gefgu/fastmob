@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 
 from fastmob.constants import DEST_CANDIDATES, ORIGIN_CANDIDATES
-from fastmob.utils._common import _pick_existing_column
+from fastmob.utils._common import _decode_categoricals, _pick_existing_column, _plain_ids, _restore_ids
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame, IntoDataFrameT
@@ -139,7 +139,7 @@ def od_matrix(
     nw_df = nw.from_native(trips, eager_only=True)
     origin_col, destination_col = _detect_od_columns(nw_df, origin_col, destination_col)
 
-    valid_trips = nw_df.drop_nulls(subset=[origin_col, destination_col])
+    valid_trips = _plain_ids(nw_df, origin_col, destination_col).drop_nulls(subset=[origin_col, destination_col])
     if weight_col is None:
         aggregation = nw.len()
     else:
@@ -161,7 +161,7 @@ def od_matrix(
     if sort:
         counts = counts.sort([origin_col, destination_col])
 
-    return counts.to_native()
+    return _restore_ids(counts.to_native(), nw_df, origin_col, destination_col)
 
 
 def od_metrics_per_area(
@@ -217,6 +217,7 @@ def od_metrics_per_area(
     """
     nw_df = nw.from_native(od_df, eager_only=True)
     origin_col, destination_col = _detect_od_columns(nw_df, origin_col, destination_col)
+    nw_df = _decode_categoricals(nw_df, origin_col, destination_col)
 
     all_areas = (
         nw.concat(

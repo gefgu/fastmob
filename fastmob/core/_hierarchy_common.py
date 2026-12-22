@@ -15,7 +15,7 @@ from typing import Any
 
 import narwhals as nw
 
-from fastmob.constants import UID_CANDIDATES
+from fastmob.constants import NULL_I64, UID_CANDIDATES
 from fastmob.utils._common import _factorize_arrow_values, _pick_existing_column, _uint32_series
 
 STARTED_AT_CANDIDATES: list[str] = ["started_at", "datetime", "start_time"]
@@ -69,3 +69,20 @@ def _with_interval_datetimes(df: nw.DataFrame) -> nw.DataFrame:
         nw.col("__started_at_us__").cast(nw.Datetime("us")).alias("started_at"),
         nw.col("__finished_at_us__").cast(nw.Datetime("us")).alias("finished_at"),
     ).drop("__started_at_us__", "__finished_at_us__")
+
+
+def _id_or_sentinel(df: nw.DataFrame, column: str) -> nw.Expr:
+    """``column`` as ``Int64`` with ``NULL_I64`` where the id is missing, whatever holds the gaps.
+
+    Ids are widened to ``Int64`` before filling, since a narrower or unsigned type cannot hold the sentinel. Float
+    ids of pandas are filled first: pandas keeps missing integers as NaN, which cannot be cast.
+
+    >>> import narwhals as nw, pyarrow as pa
+    >>> df = nw.from_native(pa.table({"id": pa.array([1, None], type=pa.uint32())}), eager_only=True)
+    >>> df.select(_id_or_sentinel(df, "id")).get_column("id").to_list()
+    [1, -9223372036854775808]
+    """
+    ids = nw.col(column)
+    if df.implementation.is_pandas_like() and df.schema[column].is_float():
+        return ids.fill_null(NULL_I64).cast(nw.Int64)
+    return ids.cast(nw.Int64).fill_null(NULL_I64)

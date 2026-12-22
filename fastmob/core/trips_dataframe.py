@@ -26,11 +26,19 @@ from fastmob.utils._common import (
     _list_column_from_offsets,
     _narwhals_safe_value,
     _null_sentinel_to_none,
+    _plain_ids,
     _require_columns,
+    _restore_ids,
     _values_to_list,
 )
 
-from ._hierarchy_common import _UID_CODE_COL, _uid_labels_by_code, _with_interval_datetimes, _with_uid_codes
+from ._hierarchy_common import (
+    _UID_CODE_COL,
+    _id_or_sentinel,
+    _uid_labels_by_code,
+    _with_interval_datetimes,
+    _with_uid_codes,
+)
 from .base import BaseDataFrame
 
 if TYPE_CHECKING:
@@ -122,7 +130,9 @@ class Trips(BaseDataFrame):
             )
 
         uid_col = triplegs.uid_col
-        tl_nw = nw.from_native(triplegs.df, eager_only=True)
+        source = nw.from_native(triplegs.df, eager_only=True)
+        tl_nw = _plain_ids(source, uid_col)
+        sp_nw = _plain_ids(sp_nw, uid_col)
         n_sp = len(sp_nw)
         sp_nw = sp_nw if "staypoint_id" in sp_nw.columns else sp_nw.with_row_index("staypoint_id")
 
@@ -150,8 +160,8 @@ class Trips(BaseDataFrame):
         timeline = nw.concat([tl_ts, sp_ts], how="diagonal").sort([group_key, "started_at"])
         timeline = timeline.with_columns(
             nw.col("activity").fill_null(value=False).cast(nw.Boolean),
-            nw.col("staypoint_id").fill_null(NULL_I64).cast(nw.Int64),
-            nw.col("tripleg_id").fill_null(NULL_I64).cast(nw.Int64),
+            _id_or_sentinel(timeline, "staypoint_id"),
+            _id_or_sentinel(timeline, "tripleg_id"),
             nw.col("started_at").dt.timestamp("us").cast(nw.Int64).alias("__started_at_us__"),
             nw.col("finished_at").dt.timestamp("us").cast(nw.Int64).alias("__finished_at_us__"),
         )
@@ -209,7 +219,7 @@ class Trips(BaseDataFrame):
         ]
         if "origin_location_id" in out_dict:
             column_order.extend(["origin_location_id", "destination_location_id"])
-        return Trips(out.select(column_order).to_native(), uid_col=uid_col)
+        return Trips(_restore_ids(out.select(column_order).to_native(), source, uid_col), uid_col=uid_col)
 
     def common_part_of_commuters(self, other: Trips) -> float:
         """Return the common part of commuters (CPC) score against another trip set.

@@ -564,7 +564,7 @@ def _count_kernel_calls(monkeypatch):
         ("no_uid_column", "str", "presorted"),
         ("unsorted_time_within_user", "str", "indexed"),
         ("null_uid_block", "str", "presorted"),
-        ("clean", "categorical", "indexed"),
+        ("clean", "categorical", "presorted"),
         ("clean", "float", "indexed"),
         ("nan_coordinate", "str", "indexed"),
         ("infinite_coordinate", "str", "indexed"),

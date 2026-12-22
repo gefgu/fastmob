@@ -335,7 +335,14 @@ def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
                 # The buffer is shared with pandas and kernels run without the GIL, so another thread must not
                 # mutate the column while one is running.
                 return pa.array(native.to_numpy())
-        array = values.to_arrow()
+        try:
+            array = values.to_arrow()
+        except (pa.ArrowInvalid, pa.ArrowTypeError):
+            if values.dtype != nw.Object:
+                raise
+            return _objects_as_strings(values)
+        if values.dtype == nw.Object and isinstance(array.type, pa.BaseExtensionType):
+            return _objects_as_strings(values)
         return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
     if hasattr(values, "to_arrow"):
         values = values.to_arrow()
@@ -344,6 +351,111 @@ def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
     if isinstance(values, (pa.Array, pa.ChunkedArray)):
         return values
     return pa.array(values)
+
+
+def _objects_as_strings(series: nw.Series) -> pa.Array:
+    """Return a column of Python objects Arrow has no type for (mixed types, UUIDs) as strings.
+
+    Ids only have to be told apart, so their text is enough, as long as two different values never read the same.
+
+    Raises
+    ------
+    ValueError
+        When two different values have the same text, such as ``1`` and ``"1"``.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> series = nw.from_native(pd.Series([1, "a", None], name="uid", dtype=object), series_only=True)
+    >>> _objects_as_strings(series).to_pylist()
+    ['1', 'a', None]
+    """
+    values = series.to_list()
+    texts = [None if missing else str(value) for value, missing in zip(values, series.is_null().to_list())]
+    distinct_values = {(type(value), value) for value, text in zip(values, texts) if text is not None}
+    if len(set(texts) - {None}) < len(distinct_values):
+        raise ValueError(
+            f"Column {series.name!r} mixes types in a way that makes different values look the same, "
+            "such as 1 and '1'. Convert it to a single type first."
+        )
+    return pa.array(texts, type=pa.string())
+
+
+def _decode_categoricals(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
+    """Replace categorical ``columns`` by their plain values, on any backend.
+
+    For values of different columns that are compared or stacked: two categoricals only compare when they have the
+    same categories.
+
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"a": pd.Categorical(["x"])}), eager_only=True)
+    >>> _decode_categoricals(df, "a").to_native()["a"].tolist()
+    ['x']
+    """
+    plain = [
+        _arrow_series(df, column, _decoded_arrow(df.get_column(column))).alias(column)
+        for column in dict.fromkeys(columns)
+        if column in df.columns and isinstance(df.schema[column], (nw.Categorical, nw.Enum))
+    ]
+    return df.with_columns(*plain) if plain else df
+
+
+def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
+    """Make id columns something every backend can sort, group and join.
+
+    1. A column of mixed Python objects becomes strings (see `_objects_as_strings`).
+    2. A dictionary column of a PyArrow table is decoded: PyArrow cannot sort or group it. Give the result's column
+       its type back with `_restore_ids`.
+
+    Columns that are fine already are not touched.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Input of a public function.
+    *columns : str or None
+        Id columns. None and names that are not columns are ignored.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        ``df`` with those columns made plain.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pyarrow as pa
+    >>> table = pa.table({"uid": pa.array(["b", "a"]).dictionary_encode()})
+    >>> _plain_ids(nw.from_native(table, eager_only=True), "uid").schema["uid"]
+    String
+    """
+    objects = [
+        _arrow_series(df, column, df.get_column(column)).alias(column)
+        for column in dict.fromkeys(columns)
+        if column in df.columns and df.schema[column] == nw.Object
+    ]
+    df = df.with_columns(*objects) if objects else df
+    return _decode_categoricals(df, *columns) if df.implementation is nw.Implementation.PYARROW else df
+
+
+def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | None) -> IntoDataFrame:
+    """Dictionary-encode again the columns of a PyArrow result that `_plain_ids` decoded from ``source``.
+
+    Other backends sort and group their categorical columns, so their results are returned unchanged.
+
+    >>> import narwhals as nw, pyarrow as pa
+    >>> source = nw.from_native(pa.table({"uid": pa.array(["a"]).dictionary_encode()}), eager_only=True)
+    >>> str(_restore_ids(pa.table({"uid": ["a"]}), source, "uid").schema.field("uid").type)
+    'dictionary<values=string, indices=int32, ordered=0>'
+    """
+    if source.implementation is not nw.Implementation.PYARROW:
+        return result
+    for column in dict.fromkeys(columns):
+        if column is None or column not in source.columns or column not in result.column_names:
+            continue
+        if isinstance(source.schema[column], (nw.Categorical, nw.Enum)):
+            position = result.column_names.index(column)
+            result = result.set_column(position, column, result.column(column).combine_chunks().dictionary_encode())
+    return result
 
 
 def _present_mask(array: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
@@ -584,6 +696,10 @@ def _factorize_arrow_values(values: ColumnLike, *, sort: bool, labels: bool = Tr
     # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it keeps its
     # meaning (zero rows, or one missing group).
     encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else values
+    # The kernel reads string dictionaries; other categorical values are factorized decoded. Labels come from
+    # ``values``, so they keep the dictionary type.
+    if pa.types.is_dictionary(values.type) and values.type.value_type not in (pa.string(), pa.large_string()):
+        encodable = values.dictionary_decode()
     raw_codes, raw_representatives = factorize_arrow(encodable, sort)
     distinct = pc.take(values, _as_arrow(raw_representatives)) if labels else None
     return _as_arrow(raw_codes), distinct
@@ -1020,7 +1136,7 @@ def _prepare_trajectory(
 
     if sort:
         df = df.with_row_index(ROW_ORDER_COL)
-    df = _with_datetime_column(df, datetime_col)
+    df = _plain_ids(_with_datetime_column(df, datetime_col), uid_col)
     df = _drop_null_datetimes(df, datetime_col).drop_nulls(subset=[lat_col, lng_col])
     if sort:
         sort_cols = [uid_col, datetime_col, ROW_ORDER_COL] if uid_col else [datetime_col, ROW_ORDER_COL]

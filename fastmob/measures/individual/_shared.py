@@ -14,6 +14,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _restore_ids,
     _timestamp_arrow,
     _to_native,
 )
@@ -191,5 +192,5 @@ def _visit_user_frame(
 ) -> IntoDataFrame:
     """Build a visit measure's result from per-user Python lists, with the user id first when there is one."""
     if user_id_col:
-        columns = {user_id_col: user_ids.to_pylist(), **columns}
+        return _restore_ids(_to_native({user_id_col: user_ids, **columns}, df), df, user_id_col)
     return nw.from_dict(columns, backend=df.implementation).to_native()

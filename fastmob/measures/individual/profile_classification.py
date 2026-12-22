@@ -17,7 +17,7 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob._core import cluster_standardized_kmeans_arrow
 from fastmob.constants import ACTIVITY_CANDIDATES
-from fastmob.utils._common import _as_arrow, _detect_visit_columns, _drop_null_datetimes
+from fastmob.utils._common import _as_arrow, _detect_visit_columns, _drop_null_datetimes, _plain_ids, _restore_ids
 
 from .diversity import diversity
 from .entropy import trajectory_entropy
@@ -253,12 +253,14 @@ def compute_profiles(
             "Pass the column name(s) explicitly."
         )
 
+    source = nw_visits
+    nw_visits = _plain_ids(nw_visits, user_id_col, location_id_col, purpose_col)
     if purpose_col is not None and purpose_col in nw_visits.columns:
         location_token_col = "__location_token__"
         df = nw_visits.with_columns(
-            (nw.col(location_id_col).cast(nw.String) + "_" + nw.col(purpose_col).cast(nw.String)).alias(
-                location_token_col
-            )
+            nw.concat_str(
+                [nw.col(location_id_col).cast(nw.String), nw.col(purpose_col).cast(nw.String)], separator="_"
+            ).alias(location_token_col)
         )
     else:
         location_token_col = location_id_col
@@ -287,12 +289,13 @@ def compute_profiles(
     for metric_df in metric_frames:
         profiles = profiles.join(nw.from_native(metric_df, eager_only=True), on=user_id_col, how="left")
 
-    # K-Means needs finite clustering features.
-    profiles = profiles.drop_nulls(subset=_CLUSTER_FEATURES)
+    # K-Means needs finite clustering features. Its starting centres depend on the row order, so fix that order.
+    profiles = profiles.drop_nulls(subset=_CLUSTER_FEATURES).sort(user_id_col)
     if len(profiles) < n_clusters:
         raise ValueError(f"need at least {n_clusters} users with finite profiling metrics, got {len(profiles)}")
 
-    return _cluster_and_label(profiles, n_clusters=n_clusters, random_state=random_state).to_native()
+    labelled = _cluster_and_label(profiles, n_clusters=n_clusters, random_state=random_state).to_native()
+    return _restore_ids(labelled, source, user_id_col)
 
 
 compute_profiles.__module__ = "fastmob.measures.individual"

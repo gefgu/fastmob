@@ -26,6 +26,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _plain_ids,
     _strip_time_zone,
     _timestamp_arrow,
 )
@@ -300,7 +301,7 @@ def _prepare_visitation_law_data(
         lng_col=lng_col,
         require_coordinates=True,
     )
-    df = _strip_time_zone(_drop_null_datetimes(df, timestamp_col), timestamp_col)
+    df = _plain_ids(_strip_time_zone(_drop_null_datetimes(df, timestamp_col), timestamp_col), user_id_col)
     if locations is None:
         placed = _h3_centered_staypoints(df, lat_col=lat_col, lng_col=lng_col, h3_resolution=h3_resolution)
     else:

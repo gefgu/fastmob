@@ -19,6 +19,8 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _plain_ids,
+    _restore_ids,
     _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -229,6 +231,8 @@ def assess_risk(
     )
     if require_datetime or time_precision is not None or attack == "sequence":
         df = _drop_null_datetimes(df, datetime_col)
+    source = df
+    df = _plain_ids(df, uid_col)
     location_ids = None
     if locations is not None:
         if locations.scope != "global":
@@ -265,8 +269,10 @@ def assess_risk(
         h3_resolution=h3_resolution,
         location_ids=location_ids,
     )
-    if not force_instances:
-        return _risk_table(df, result, uid_values, uid_col)
-    return _instance_table(
-        df, result, uid_values, uid_col, lat_col, lng_col, datetime_col if require_datetime else None
-    )
+    if force_instances:
+        table = _instance_table(
+            df, result, uid_values, uid_col, lat_col, lng_col, datetime_col if require_datetime else None
+        )
+    else:
+        table = _risk_table(df, result, uid_values, uid_col)
+    return _restore_ids(table, source, uid_col)

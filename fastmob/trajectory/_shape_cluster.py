@@ -22,6 +22,7 @@ import numpy as np
 from fastmob._core import cluster_trajectory_shape_signatures, trajectory_shape_signatures
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.trajectory._distance import _single_sequence
+from fastmob.utils._common import _plain_ids, _restore_ids
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -170,6 +171,8 @@ def cluster_trajectory_shapes_from_segments(
     """
     nw_df = nw.from_native(unwrap_native(traj), eager_only=True)
     group_cols = [uid_col, segment_col] if uid_col else [segment_col]
+    source = nw_df
+    nw_df = _plain_ids(nw_df, *group_cols)
     keys = nw_df.select(group_cols).unique(maintain_order=True)
 
     trajectories = []
@@ -189,7 +192,7 @@ def cluster_trajectory_shapes_from_segments(
         datetime_col=datetime_col,
     )
     result = keys.with_columns(nw.new_series("shape_cluster", np.asarray(labels), backend=keys.implementation))
-    return result.to_native()
+    return _restore_ids(result.to_native(), source, *group_cols)
 
 
 cluster_trajectory_shapes_from_segments.__module__ = "fastmob.trajectory"

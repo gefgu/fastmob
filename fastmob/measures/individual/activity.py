@@ -21,6 +21,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _factorize_arrow_values,
     _pick_existing_column,
+    _plain_ids,
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
@@ -490,7 +491,7 @@ def activity_transition_matrix(
     df = _select_visit_columns(
         nw_df, [activity_col, user_id_col, timestamp_col], day_col=day_col, day_filter=day_filter
     )
-    df = _drop_null_datetimes(df, timestamp_col)
+    df = _plain_ids(_drop_null_datetimes(df, timestamp_col), user_id_col)
     df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
 
     sort_cols = [col for col in (user_id_col, timestamp_col) if col]

@@ -12,19 +12,29 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
+import pyarrow.compute as pc
 
 from fastmob._core import tours_from_trips
 from fastmob.constants import NULL_I64
 from fastmob.utils._common import (
+    _arrow_series,
     _as_arrow,
     _drop_null_datetimes,
     _list_column_from_offsets,
     _narwhals_safe_value,
+    _plain_ids,
     _require_columns,
+    _restore_ids,
     _values_to_list,
 )
 
-from ._hierarchy_common import _UID_CODE_COL, _uid_labels_by_code, _with_interval_datetimes, _with_uid_codes
+from ._hierarchy_common import (
+    _UID_CODE_COL,
+    _id_or_sentinel,
+    _uid_labels_by_code,
+    _with_interval_datetimes,
+    _with_uid_codes,
+)
 from .base import BaseDataFrame
 
 if TYPE_CHECKING:
@@ -118,7 +128,9 @@ class Tours(BaseDataFrame):
         uid_col = trips.uid_col
         group_key = uid_col if uid_col else "__uid__"
 
-        tl_nw = _drop_null_datetimes(nw.from_native(trips.df, eager_only=True), "started_at")
+        source = _drop_null_datetimes(nw.from_native(trips.df, eager_only=True), "started_at")
+        tl_nw = _plain_ids(source, uid_col)
+        sp_nw = _plain_ids(sp_nw, uid_col)
         if not uid_col:
             tl_nw = tl_nw.with_columns(nw.lit(0, dtype=nw.Int64).alias(group_key))
 
@@ -127,8 +139,8 @@ class Tours(BaseDataFrame):
             nw.col("trip_id").cast(nw.Int64),
             nw.col("started_at").cast(nw.Datetime("us")).dt.timestamp("us").cast(nw.Int64).alias("__started_at_us__"),
             nw.col("finished_at").cast(nw.Datetime("us")).dt.timestamp("us").cast(nw.Int64).alias("__finished_at_us__"),
-            nw.col("__origin_location_id__").fill_null(NULL_I64).cast(nw.Int64),
-            nw.col("__destination_location_id__").fill_null(NULL_I64).cast(nw.Int64),
+            _id_or_sentinel(tl_nw, "__origin_location_id__"),
+            _id_or_sentinel(tl_nw, "__destination_location_id__"),
         )
         tl_nw = _with_uid_codes(tl_nw, uid_col)
         code_to_uid = _uid_labels_by_code(tl_nw, group_key) if uid_col else {}
@@ -168,27 +180,26 @@ class Tours(BaseDataFrame):
             "location_id",
             "journey",
         ]
-        return Tours(out.select(column_order).to_native(), uid_col=uid_col)
+        return Tours(_restore_ids(out.select(column_order).to_native(), source, uid_col), uid_col=uid_col)
 
 
 def _with_endpoint_locations(trips_nw: nw.DataFrame, staypoints_nw: nw.DataFrame) -> nw.DataFrame:
     """Add ``__origin_location_id__``/``__destination_location_id__`` from each trip's two staypoints.
 
-    Staypoint ids are joined with missing ones filled by ``NULL_I64``, so both sides have an ``int64`` key.
+    A missing staypoint or location is ``NULL_I64``. The lookup runs on Arrow arrays, because PyArrow cannot join a
+    table that has list columns such as ``tripleg_ids``.
     """
-    sp_lookup = staypoints_nw.select(
-        nw.col("staypoint_id").cast(nw.Int64),
-        nw.col("location_id").cast(nw.Int64),
+    lookup = staypoints_nw.select(
+        _id_or_sentinel(staypoints_nw, "staypoint_id"), _id_or_sentinel(staypoints_nw, "location_id")
     )
-    origin_lookup = sp_lookup.rename(
-        {"staypoint_id": "__origin_staypoint_key__", "location_id": "__origin_location_id__"}
-    )
-    destination_lookup = sp_lookup.rename(
-        {"staypoint_id": "__destination_staypoint_key__", "location_id": "__destination_location_id__"}
-    )
-    trips_nw = trips_nw.with_columns(
-        nw.col("origin_staypoint_id").fill_null(NULL_I64).cast(nw.Int64).alias("__origin_staypoint_key__"),
-        nw.col("destination_staypoint_id").fill_null(NULL_I64).cast(nw.Int64).alias("__destination_staypoint_key__"),
-    )
-    trips_nw = trips_nw.join(origin_lookup, on="__origin_staypoint_key__", how="left")
-    return trips_nw.join(destination_lookup, on="__destination_staypoint_key__", how="left")
+    staypoint_ids, location_ids = (_as_arrow(lookup.get_column(name)) for name in ("staypoint_id", "location_id"))
+    columns = []
+    for end in ("origin", "destination"):
+        keys = _as_arrow(
+            trips_nw.select(_id_or_sentinel(trips_nw, f"{end}_staypoint_id")).get_column(f"{end}_staypoint_id")
+        )
+        rows = pc.index_in(keys, value_set=staypoint_ids)
+        locations = pc.fill_null(pc.take(location_ids, rows), NULL_I64)
+        name = f"__{end}_location_id__"
+        columns.append(_arrow_series(trips_nw, name, locations).alias(name))
+    return trips_nw.with_columns(*columns)

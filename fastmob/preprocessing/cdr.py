@@ -14,7 +14,14 @@ from fastmob._core import cdr_trip_indices as _cdr_trip_indices
 from fastmob._core import cdr_visitation_stays as _cdr_visitation_stays
 from fastmob.constants import ROW_ORDER_COL
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import _drop_null_datetimes, _empty_like, _require_columns, _with_datetime_column
+from fastmob.utils._common import (
+    _drop_null_datetimes,
+    _empty_like,
+    _plain_ids,
+    _require_columns,
+    _restore_ids,
+    _with_datetime_column,
+)
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 if TYPE_CHECKING:
@@ -171,7 +178,8 @@ def cdr_to_visitation_df(
     df = nw.from_native(unwrap_native(trajectory_df), eager_only=True).with_row_index(ROW_ORDER_COL)
     _require_columns(df, [user_id_column, timestamp_column, venue_column, lat_column, lon_column])
 
-    df = _drop_null_datetimes(df, timestamp_column)
+    source = df
+    df = _plain_ids(_drop_null_datetimes(df, timestamp_column), user_id_column, venue_column)
     df = (
         _with_datetime_column(df, timestamp_column)
         .select([user_id_column, timestamp_column, venue_column, lat_column, lon_column, ROW_ORDER_COL])
@@ -245,7 +253,10 @@ def cdr_to_visitation_df(
         out["main_mode"].append("UNKNOWN")
         out["weight"].append(1.0)
 
-    return nw.from_dict(out, backend=df.implementation).to_native()
+    visits = nw.from_dict(out, backend=df.implementation).to_native()
+    if source.implementation is nw.Implementation.PYARROW and user_id_column in source.columns:
+        visits = _restore_ids(visits, source.rename({user_id_column: "user_id"}), "user_id")
+    return visits
 
 
 def cdr_to_trips_df(
@@ -324,7 +335,8 @@ def cdr_to_trips_df(
         ],
     )
 
-    df = _drop_null_datetimes(df, "start_timestamp")
+    source = df
+    df = _plain_ids(_drop_null_datetimes(df, "start_timestamp"), user_id_column, "area")
     df = _with_datetime_column(df, "start_timestamp")
     df = _with_datetime_column(df, "end_timestamp")
     df = df.sort(user_id_column, "start_timestamp", ROW_ORDER_COL).drop(ROW_ORDER_COL)
@@ -398,4 +410,7 @@ def cdr_to_trips_df(
         out["date"].append(_date_midnight(departure_dt))
         out["day_of_week"].append(departure_dt.strftime("%A").lower())
 
-    return nw.from_dict(out, backend=df.implementation).to_native()
+    trips = nw.from_dict(out, backend=df.implementation).to_native()
+    if source.implementation is nw.Implementation.PYARROW and user_id_column in source.columns:
+        trips = _restore_ids(trips, source.rename({user_id_column: "user_id"}), "user_id")
+    return trips

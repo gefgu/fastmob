@@ -30,6 +30,8 @@ from fastmob.utils._common import (
     _empty_like,
     _factorize_arrow_values,
     _pick_existing_column,
+    _plain_ids,
+    _restore_ids,
     _take_uid_values,
     _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
@@ -423,7 +425,10 @@ def _mean_block_lengths(visits: nw.DataFrame, user_id_col: str) -> nw.DataFrame:
 
     users = visits.select(user_id_col).unique()
     result = users.join(explorations, on=user_id_col, how="left").join(returns, on=user_id_col, how="left")
-    return result.with_columns(nw.col("mean_exploration").fill_null(0.0), nw.col("mean_return").fill_null(0.0))
+    # One row per user in id order: group_by and unique give no order of their own, and clustering depends on it.
+    return result.with_columns(nw.col("mean_exploration").fill_null(0.0), nw.col("mean_return").fill_null(0.0)).sort(
+        user_id_col
+    )
 
 
 def intermittance_and_degree_of_return(
@@ -530,7 +535,8 @@ def intermittance_and_degree_of_return(
     if datetime_col is None:
         datetime_col = _pick_existing_column(nw_df.columns, _TIMESTAMP_CANDIDATES)
 
-    nw_df = _drop_null_datetimes(nw_df, datetime_col)
+    source = nw_df
+    nw_df = _plain_ids(_drop_null_datetimes(nw_df, datetime_col), user_id_col, location_id_col)
     timestamp_col = datetime_col
     if use_trajectory:
         end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES)
@@ -567,15 +573,18 @@ def intermittance_and_degree_of_return(
     result = _mean_block_lengths(nw_df, user_id_col)
     result = result.with_columns(intermittency=(nw.col("mean_exploration") + nw.col("mean_return")))
 
-    data = result.to_dict(as_series=False)
     # Narwhals has no atan2.
-    data["degree_of_return"] = [math.atan2(r, e) for r, e in zip(data["mean_return"], data["mean_exploration"])]
+    degrees = [
+        math.atan2(r, e)
+        for r, e in zip(result.get_column("mean_return").to_list(), result.get_column("mean_exploration").to_list())
+    ]
 
-    return (
-        nw.from_dict(data, backend=nw.get_native_namespace(result))
+    table = (
+        result.with_columns(nw.new_series("degree_of_return", degrees, dtype=nw.Float64, backend=result.implementation))
         .select(user_id_col, "intermittency", "degree_of_return", "mean_return", "mean_exploration")
         .to_native()
     )
+    return _restore_ids(table, source, user_id_col)
 
 
 def exploration_profiling(
@@ -688,6 +697,6 @@ def exploration_profiling(
     ascending = _cluster_ids_by_mean(dor_values, labels)
     label_to_profile = {ascending[0]: "scouters", ascending[1]: "regulars", ascending[2]: "routiners"}
 
-    data = stats_nw.to_dict(as_series=False)
-    data["profile"] = [label_to_profile[label] for label in labels]
-    return nw.from_dict(data, backend=nw.get_native_namespace(stats_nw)).to_native()
+    profiles = [label_to_profile[label] for label in labels]
+    table = stats_nw.with_columns(nw.new_series("profile", profiles, backend=stats_nw.implementation)).to_native()
+    return _restore_ids(table, nw.from_native(visits, eager_only=True), user_id_col or stats_nw.columns[0])

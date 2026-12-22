@@ -189,12 +189,28 @@ def _build_presorted_user_ends(
         # `run_end_encode` at 4M rows. The scan returns None for anything whose runs are not simply "adjacent values
         # compare equal" (strings, dictionaries, nulls), which then takes the Arrow route.
         scan = value_run_boundaries_checked if check_grouped else value_run_boundaries
-        scanned = scan(uid_values)
+        # A dictionary (categorical) column is scanned by its codes, which Arrow has no run kernel for otherwise, and
+        # the labels are taken from the column itself so they keep its type.
+        keys = uid_values
+        if pa.types.is_dictionary(uid_values.type):
+            if isinstance(uid_values, pa.ChunkedArray):
+                uid_values = uid_values.combine_chunks()
+            if len(pc.unique(uid_values.dictionary)) != len(uid_values.dictionary):
+                uid_values = uid_values.dictionary_decode()
+                keys = uid_values
+            else:
+                keys = uid_values.indices
+        scanned = scan(keys)
         if scanned is None:
-            encoded = pc.run_end_encode(uid_values)
-            labels, ends = encoded.values, pc.cast(encoded.run_ends, pa.uint64())
-            if check_grouped and len(pc.unique(labels)) != len(labels):
+            encoded = pc.run_end_encode(keys)
+            runs, ends = encoded.values, pc.cast(encoded.run_ends, pa.uint64())
+            if check_grouped and len(pc.unique(runs)) != len(runs):
                 return None
+            if keys is uid_values:
+                labels = runs
+            else:
+                starts = pa.concat_arrays([pa.array([0], type=pa.uint64()), ends.slice(0, len(ends) - 1)])
+                labels = pc.take(uid_values, starts)
         else:
             # The checked scan stops at the first repeated uid and adds that verdict as a third element.
             if check_grouped and not scanned[2]:

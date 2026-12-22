@@ -6,7 +6,7 @@ import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
 from fastmob.constants import LOCATION_CANDIDATES, LOCATION_TYPE_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _empty_like, _pick_existing_column
+from fastmob.utils._common import _empty_like, _pick_existing_column, _plain_ids, _restore_ids
 
 
 def regularity(
@@ -72,6 +72,9 @@ def regularity(
 
     key_cols = [col for col in (location_id_col, location_type_col) if col] if location_id_col else []
 
+    source = df
+    df = _plain_ids(df, user_id_col, *key_cols)
+
     if len(df) == 0:
         columns = [user_id_col, "regularity"] if user_id_col else ["regularity"]
         return _empty_like(df, columns)
@@ -87,9 +90,10 @@ def regularity(
     else:
         result = totals.with_columns(nw.lit(0).alias("__unique__"))
 
-    return (
+    table = (
         result.with_columns((nw.lit(1.0) - nw.col("__unique__") / nw.col("__total__")).alias("regularity"))
         .select([user_id_col, "regularity"])
         .sort(user_id_col)
         .to_native()
     )
+    return _restore_ids(table, source, user_id_col)

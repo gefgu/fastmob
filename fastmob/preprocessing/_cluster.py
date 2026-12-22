@@ -13,6 +13,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _prepare_trajectory,
+    _restore_ids,
     _to_arrow_columns,
 )
 from fastmob.utils._user_ranges import _build_presorted_user_ends
@@ -118,6 +119,7 @@ def cluster(
         raise ValueError("min_samples must be an integer of at least 1")
     resolution = _resolve_resolution(cluster_radius_km, h3_resolution)
 
+    source = nw.from_native(unwrap_native(traj), eager_only=True)
     df, datetime_col, lat_col, lng_col, uid_col = _prepare_trajectory(
         unwrap_native(traj),
         datetime_col=datetime_col,
@@ -144,7 +146,7 @@ def cluster(
         cluster_series = nw.new_series(name="cluster", values=all_labels, backend=df.implementation)
     except Exception:  # noqa: BLE001
         cluster_series = nw.from_dict({"cluster": all_labels}, backend=df.implementation).get_column("cluster")
-    return df.with_columns(cluster_series).to_native()
+    return _restore_ids(df.with_columns(cluster_series).to_native(), source, uid_col)
 
 
 cluster.__module__ = "fastmob.preprocessing"
