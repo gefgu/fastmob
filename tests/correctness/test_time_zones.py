@@ -14,7 +14,6 @@ import narwhals as nw
 import pandas as pd
 import polars as pl
 import pytest
-
 from fastmob import preprocessing, trajectory
 from fastmob.measures import individual
 from fastmob.utils._common import (
@@ -29,7 +28,9 @@ ZONES = sorted(available_timezones() - {"Factory", "localtime"})  # system files
 INSTANT = pd.Timestamp("2024-06-03 12:00", tz="UTC")
 
 
-@pytest.mark.parametrize("zone", [*ZONES, timezone(timedelta(hours=-3)), timezone(timedelta(hours=5, minutes=45))], ids=str)
+@pytest.mark.parametrize(
+    "zone", [*ZONES, timezone(timedelta(hours=-3)), timezone(timedelta(hours=5, minutes=45))], ids=str
+)
 def test_shared_helpers_read_a_pandas_datetime_of_any_zone(zone) -> None:
     aware = pd.Series([INSTANT, pd.NaT], dtype="datetime64[ns, UTC]").dt.tz_convert(zone)
     df = nw.from_native(pd.DataFrame({"t": aware}), eager_only=True)

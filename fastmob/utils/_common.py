@@ -324,6 +324,16 @@ def _skip_missing_coordinates(df: nw.DataFrame, lat_col: str, lng_col: str) -> n
     ...     _skip_missing_coordinates(df, "lat", "lng").get_column("lat").to_list()
     [None, 1.0]
     """
+    from fastmob._core import coordinates_all_finite
+
+    # On pandas, one scan in Rust of both columns replaces a boolean series per column and per test.
+    plain_floats = df.schema[lat_col] == nw.Float64 and df.schema[lng_col] == nw.Float64
+    if (
+        df.implementation.is_pandas_like()
+        and plain_floats
+        and coordinates_all_finite(_as_arrow(df.get_column(lat_col)), _as_arrow(df.get_column(lng_col)))
+    ):
+        return df
     nulled = [
         nw.when(~nw.col(column).is_nan()).then(nw.col(column)).alias(column)
         for column in (lat_col, lng_col)
@@ -972,9 +982,12 @@ def _hour_of_day(df: nw.DataFrame, datetime_col: str) -> nw.Series:
     """
     local = _strip_time_zone(_with_datetime_column(df, datetime_col), datetime_col)
     hours = nw.col(datetime_col).dt.timestamp("ms") // 3_600_000
-    # `hours % 24` written out: pandas has no modulo for its pyarrow-backed integers.
-    hour = (hours - hours // 24 * 24).cast(nw.Float64).alias("__hour__")
-    return local.select(hour).get_column("__hour__")
+    # pandas has no modulo for its pyarrow-backed integers, where `%` is written out (1.5x slower elsewhere).
+    arrow_backed = df.implementation.is_pandas_like() and hasattr(
+        local.get_column(datetime_col).to_native().dtype, "pyarrow_dtype"
+    )
+    hour = hours - hours // 24 * 24 if arrow_backed else hours % 24
+    return local.select(hour.cast(nw.Float64).alias("__hour__")).get_column("__hour__")
 
 
 def _rechunk_kernel_columns(nw_df: nw.DataFrame, columns: Iterable[str | None]) -> nw.DataFrame:
@@ -1284,7 +1297,11 @@ def _prepare_trajectory(
     if sort:
         df = df.with_row_index(ROW_ORDER_COL)
     df = _plain_ids(_with_datetime_column(df, datetime_col), uid_col)
-    df = _drop_null_datetimes(df, datetime_col).drop_nulls(subset=[lat_col, lng_col])
+    df = _drop_null_datetimes(df, datetime_col)
+    # pandas copies the whole frame to drop nothing.
+    with_nulls = [column for column in (lat_col, lng_col) if df.get_column(column).null_count()]
+    if with_nulls:
+        df = df.drop_nulls(subset=with_nulls)
     if sort:
         sort_cols = [uid_col, datetime_col, ROW_ORDER_COL] if uid_col else [datetime_col, ROW_ORDER_COL]
         df = df.sort(*sort_cols)

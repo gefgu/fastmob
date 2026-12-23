@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import warnings
-from datetime import datetime
 from typing import Any, Literal, NamedTuple
 
 import narwhals as nw
@@ -15,7 +14,13 @@ from fastmob._core import (
     activity_transition_counts,
     daily_activity_percentages,
 )
-from fastmob.constants import ACTIVITY_CANDIDATES, DAY_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
+from fastmob.constants import (
+    ACTIVITY_CANDIDATES,
+    DAY_CANDIDATES,
+    NULL_I64,
+    TIMESTAMP_CANDIDATES,
+    USER_ID_CANDIDATES,
+)
 from fastmob.utils._common import (
     _as_arrow,
     _drop_null_datetimes,
@@ -25,10 +30,12 @@ from fastmob.utils._common import (
     _strip_time_zone,
     _with_datetime_column,
 )
-from fastmob.utils._local_time import _split_at_clock_changes
+from fastmob.utils._local_time import _epoch_us, _split_at_clock_changes
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 # Day names, lower-cased, that each `day_filter` value keeps.
+_US_PER_DAY = 86_400_000_000
+
 _DAY_FILTERS = {
     "weekdays": {"monday", "tuesday", "wednesday", "thursday", "friday"},
     "weekends": {"saturday", "sunday"},
@@ -368,7 +375,7 @@ def _minute_of_day_and_validity(df: nw.DataFrame, column: str, default_minute: i
     """Return the minute of the day of each timestamp, and which timestamps are present.
 
     1. Parses the column when it is not a datetime already.
-    2. Fills nulls with a placeholder instant and reads hour and minute on the wall clock.
+    2. Reads the time of day on the wall clock, from the microseconds since the epoch.
     3. Gives the rows that were null ``default_minute`` and marks them invalid.
 
     Parameters
@@ -396,13 +403,9 @@ def _minute_of_day_and_validity(df: nw.DataFrame, column: str, default_minute: i
     ([90, 1439], [True, False])
     """
     parsed = _strip_time_zone(_with_datetime_column(df, column), column)
-    placeholder = datetime(1970, 1, 1)  # noqa: DTZ001 - the column is naive by now
-
-    valid = ~np.asarray(parsed.get_column(column).is_null().to_list(), dtype=bool)
-    filled = parsed.with_columns(nw.col(column).fill_null(placeholder)).get_column(column)
-    hours = np.asarray(filled.dt.hour().to_list(), dtype=np.int64)
-    minutes = np.asarray(filled.dt.minute().to_list(), dtype=np.int64)
-    minute_of_day = np.where(valid, hours * 60 + minutes, default_minute).astype(np.int64)
+    microseconds = _epoch_us(parsed, column)
+    valid = microseconds != NULL_I64
+    minute_of_day = np.where(valid, microseconds % _US_PER_DAY // 60_000_000, default_minute)
     return minute_of_day, valid
 
 

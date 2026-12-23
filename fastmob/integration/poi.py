@@ -16,6 +16,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob._core import coordinates_all_finite
 from fastmob.core.base import unwrap_native
 from fastmob.integration._columns import _coordinate_arrow, _numpy_series
 from fastmob.utils._common import _arrow_series, _detect_trajectory_columns
@@ -41,6 +42,8 @@ def _query_points(
 
 def _missing_points(query_lat: pa.Array, query_lng: pa.Array) -> np.ndarray:
     """True for the points without finite coordinates, which get no POI and no distance."""
+    if coordinates_all_finite(query_lat, query_lng):
+        return np.zeros(len(query_lat), dtype=bool)
     return ~pc.and_(pc.is_finite(query_lat), pc.is_finite(query_lng)).to_numpy(zero_copy_only=False)
 
 
@@ -76,7 +79,8 @@ def _matched_series(df: nw.DataFrame, name: str, values: np.ndarray, rows: pa.Ar
     """
     if not len(values):
         return _numpy_series(df, name, np.full(len(rows), None, dtype=object))
-    matched = _numpy_series(df, name, values[pc.fill_null(rows, 0).to_numpy(zero_copy_only=False)])
+    positions = pc.fill_null(rows, 0) if rows.null_count else rows
+    matched = _numpy_series(df, name, values[positions.to_numpy(zero_copy_only=False)])
     if not rows.null_count:
         return matched
     found = rows.is_valid()

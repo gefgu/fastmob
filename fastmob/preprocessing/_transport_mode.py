@@ -155,13 +155,14 @@ def predict_transport_mode(
         else:
             mode_expr = nw.when(nw.col(speed_col) <= threshold).then(nw.lit(label)).otherwise(mode_expr)
 
-    present = _present_mask(_as_arrow(nw_df.get_column(speed_col)))
-    nw_df = nw_df.with_columns(_arrow_series(nw_df, "__has_speed__", present))
-    result_native = (
-        nw_df.with_columns(nw.when(nw.col("__has_speed__")).then(mode_expr).alias("mode"))
-        .drop("__has_speed__")
-        .to_native()
-    )
+    speed = nw_df.get_column(speed_col)
+    if speed.null_count() or (speed.dtype.is_float() and speed.is_nan().any()):
+        present = _present_mask(_as_arrow(speed))
+        nw_df = nw_df.with_columns(_arrow_series(nw_df, "__has_speed__", present))
+        nw_df = nw_df.with_columns(nw.when(nw.col("__has_speed__")).then(mode_expr).alias("mode"))
+        result_native = nw_df.drop("__has_speed__").to_native()
+    else:
+        result_native = nw_df.with_columns(mode_expr.alias("mode")).to_native()
 
     if wrapper is not None:
         from fastmob.core.triplegs_dataframe import Triplegs

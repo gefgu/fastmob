@@ -11,7 +11,6 @@ import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-
 from fastmob._core import expand_5min_trajectory_with_imputation_batch_indexed
 from fastmob.core import Locations, Staypoints
 from fastmob.measures.collective import build_stvd, mean_area_volume
@@ -399,7 +398,10 @@ def test_imputation_matches_the_kernel_while_the_clock_does_not_change(seed: int
     indices = np.arange(len(marks), dtype=np.uint64)
 
     _, starts, places, lengths = expand_5min_trajectory_with_imputation_batch_indexed(
-        pa.array(marks), pa.array(marks), pa.array(codes, type=pa.uint32()), pa.array(indices),
+        pa.array(marks),
+        pa.array(marks),
+        pa.array(codes, type=pa.uint32()),
+        pa.array(indices),
         pa.array([len(marks)], type=pa.uint64()),
     )
     utc = _LocalClock(np.array([], dtype=np.int64), np.array([0], dtype=np.int64))

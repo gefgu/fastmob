@@ -19,6 +19,8 @@ from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 from ._shared import _to_user_frame
 from .home_location import _modal_coordinates_in_hours
 
+_HOUR_COL = "__hour__"
+
 
 def work_location(
     traj: IntoDataFrame | BaseDataFrame,
@@ -98,8 +100,8 @@ def work_location(
     df = _drop_null_datetimes(df, datetime_col)
     df = _skip_missing_coordinates(df, lat_col, lng_col)
     df = _with_datetime_column(df, datetime_col)
-    hours = _hour_of_day(df, datetime_col)
-    weekday = nw.col(datetime_col).dt.weekday()
+    df = df.with_columns(_hour_of_day(df, datetime_col).alias(_HOUR_COL))
+    hours, weekday = nw.col(_HOUR_COL), nw.col(datetime_col).dt.weekday()
     # Monday to Friday: Narwhals numbers Monday as 1.
     work = df.filter((weekday <= 5) & (hours >= start_work) & (hours < end_work))
     if len(work) == 0:
@@ -108,7 +110,7 @@ def work_location(
 
     lats = _as_arrow(work.get_column(lat_col))
     lngs = _as_arrow(work.get_column(lng_col))
-    work_hours = _as_arrow(_hour_of_day(work, datetime_col))
+    work_hours = _as_arrow(work.get_column(_HOUR_COL))
     uid_values, indices, ends = _build_user_ranges_auto(len(work), _uid_arrow(work, uid_col), coordinates=(lats, lngs))
     # The kernel's window is the working window itself, so it takes the mode of all the rows
     # kept above.

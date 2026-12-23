@@ -6,13 +6,10 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
-import pyarrow as pa
-import pyarrow.compute as pc
 
 from fastmob._core import od_edge_counts_presorted
 from fastmob.core.base import BaseDataFrame
 from fastmob.utils._common import (
-    _arrow_series,
     _as_arrow,
     _prepare_trajectory,
     _to_native,
@@ -22,6 +19,7 @@ from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 from ._h3 import latlng_to_h3
 
 if TYPE_CHECKING:
+    import pyarrow as pa
     from narwhals.typing import IntoDataFrame
 
     from fastmob.core import Trips
@@ -351,8 +349,8 @@ def _trips_frame(df: nw.DataFrame, uid_col: str | None, columns: dict[str, np.nd
 
     trips = nw.from_dict(columns, backend=df.implementation)
     if uid_col is not None:
-        users = pc.take(_uid_arrow(df, uid_col), pa.array(rows, type=pa.int64()))
-        trips = trips.with_columns(_arrow_series(trips, uid_col, users)).select(uid_col, *columns)
+        # Taken in the backend: converting a column of strings to Arrow and back costs more than the trips.
+        trips = trips.with_columns(df.get_column(uid_col)[rows].alias(uid_col)).select(uid_col, *columns)
     return Trips(trips.to_native(), uid_col=uid_col)
 
 

@@ -41,7 +41,7 @@ from fastmob.utils._common import (
     _timestamps_ms_to_datetime_ns,
     _to_native,
 )
-from fastmob.utils._local_time import _LocalClock, _local_clock
+from fastmob.utils._local_time import _local_clock, _LocalClock
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 COLD_START_STRATEGIES = Literal["frequency", "baseline", "max_frequency", "suffix", "none"]
