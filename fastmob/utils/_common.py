@@ -190,6 +190,28 @@ def _require_columns(df: nw.DataFrame, required: Sequence[str], level: str | Non
     raise ValueError(f"{level} is missing required columns: {missing}")
 
 
+def _in_backend_of(frame: nw.DataFrame, like: nw.DataFrame) -> nw.DataFrame:
+    """Return ``frame`` in the backend of ``like``, so that the two can be joined.
+
+    >>> import narwhals as nw, pandas as pd, polars as pl
+    >>> catalogue = nw.from_native(pd.DataFrame({"location_id": [1]}), eager_only=True)
+    >>> _in_backend_of(catalogue, nw.from_native(pl.DataFrame({"a": [1]}), eager_only=True)).to_native().columns
+    ['location_id']
+    """
+    if frame.implementation == like.implementation:
+        return frame
+    table = frame.to_arrow()
+    if like.implementation.is_pyarrow():  # which refuses to join ``string`` keys to ``large_string`` ones
+        types = like.to_native().schema
+        texts = (pa.string(), pa.large_string())
+        for position, field in enumerate(table.schema):
+            if field.type in texts and field.name in types.names and types.field(field.name).type in texts:
+                table = table.set_column(
+                    position, field.name, table.column(position).cast(types.field(field.name).type)
+                )
+    return nw.from_arrow(table, backend=like.implementation)
+
+
 def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> IntoDataFrame:
     """Build an empty native DataFrame using the same backend as ``nw_df``."""
     return nw.from_dict({col: [] for col in columns}, backend=nw_df.implementation).to_native()

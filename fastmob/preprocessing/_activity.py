@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, overload
 import narwhals as nw
 
 from fastmob.preprocessing._transport_mode import _as_native_and_wrapper
-from fastmob.utils._common import _drop_null_datetimes, _with_datetime_column
+from fastmob.utils._common import _drop_null_datetimes, _in_backend_of, _with_datetime_column
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -279,9 +279,10 @@ def identify_locations(
     location_col = locations.location_id_col
     if locations.uid_col != uid_col:
         home, work = home.rename({uid_col: locations.uid_col}), work.rename({uid_col: locations.uid_col})
+    catalogue = nw.from_native(locations.df, eager_only=True)
+    home, work = _in_backend_of(home, catalogue), _in_backend_of(work, catalogue)
     labeled = (
-        nw.from_native(locations.df, eager_only=True)
-        .join(home, on=locations.uid_col, how="left")
+        catalogue.join(home, on=locations.uid_col, how="left")
         .join(work, on=locations.uid_col, how="left")
         .with_columns(
             nw.when(nw.col(location_col) == nw.col("home_location_id"))

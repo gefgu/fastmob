@@ -26,6 +26,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _in_backend_of,
     _plain_ids,
     _strip_time_zone,
     _timestamp_arrow,
@@ -141,6 +142,7 @@ def _staypoints_at_locations(df: nw.DataFrame, locations: Locations, lat_col: st
             }
         )
     )
+    catalogue = _in_backend_of(catalogue, df)
     placed = df.drop(lat_col, lng_col).join(catalogue, left_on=location_id_col, right_on=_H3_CELL_COL, how="inner")
     # Polars and PyArrow keep only the left key of a join.
     return placed.with_columns(nw.col(location_id_col).alias(_H3_CELL_COL))

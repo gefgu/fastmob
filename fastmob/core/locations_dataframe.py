@@ -10,7 +10,7 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob.constants import LNG_CANDIDATES
-from fastmob.utils._common import _as_arrow, _pick_existing_column, _require_columns
+from fastmob.utils._common import _as_arrow, _in_backend_of, _pick_existing_column, _require_columns
 
 from .base import BaseDataFrame
 
@@ -329,6 +329,7 @@ class Locations(BaseDataFrame):
         if self.scope == "global":
             visit_keys = visits.select(location_id_col).drop_nulls().unique()
             catalogue_keys = catalogue.select(self.location_id_col).rename({self.location_id_col: location_id_col})
+            catalogue_keys = _in_backend_of(catalogue_keys, visit_keys)
             unknown = visit_keys.join(catalogue_keys, on=location_id_col, how="anti")
             if len(unknown) > 0:
                 raise ValueError("Staypoints contains location IDs absent from the global Locations catalogue")
@@ -342,6 +343,7 @@ class Locations(BaseDataFrame):
         catalogue_keys = catalogue.select([self.uid_col, self.location_id_col]).rename(
             {self.uid_col: user_id_col, self.location_id_col: location_id_col}
         )
+        catalogue_keys = _in_backend_of(catalogue_keys, visit_keys)
         unknown = visit_keys.join(catalogue_keys, on=[user_id_col, location_id_col], how="anti")
         if len(unknown) > 0:
             raise ValueError("Staypoints contains (user, location) IDs absent from the user-scoped Locations catalogue")

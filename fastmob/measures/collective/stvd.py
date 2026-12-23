@@ -27,6 +27,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _in_backend_of,
     _present_mask,
 )
 from fastmob.utils._local_time import _split_at_clock_changes
@@ -317,6 +318,7 @@ def build_stvd(
         .select([locations.location_id_col, locations.center_lat_col, locations.center_lng_col])
         .rename({locations.location_id_col: "location_id"})
     )
+    loc_nw = _in_backend_of(loc_nw, volume_nw)
     # PyArrow refuses to join keys of different types, such as signed volumes to an unsigned H3 catalogue.
     id_type = volume_nw.schema["location_id"]
     if loc_nw.schema["location_id"] != id_type:
