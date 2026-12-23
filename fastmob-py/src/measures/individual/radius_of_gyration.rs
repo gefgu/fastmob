@@ -12,8 +12,8 @@ use crate::utils::{
 /// `(radius_km, is_valid)`, one value per user.
 type PyRogResult<'py> = (ArrowPyArray, Bound<'py, PyArray1<bool>>);
 
-/// [`radius_of_gyration_indexed`] without an index: `codes` is the user of each row, below
-/// `num_groups`, or None when all rows are one user's.
+/// Radius of gyration of each user, from user codes instead of row indices: `codes` is the user
+/// of each row, below `num_groups`, or None when all rows are one user's.
 #[pyfunction]
 #[pyo3(signature = (latitudes, longitudes, codes, num_groups))]
 pub fn radius_of_gyration_grouped<'py>(

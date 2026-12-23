@@ -2,7 +2,7 @@
 members = ["fastmob-py"]
 resolver = "2"
 
-# Temporary: build against the sibling checkout until fastmob-core 0.3.1 is on crates.io.
+# Temporary: build against the sibling checkout until fastmob-core 0.4.0 is on crates.io.
 [patch.crates-io]
 fastmob-core = { path = "../fastmob-core" }
 

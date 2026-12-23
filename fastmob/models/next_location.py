@@ -240,7 +240,7 @@ class NextLocationPredictor:
             starts = [0, *end_values[:-1]]
             cache = self._sequences_cache = {
                 _hashable(uid): pc.take(self._codes, self._indices.slice(start, end - start)).to_pylist()
-                for uid, start, end in zip(self._uid_values, starts, end_values, strict=True)
+                for uid, start, end in zip(self._uid_values, starts, end_values)
             }
         return cache
 

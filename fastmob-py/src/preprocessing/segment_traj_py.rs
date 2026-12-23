@@ -152,8 +152,8 @@ impl PySegmentConfig {
 /// end.
 ///
 /// Rows are read as they are, with no per-row validity test, so the caller must only use this
-/// on data the indexed path would not have filtered: no nulls, non-finite coordinates or
-/// null timestamps (see `coordinates_all_finite` and `timestamps_ms_all_valid`). Arrow nulls
+/// on data the indexed path would not have filtered: no nulls, non-finite coordinates (see
+/// `coordinates_all_finite`) or null timestamps. Arrow nulls
 /// are rejected here, but NaN coordinates and the null-timestamp sentinel are not seen.
 #[pyfunction]
 #[pyo3(signature = (latitudes, longitudes, timestamps_ms, ends, config, bucket_ids=None))]
