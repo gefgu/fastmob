@@ -56,6 +56,8 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 
 **Column types**
 
+- `fastmob` now needs `narwhals` 2.16 or newer. Older versions read a time-zone-aware, Arrow-backed pandas column
+  as a time of day, so results that depend on local time were wrong.
 - Polars datetime columns that hold strings are parsed; waiting times and other results were null or empty.
 - On pandas, an integer POI or event id next to a point with no match has the nullable `Int64` or `UInt64` type,
   so no id is rounded.

@@ -97,7 +97,7 @@ jobs:
 
       # Keep this version equal to the lower bound of ``narwhals`` in pyproject.toml.
       - name: Pin the oldest supported Narwhals
-        run: uv pip install "narwhals==2.11.0"
+        run: uv pip install "narwhals==2.16.0"
 
       - name: Tests
         run: uv run --no-sync --group dev --extra vis pytest --ignore=tests/docs -m "not skmob"
