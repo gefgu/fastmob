@@ -139,8 +139,8 @@ def trajectory_entropy(
     >>> result = trajectory_entropy(visits)
     >>> print(result.round(3).to_string(index=False))
     user_id  entropy
-         u1      0.8
-         u2      1.0
+         u1     0.80
+         u2     0.75
     """
     source = _from_native(unwrap_native(visits))
     df, user_id_col, location_id_col = _ordered_visits(visits, user_id_col, location_id_col, timestamp_col)
@@ -209,7 +209,7 @@ def trajectory_predictability(
     >>> print(result.round(3).to_string(index=False))
     user_id  real_entropy  predictability  n_unique_locations  n_steps
          u1         1.600           0.333                   3        4
-         u2         1.585           0.500                   2        3
+         u2         1.189           0.500                   2        3
     """
     source = _from_native(unwrap_native(visits))
     df, user_id_col, location_id_col = _ordered_visits(visits, user_id_col, location_id_col, timestamp_col)

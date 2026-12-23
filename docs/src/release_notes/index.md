@@ -78,6 +78,9 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - `interpolate` with `method="cubic_spline"` inserts different points: it applied only half of each curve's
   curvature, which left a kink at every input point.
 - Float user ids `-0.0` and `0.0` are one user everywhere.
+- `real_entropy`, `trajectory_entropy`, `trajectory_predictability` and the entropy in `compute_profiles` follow
+  the Kontoyiannis estimator. A repeat could overlap the place it was counted at and the last visit was never read.
+  Most values rise by a few percent. scikit-mobility differs only where a repeat reaches the end of a sequence.
 - The generation models read a naive `datetime` as UTC.
 - `GeoSim` draws move times and move choices separately, so a `random_state` gives a different result than before.
 
