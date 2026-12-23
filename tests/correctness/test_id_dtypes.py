@@ -844,7 +844,9 @@ def test_shape_clusters_of_segments_accept_fixed_size_list_ids():
         }
     )
 
-    result = cluster_trajectory_shapes_from_segments(traj, uid_col="uid", segment_col="segment_id", depth=2, epsilon=0.1)
+    result = cluster_trajectory_shapes_from_segments(
+        traj, uid_col="uid", segment_col="segment_id", depth=2, epsilon=0.1
+    )
 
     assert result["uid"].to_list() == ids
 
@@ -874,3 +876,34 @@ def test_compare_to_groups_by_any_nested_type(backend, kind):
     result = compare_to(left, right, "minutes", group_col="uid")
 
     assert [value for _, value in result.groups] == [1.0, 0.0]
+
+
+# Polars exports a sliced Struct or Array column with nulls as an invalid Arrow array.
+def _sliced_ids(kind: str) -> pl.DataFrame:
+    """Rows 3 to 11 of a frame whose ids hold nulls: users a, b and c, and a null."""
+    names = ["a", "a", "b", None, "b", "a", "c", None, "c", "a", "b", "a"]
+    values, dtype = {
+        "struct": ([None if n is None else {"x": n} for n in names], pl.Struct({"x": pl.String})),
+        "array": ([None if n is None else [n] for n in names], pl.Array(pl.String, 1)),
+    }[kind]
+    positions = [float(row % 5) for row in range(12)]
+    times = pd.date_range("2020-01-01", periods=12, freq="h")
+    columns = {"uid": pl.Series(values, dtype=dtype), "datetime": times, "lat": positions, "lng": positions}
+    return pl.DataFrame({**columns, "location_id": [row % 3 for row in range(12)]}).slice(3)
+
+
+@pytest.mark.parametrize("kind", ["struct", "array"])
+def test_sliced_polars_ids_with_nulls(kind):
+    data = _sliced_ids(kind)
+
+    visits = individual.number_of_visits(data)
+    entropy = individual.trajectory_entropy(data)
+    risk = privacy.location_risk(data, knowledge_length=2)
+    groups = compare_to(data, data, "lat", group_col="uid").groups
+
+    simplified = preprocessing.simplify(data, tolerance_m=10.0)
+
+    assert simplified["uid"].n_unique() == 4
+    assert visits.height == 4
+    assert risk.height == entropy["uid"].n_unique() >= 3
+    assert len(groups) == 3

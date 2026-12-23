@@ -162,6 +162,27 @@ def _without_views(data: Any) -> Any:
     return plain
 
 
+def _with_own_rows(data: Any) -> Any:
+    """Give the struct and fixed-size list columns of a Polars frame rows of their own; return anything else as is.
+
+    Polars exports a sliced column of these types that holds nulls as an invalid Arrow array, which raises or aborts
+    the process. Gathering every row builds a valid one.
+
+    >>> import polars as pl
+    >>> sliced = pl.DataFrame({"uid": [{"a": 1}, None, {"a": 2}]}).slice(1)
+    >>> _with_own_rows(sliced)["uid"].to_arrow().to_pylist()
+    [None, {'a': 2}]
+    """
+    pl = sys.modules.get("polars")
+    if pl is None or not isinstance(data, pl.DataFrame):
+        return data
+    nested = [name for name, dtype in data.schema.items() if isinstance(dtype, (pl.Struct, pl.Array))]
+    if not nested:
+        return data
+    rows = pl.arange(0, data.height, eager=True)
+    return data.with_columns([data.get_column(name).gather(rows) for name in nested])
+
+
 def _from_native(data: Any, *, eager_only: bool = True) -> nw.DataFrame:
     """Wrap a caller's dataframe in Narwhals, with its view columns cast to offset types (see `_without_views`).
 
@@ -174,11 +195,9 @@ def _from_native(data: Any, *, eager_only: bool = True) -> nw.DataFrame:
     """
     if isinstance(data, nw.DataFrame):
         native = data.to_native()
-        plain = _without_views(native)
-        if plain is native:
-            return data
-        data = plain
-    return nw.from_native(_without_views(data), eager_only=eager_only)
+        plain = _without_views(_with_own_rows(native))
+        return data if plain is native else nw.from_native(plain, eager_only=eager_only)
+    return nw.from_native(_without_views(_with_own_rows(data)), eager_only=eager_only)
 
 
 def require_optional(module_name: str, extra: str) -> ModuleType:
