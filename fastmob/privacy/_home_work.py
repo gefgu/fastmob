@@ -13,7 +13,7 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob._core import h3_to_latlng_arrow, latlng_to_h3_numpy
-from fastmob.constants import NULL_I64
+from fastmob.constants import MS_PER_HOUR, NO_CELL, NULL_I64
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -41,11 +41,6 @@ if TYPE_CHECKING:
 # The default windows of `home_location` and `work_location`.
 _NIGHT = (22, 7)
 _WORK_HOURS = (8, 18)
-
-# The H3 index of a row without a place, as the kernels mark it.
-_NO_CELL = 2**64 - 1
-
-_MS_PER_HOUR = 3_600_000
 
 
 def _dense_codes(values: np.ndarray, *, sort: bool = False) -> tuple[np.ndarray, np.ndarray]:
@@ -142,8 +137,8 @@ def _home_work_pairs(users: np.ndarray, places: np.ndarray, local_ms: np.ndarray
         return pairs
 
     timed = local_ms != NULL_I64
-    hours = local_ms // _MS_PER_HOUR % 24
-    weekday = (local_ms // (24 * _MS_PER_HOUR) + 3) % 7  # Monday is 0: 1970-01-01 was a Thursday
+    hours = local_ms // MS_PER_HOUR % 24
+    weekday = (local_ms // (24 * MS_PER_HOUR) + 3) % 7  # Monday is 0: 1970-01-01 was a Thursday
     night = timed & ((hours >= _NIGHT[0]) | (hours < _NIGHT[1]))
     working = timed & (weekday < 5) & (hours >= _WORK_HOURS[0]) & (hours < _WORK_HOURS[1])
     detections = []
@@ -228,7 +223,7 @@ def home_work_table(
         codes, labels = _factorize_arrow_values(_uid_arrow(df, uid_col), sort=False)
         users = codes.to_numpy(zero_copy_only=False).astype(np.int64)
 
-    keep = (cells != _NO_CELL) & np.isfinite(lats) & np.isfinite(lngs)
+    keep = (cells != NO_CELL) & np.isfinite(lats) & np.isfinite(lngs)
     local_ms = None
     if datetime_col is not None:
         local = _as_local_time(df, datetime_col)

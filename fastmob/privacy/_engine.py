@@ -14,6 +14,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob._core import latlng_to_h3_numpy, privacy_assess_risk
+from fastmob.constants import NO_CELL
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -138,7 +139,7 @@ def _stand_in_cells(df: nw.DataFrame, location_id_col: str, locations: Locations
     # Resolution-15 cells are about a metre wide, so points 1e-4 degrees apart are in different ones.
     lats = -80.0 + np.arange(len(known), dtype=np.float64) * 1e-4
     cells = _as_arrow(latlng_to_h3_numpy(lats, np.zeros_like(lats), 15)).cast(pa.uint64())
-    return pc.fill_null(pc.take(cells, rows), pa.scalar(2**64 - 1, type=pa.uint64()))
+    return pc.fill_null(pc.take(cells, rows), pa.scalar(NO_CELL, type=pa.uint64()))
 
 
 def _check_h3_resolution(h3_resolution: int) -> None:

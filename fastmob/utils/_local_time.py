@@ -8,17 +8,16 @@ does not change, arithmetic on the clock readings is the same as on instants, so
 from __future__ import annotations
 
 from datetime import datetime, tzinfo
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
 import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
-from fastmob.constants import NULL_I64
+from fastmob.constants import NULL_I64, SECONDS_PER_DAY
 from fastmob.utils._common import _arrow_series, _as_arrow, _as_local_time, _parsed_datetimes
 
-_SECONDS_PER_DAY = 86_400
 _US_PER_SECOND = 1_000_000
 # Endings of the truncation units that last a day or longer ("1d", "1w", "1mo", "1q", "1y").
 _CALENDAR_UNITS = ("d", "w", "mo", "q", "y")
@@ -47,13 +46,13 @@ class _LocalClock(NamedTuple):
         return self.offsets[self.segment(instants)]
 
 
-def _epoch_us(df: nw.DataFrame, column: str) -> np.ndarray:
-    """Return a datetime column as Unix microseconds, nulls as ``NULL_I64``.
+def _epoch_us(df: nw.DataFrame, column: str, unit: Literal["us", "ns"] = "us") -> np.ndarray:
+    """Return a datetime column as Unix microseconds (or nanoseconds, with ``unit``), nulls as ``NULL_I64``.
 
     An aware column gives instants, a naive one its clock readings.
     """
-    microseconds = nw.col(column).dt.timestamp("us").fill_null(NULL_I64).cast(nw.Int64)
-    return np.asarray(_as_arrow(df.select(microseconds).get_column(column)), dtype=np.int64)
+    epochs = nw.col(column).dt.timestamp(unit).fill_null(NULL_I64).cast(nw.Int64)
+    return np.asarray(_as_arrow(df.select(epochs).get_column(column)), dtype=np.int64)
 
 
 def _zone_of(df: nw.DataFrame, column: str) -> tzinfo | None:
@@ -89,15 +88,15 @@ def _clock_of_zone(zone: tzinfo, first_us: int, last_us: int) -> _LocalClock | N
     >>> _clock_of_zone(ZoneInfo("UTC"), 0, 10**15) is None
     True
     """
-    first = first_us // _US_PER_SECOND - _SECONDS_PER_DAY
-    last = last_us // _US_PER_SECOND + 2 * _SECONDS_PER_DAY
+    first = first_us // _US_PER_SECOND - SECONDS_PER_DAY
+    last = last_us // _US_PER_SECOND + 2 * SECONDS_PER_DAY
     offsets = [_offset_us(zone, first)]
     changes = []
-    for sample in range(first + _SECONDS_PER_DAY, last, _SECONDS_PER_DAY):
+    for sample in range(first + SECONDS_PER_DAY, last, SECONDS_PER_DAY):
         offset = _offset_us(zone, sample)
         if offset == offsets[-1]:
             continue
-        before, after = sample - _SECONDS_PER_DAY, sample
+        before, after = sample - SECONDS_PER_DAY, sample
         while after - before > 1:
             middle = (before + after) // 2
             before, after = (middle, after) if _offset_us(zone, middle) == offsets[-1] else (before, middle)
@@ -312,9 +311,7 @@ def _moved_to(df: nw.DataFrame, column: str, instants_us: np.ndarray) -> nw.Data
     """
     unit = df.schema[column].time_unit
     if unit == "ns":
-        nanoseconds = nw.col(column).dt.timestamp("ns").fill_null(NULL_I64).cast(nw.Int64)
-        current = np.asarray(_as_arrow(df.select(nanoseconds).get_column(column)), dtype=np.int64)
-        target, per_unit = instants_us * 1000, 1
+        current, target, per_unit = _epoch_us(df, column, "ns"), instants_us * 1000, 1
     else:
         current, target = _epoch_us(df, column), instants_us
         per_unit = {"us": 1, "ms": 1000, "s": _US_PER_SECOND}[unit]

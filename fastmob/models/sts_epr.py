@@ -9,7 +9,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
-from fastmob.constants import RELEVANCE
+from fastmob.constants import RELEVANCE, SECONDS_PER_DAY
 from fastmob.core import Locations, TrajDataFrame
 
 from ._outputs import _trajectory_frame
@@ -284,7 +284,7 @@ class STS_epr:
         start_ts = epoch_seconds(start_date)
         end_ts = epoch_seconds(end_date)
         slots_per_day = getattr(diary_generator, "_slots_per_day", 24)
-        total_slots = (end_ts - start_ts) // (86400 // slots_per_day)
+        total_slots = (end_ts - start_ts) // (SECONDS_PER_DAY // slots_per_day)
         indipendency_window_s = int(indipendency_window * 3600)
         dt_update_s = int(dt_update_mobSim * 3600)
         seed = int(random_state) if random_state is not None else None

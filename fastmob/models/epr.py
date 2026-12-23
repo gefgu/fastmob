@@ -17,7 +17,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
-from fastmob.constants import RELEVANCE
+from fastmob.constants import RELEVANCE, SECONDS_PER_DAY
 from fastmob.core import Locations, TrajDataFrame
 from fastmob.utils._common import _present_mask
 
@@ -848,7 +848,7 @@ class Ditras(EPR):
         start_ts = epoch_seconds(start_date)
         end_ts = epoch_seconds(end_date)
         slots_per_day = getattr(self._diary_generator, "_slots_per_day", 24)
-        slot_seconds = 86400 // slots_per_day
+        slot_seconds = SECONDS_PER_DAY // slots_per_day
         total_slots = (end_ts - start_ts) // slot_seconds
 
         # An unfitted generator passes None, for which Rust builds a stay-at-home chain.

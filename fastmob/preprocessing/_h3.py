@@ -11,7 +11,7 @@ import pyarrow.compute as pc
 from fastmob._core import h3_to_latlng_arrow as _h3_to_latlng_arrow
 from fastmob._core import latlng_to_h3_arrow as _latlng_to_h3_arrow
 from fastmob._core import latlng_to_h3_numpy as _latlng_to_h3_numpy
-from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES
+from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES, NO_CELL
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -21,8 +21,6 @@ from fastmob.utils._common import (
     _pick_existing_column,
     _uint64_series,
 )
-
-_NO_CELL = 2**64 - 1
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -92,7 +90,7 @@ def latlng_to_h3(
     # keep the array's own (empty) field name.
     if not _is_arrow_backed(df):
         # The NumPy kernel cannot return a null, and marks such a row with a value no cell has.
-        invalid = pc.equal(cells, pa.scalar(_NO_CELL, pa.uint64()))
+        invalid = pc.equal(cells, pa.scalar(NO_CELL, pa.uint64()))
         if pc.any(invalid).as_py():
             cells = pc.if_else(invalid, pa.scalar(None, pa.uint64()), cells)
     if df.implementation.is_pandas_like():
