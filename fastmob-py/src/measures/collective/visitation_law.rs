@@ -1,7 +1,9 @@
 use arrow_array::ArrayRef;
 use fastmob_core::measures::{
     collective::visitation_law::visitation_distances_km as core_visitation_distances_km,
-    fitting::visitation_law::{aggregate_visitation_cells_impl, bin_visitation_law_impl},
+    fitting::visitation_law::{
+        aggregate_visitation_cells_impl, bin_visitation_law_impl, fit_visitation_law_impl,
+    },
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -32,6 +34,27 @@ pub fn visitation_distances(
         arrow_values(&home_longitudes),
         arrow_values(&location_latitudes),
         arrow_values(&location_longitudes),
+    )
+    .map_err(PyValueError::new_err)
+}
+
+/// Least-squares fit of `rho = mu * rf^-eta` in log-log space: `(eta, mu, r2, rf_min, rf_max)`,
+/// the last two being the range of the points used.
+#[pyfunction]
+#[pyo3(signature = (rf_values, rho_values, min_rf=None, max_rf=None))]
+pub fn fit_visitation_law(
+    rf_values: ArrowPyArray,
+    rho_values: ArrowPyArray,
+    min_rf: Option<f64>,
+    max_rf: Option<f64>,
+) -> PyResult<(f64, f64, f64, f64, f64)> {
+    let rf_values = as_f64_array(rf_values, "rf_values")?;
+    let rho_values = as_f64_array(rho_values, "rho_values")?;
+    fit_visitation_law_impl(
+        arrow_values(&rf_values),
+        arrow_values(&rho_values),
+        min_rf,
+        max_rf,
     )
     .map_err(PyValueError::new_err)
 }

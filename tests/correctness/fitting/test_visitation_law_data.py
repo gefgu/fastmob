@@ -156,6 +156,12 @@ def test_fit_of_a_constant_density_is_exact() -> None:
     assert _fit_visitation_law_spectrum(np.array([1.0, 2.0]), np.array([3.0, 3.0])) == pytest.approx((0.0, 3.0, 1.0))
 
 
+def test_fit_needs_two_different_rf_values() -> None:
+    # A line through points at one rf has no slope; this used to return an arbitrary one.
+    with pytest.raises(ValueError, match="identical"):
+        _fit_visitation_law_spectrum(np.array([3.0, 3.0, 3.0]), np.array([1.0, 2.0, 3.0]))
+
+
 @pytest.mark.parametrize(
     ("rho", "kwargs", "message"),
     [

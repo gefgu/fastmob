@@ -16,6 +16,9 @@ from fastmob._core import (
     latlng_to_h3_centered_arrow,
     visitation_distances,
 )
+from fastmob._core import (
+    fit_visitation_law as fit_visitation_law_arrow,
+)
 from fastmob.constants import USER_ID_CANDIDATES
 from fastmob.core.staypoints_dataframe import Staypoints
 from fastmob.measures.individual.home_location import home_location
@@ -559,7 +562,8 @@ def _fit_visitation_law_spectrum(
     Raises
     ------
     ValueError
-        If the two arrays differ in shape, a bound is not positive, or fewer than two points are usable.
+        If the two arrays differ in shape, a bound is not positive, fewer than two points are usable, or
+        all of them have the same ``rf``.
 
     Examples
     --------
@@ -573,37 +577,12 @@ def _fit_visitation_law_spectrum(
     if rf_values.shape != rho_values.shape:
         raise ValueError("rf_values and rho_values must have the same shape.")
 
-    mask = np.isfinite(rf_values) & np.isfinite(rho_values) & (rf_values > 0) & (rho_values > 0)
-    if min_rf is not None:
-        if min_rf <= 0:
-            raise ValueError("min_rf must be positive when provided.")
-        mask &= rf_values >= min_rf
-    if max_rf is not None:
-        if max_rf <= 0:
-            raise ValueError("max_rf must be positive when provided.")
-        mask &= rf_values <= max_rf
-
-    x = np.log(rf_values[mask])
-    y = np.log(rho_values[mask])
-    if len(x) < 2:
-        raise ValueError("At least two positive finite data points are required to fit.")
-
-    slope, intercept = np.polyfit(x, y, 1)
-    eta = float(-slope)
-    mu = float(np.exp(intercept))
-
-    y_pred = intercept + slope * x
-    ss_res = float(np.sum((y - y_pred) ** 2))
-    ss_tot = float(np.sum((y - y.mean()) ** 2))
-    r2 = 1.0 if ss_tot == 0 else float(1.0 - ss_res / ss_tot)
+    eta, mu, r2, rf_min, rf_max = fit_visitation_law_arrow(
+        pa.array(rf_values.ravel()), pa.array(rho_values.ravel()), min_rf, max_rf
+    )
 
     if return_curve:
-        rf_fit, rho_fit = _visitation_law_curve(
-            rf_values[mask],
-            eta=eta,
-            mu=mu,
-            n_points=n_curve_points,
-        )
+        rf_fit, rho_fit = _visitation_law_curve(np.array([rf_min, rf_max]), eta=eta, mu=mu, n_points=n_curve_points)
         return eta, mu, r2, rf_fit, rho_fit
     return eta, mu, r2
 

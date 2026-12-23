@@ -130,6 +130,11 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   Results can differ by about one part in a million. Where the likelihood is flat, as it can be for small samples,
   parameters can differ more while fitting equally well.
 
+**Visitation law**
+
+- `fit_visitation_law` raises when every point it fits has the same `rf`, where a slope is undefined; it used to
+  return an arbitrary one. The fit itself runs in Rust, with the same results.
+
 **Internal**
 
 - 28 functions of the private `fastmob._core` module that the package no longer called were removed, and the

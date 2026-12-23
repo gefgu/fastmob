@@ -126,6 +126,7 @@ fn add_collective_measures(m: &Bound<'_, PyModule>) -> PyResult<()> {
             square_displacement::mean_square_displacement_indexed,
             visitation_law::visitation_distances,
             visitation_law::bin_visitation_law_arrow,
+            visitation_law::fit_visitation_law,
             visitation_law::aggregate_visitation_cells_arrow,
             cpc::common_part_of_commuters,
             cpc::common_part_of_commuters_u64,
