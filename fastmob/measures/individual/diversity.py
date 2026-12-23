@@ -24,6 +24,8 @@ from fastmob.utils._common import (
     _restore_ids,
 )
 
+from fastmob.utils._user_ranges import _already_sorted
+
 from ._shared import _location_sequences, _visit_user_frame
 
 
@@ -101,6 +103,8 @@ def diversity(
     if datetime_col:
         plain = _parsed_datetimes(_drop_null_datetimes(plain, datetime_col), datetime_col)
         order.append(datetime_col)
+    if len(order) == 2 and _already_sorted(plain, *order):
+        order = []  # the sort would leave every row where it is
     if order and plain.implementation is nw.Implementation.POLARS:
         # Rows that tie keep their input order. A stable sort is 1.5x faster than a row number as last key.
         plain = nw.from_native(plain.to_native().sort(order, maintain_order=True), eager_only=True)

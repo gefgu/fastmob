@@ -24,7 +24,7 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from ._common import _as_arrow, _factorize_arrow_values
+from ._common import _as_arrow, _factorize_arrow_values, _timestamp_arrow
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +62,58 @@ def _uid_arrow(df: nw.DataFrame, uid_col: str | None) -> pa.Array | pa.ChunkedAr
     True
     """
     return None if uid_col is None else _as_arrow(df.get_column(uid_col))
+
+
+def _already_sorted(df: nw.DataFrame, uid_col: str, datetime_col: str) -> bool:
+    """Tell whether sorting by ``[uid_col, datetime_col]``, ties kept in input order, would move no row.
+
+    A sort by two columns keeps tied rows of already sorted input where they are on pandas, Polars and PyArrow, so a
+    caller can skip it. False whenever that is not certain: another backend, a datetime column that is not parsed, a
+    uid type other than integers or strings, a null uid, or a column that does not exist.
+
+    1. Checks that each user's rows are contiguous and in time order.
+    2. Checks that the users come in ascending order, as the sort would put them.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Rows without null datetimes.
+    uid_col : str
+        User-ID column.
+    datetime_col : str
+        Datetime column.
+
+    Returns
+    -------
+    bool
+        True when the rows can be read as they are.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> rows = {"uid": [1, 1, 2], "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-01"])}
+    >>> _already_sorted(nw.from_native(pd.DataFrame(rows), eager_only=True), "uid", "datetime")
+    True
+    >>> _already_sorted(nw.from_native(pd.DataFrame(rows)[::-1], eager_only=True), "uid", "datetime")
+    False
+    """
+    backends = (nw.Implementation.POLARS, nw.Implementation.PANDAS, nw.Implementation.PYARROW)
+    if df.implementation not in backends or uid_col not in df.columns or datetime_col not in df.columns:
+        return False
+    if not isinstance(df.schema[datetime_col], nw.Datetime):
+        return False
+    uids = df.get_column(uid_col)
+    if not (uids.dtype.is_integer() or uids.dtype == nw.String) or uids.null_count():
+        return False
+    grouped = _build_presorted_user_ends(
+        len(df), _as_arrow(uids), _timestamp_arrow(df, datetime_col), check_grouped=True
+    )
+    if grouped is None:
+        return False
+    labels = grouped[0]
+    if len(labels) < 2:
+        return True
+    return pc.all(pc.greater(labels.slice(1), labels.slice(0, len(labels) - 1))).as_py()
 
 
 def _indices_or_identity(indices: pa.Array | None, n_rows: int) -> pa.Array:

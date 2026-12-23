@@ -811,3 +811,40 @@ class TestAsArrow:
 
         assert columns["x"].null_count == 0
         assert columns["y"].to_pylist() == [1, 2]
+
+
+# ---------------------------------------------------------------------------
+# _already_sorted
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("uids", "days", "expected"),
+    [
+        ([1, 1, 2], [1, 2, 1], True),
+        ([1, 1, 2], [1, 1, 1], True),
+        (["a", "a", "b"], [1, 2, 1], True),
+        ([7], [1], True),
+        ([2, 2, 1], [1, 2, 1], False),
+        (["b", "a", "a"], [1, 1, 2], False),
+        ([1, 2, 1], [1, 1, 2], False),
+        ([1, 1, 2], [2, 1, 1], False),
+        ([1.0, 1.0, 2.0], [1, 2, 1], False),
+        (["a", None, "b"], [1, 2, 1], False),
+    ],
+)
+def test_already_sorted_is_true_only_when_a_sort_would_move_no_row(uids, days, expected):
+    import narwhals as nw
+    from fastmob.utils._user_ranges import _already_sorted
+
+    frame = pd.DataFrame({"uid": uids, "datetime": pd.to_datetime([f"2020-01-0{day}" for day in days])})
+    assert _already_sorted(nw.from_native(frame, eager_only=True), "uid", "datetime") is expected
+
+
+def test_already_sorted_is_false_for_unparsed_or_missing_columns():
+    import narwhals as nw
+    from fastmob.utils._user_ranges import _already_sorted
+
+    df = nw.from_native(pd.DataFrame({"uid": [1], "datetime": ["2020-01-01"]}), eager_only=True)
+    assert _already_sorted(df, "uid", "datetime") is False
+    assert _already_sorted(df, "user", "datetime") is False
