@@ -143,7 +143,8 @@ def _specs(
 def _log_density(family: str, x: np.ndarray, p: Sequence[float]) -> np.ndarray:
     """Evaluate the unnormalised log-density of a family.
 
-    1. Pick the family's formula; an unknown name falls through to the truncated power law.
+    1. Pick the family's formula; an unknown name falls through to the truncated power law. The optimiser has the
+       same formulas in Rust.
     2. Apply it elementwise. The normalising constant is left out, since it depends on the range (see `_Grid`).
 
     Parameters

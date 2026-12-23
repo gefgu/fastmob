@@ -98,6 +98,9 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   building an index first.
 - Faster too: the measures of places and visits, the entropy measures, `smooth`, `interpolate`, `simplify`,
   `cluster`, map matching (it now searches road segments through a spatial index), and Gravity fitting and sampling.
+- Distance-distribution fits, their profile intervals and tests search in Rust: about 1.5 to 12 times faster.
+  Results can differ by about one part in a million. Where the likelihood is flat, as it can be for small samples,
+  parameters can differ more while fitting equally well.
 
 ## Upgrade policy
 

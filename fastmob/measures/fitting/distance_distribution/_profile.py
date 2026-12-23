@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from statistics import NormalDist
 from typing import TYPE_CHECKING
@@ -10,8 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyarrow as pa
 
-from ._likelihood import _neg_ll
-from ._optimise import _nelder_mead
+from ._optimise import _fit_counts
 from ._transforms import _BOUND_MARGIN, _at_edge, _position, _to_params, _to_unconstrained, _value_at
 
 if TYPE_CHECKING:
@@ -94,6 +92,7 @@ class _Profile:
             raise ValueError(f"{parameter!r} is not a parameter of {fit.family!r}; its parameters are {names}")
         self.fit = fit
         self.index = names.index(parameter)
+        self.specs = specs
         self.spec = specs[self.index]
         self.grid, _ = fit._grid()
         self.mle = np.array([fit.parameters[n] for n in names])
@@ -134,24 +133,22 @@ class _Profile:
         """
         fit = self.fit
         value = _value_at(t, self.spec)
-        if not self.free:
-            best, edge = _neg_ll(fit.family, self.grid, fit.counts, fit.values, np.array([value])), ()
-        else:
-
-            def objective(u: np.ndarray) -> float:
-                p = np.insert(_to_params(u, self.free), self.index, value)
-                return _neg_ll(fit.family, self.grid, fit.counts, fit.values, p)
-
-            starts = [self.last, _to_unconstrained(np.delete(self.mle, self.index), self.free)]
-            starts += [starts[0] + self.rng.normal(0.0, 1.0, len(self.free)) for _ in range(2)]
-            best, best_u = math.inf, None
-            for start in starts:
-                u, f = _nelder_mead(objective, start, step=0.3, max_iter=300)
-                if f < best:
-                    best, best_u = f, u
-            self.last = best_u
-            fitted = _to_params(best_u, self.free)
-            edge = tuple(sp.name for sp, v in zip(self.free, fitted) if _at_edge(v, sp))
+        starts = [self.last, _to_unconstrained(np.delete(self.mle, self.index), self.free)]
+        starts += [starts[0] + self.rng.normal(0.0, 1.0, len(self.free)) for _ in range(2)]
+        self.last, best = _fit_counts(
+            fit.family,
+            self.specs,
+            self.grid,
+            fit.counts,
+            starts,
+            step=0.3,
+            max_iter=300,
+            values=fit.values,
+            fixed=(self.index, value),
+            polish=False,
+        )
+        fitted = _to_params(self.last, self.free)
+        edge = tuple(sp.name for sp, v in zip(self.free, fitted) if _at_edge(v, sp))
         delta = max(2.0 * (best + fit.log_likelihood), 0.0)
         self.evaluated[value] = (delta, edge)
         return delta

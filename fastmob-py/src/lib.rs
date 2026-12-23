@@ -24,7 +24,7 @@ use measures::collective::{interest_network, square_displacement, stvd, visitati
 #[cfg(feature = "stvd-emd")]
 use measures::evaluation::stvd_emd;
 use measures::evaluation::{cpc, jsd, kl_divergence, wasserstein};
-use measures::fitting::{daily_location_lognormal, truncated_powerlaw};
+use measures::fitting::{daily_location_lognormal, distance_distribution, truncated_powerlaw};
 use measures::individual::{
     activity, checked, diversity, entropy, factorization, home_location, indexed_user_indices,
     individual_mobility_network, jump_lengths, k_radius_of_gyration, location_frequency,
@@ -146,6 +146,7 @@ fn add_collective_measures(m: &Bound<'_, PyModule>) -> PyResult<()> {
             jsd::jensen_shannon,
             kl_divergence::kullback_leibler_divergence,
             truncated_powerlaw::fit_truncated_powerlaw_grid,
+            distance_distribution::fit_distance_counts,
             daily_location_lognormal::daily_unique_location_histogram_arrow,
         ]
     );

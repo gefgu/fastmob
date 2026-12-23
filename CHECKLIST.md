@@ -182,6 +182,7 @@ What a tick means:
 | `fastmob/fastmob-py/src/measures/evaluation/stvd_emd.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/evaluation/wasserstein.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/fitting/daily_location_lognormal.rs` | x | x | x | x | x | x | x |
+| `fastmob/fastmob-py/src/measures/fitting/distance_distribution.rs` | x | x | x | x | x | x |   |
 | `fastmob/fastmob-py/src/measures/fitting/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/fitting/truncated_powerlaw.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/activity.rs` | x | x | x | x | x | x | x |
@@ -266,6 +267,7 @@ What a tick means:
 | `fastmob-core/src/measures/evaluation/stvd_sparse_sinkhorn.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/evaluation/wasserstein.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/fitting/daily_location_lognormal.rs` | x | x | x | x | x | x | x |
+| `fastmob-core/src/measures/fitting/distance_distribution.rs` | x | x | x | x | x | x |   |
 | `fastmob-core/src/measures/fitting/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/fitting/truncated_powerlaw.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/fitting/visitation_law.rs` | x | x | x | x | x | x | x |
@@ -351,4 +353,4 @@ What a tick means:
 | `fastmob-core/src/utils/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/valid_rows_tests.rs` | x | x | x | x | x | x | x |
 
-Progress: 336/336 files fully audited.
+Progress: 336/338 files fully audited.
