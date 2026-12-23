@@ -550,7 +550,7 @@ def intermittance_and_degree_of_return(
 
     1. Resolves the columns. With ``use_trajectory=True`` and both a start and an end timestamp
        column, expands the stays into 5-minute slices; otherwise each row is one visit, read in
-       input order.
+       input order. Rows without a timestamp it needs are dropped, with a warning.
     2. Marks a visit as a return when the user has been to that location before, or when the
        cold-start strategy knows the location.
     3. Averages the lengths of the exploration blocks and of the return blocks per user.
@@ -643,20 +643,22 @@ def intermittance_and_degree_of_return(
         datetime_col = _pick_existing_column(nw_df.columns, _TIMESTAMP_CANDIDATES)
 
     source = nw_df
-    nw_df = _plain_ids(_drop_null_datetimes(nw_df, datetime_col), user_id_col, location_id_col)
+    # A stay is expanded from its start to its end, so it then needs both.
+    end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES) if use_trajectory else None
+    expanding = datetime_col is not None and end_timestamp_col is not None
+    nw_df = _drop_null_datetimes(nw_df, datetime_col, end_timestamp_col if expanding else None)
+    nw_df = _plain_ids(nw_df, user_id_col, location_id_col)
     timestamp_col = datetime_col
-    if use_trajectory:
-        end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES)
-        if datetime_col is not None and end_timestamp_col is not None:
-            nw_df = _expand_to_5min_trajectory(
-                nw_df=nw_df,
-                user_id_col=user_id_col,
-                location_id_col=location_id_col,
-                start_col=datetime_col,
-                end_col=end_timestamp_col,
-                impute_gaps=impute_gaps,
-            )
-            timestamp_col = _TRAJECTORY_TIMESTAMP_COL
+    if expanding:
+        nw_df = _expand_to_5min_trajectory(
+            nw_df=nw_df,
+            user_id_col=user_id_col,
+            location_id_col=location_id_col,
+            start_col=datetime_col,
+            end_col=end_timestamp_col,
+            impute_gaps=impute_gaps,
+        )
+        timestamp_col = _TRAJECTORY_TIMESTAMP_COL
     if timestamp_col != _TRAJECTORY_TIMESTAMP_COL:
         nw_df = _as_local_time(nw_df, timestamp_col)  # the baseline cold start counts calendar days
 

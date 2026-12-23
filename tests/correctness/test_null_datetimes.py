@@ -119,6 +119,8 @@ VISIT_CALLS = {
     "trajectory_predictability": (individual.trajectory_predictability, ["start_timestamp"]),
     "intermittance": (individual.intermittance_and_degree_of_return, ["start_timestamp"]),
     "exploration_profiling": (individual.exploration_profiling, ["start_timestamp"]),
+    "intermittance_no_end": (individual.intermittance_and_degree_of_return, ["end_timestamp"]),
+    "exploration_profiling_no_end": (individual.exploration_profiling, ["end_timestamp"]),
     "compute_profiles": (individual.compute_profiles, ["start_timestamp"]),
     "daily_activity_distribution": (individual.daily_activity_distribution, ["start_timestamp"]),
     "cdr_to_visitation_df": (
@@ -201,6 +203,21 @@ def test_staypoint_hierarchy_skips_null_start_times():
 
     assert _plain(result) == _plain(expected)
     assert len(messages) == 1
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_activity_flag_of_a_stay_without_a_time_is_null(backend):
+    stays = pd.DataFrame(
+        {
+            "started_at": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00", None, "2020-01-01 12:00"]),
+            "finished_at": pd.to_datetime(["2020-01-01 08:05", "2020-01-01 10:00", "2020-01-01 11:00", None]),
+        }
+    )
+
+    flagged = preprocessing.create_activity_flag(_to_backend(stays, backend))
+
+    values = flagged["activity"].to_pylist() if backend == "pyarrow" else flagged["activity"].to_list()
+    assert [None if pd.isna(value) else value for value in values] == [False, True, None, None]
 
 
 @pytest.mark.parametrize("nat", [np.datetime64("NaT"), "NaT", None, pd.NaT])

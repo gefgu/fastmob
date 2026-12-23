@@ -57,7 +57,7 @@ def create_activity_flag(
     Returns
     -------
     Staypoints or dataframe
-        The input, as the same type, with a boolean ``activity`` column.
+        The input, as the same type, with a boolean ``activity`` column, null for a stay without a start or an end.
 
     Raises
     ------
@@ -90,7 +90,15 @@ def create_activity_flag(
     nw_df = _with_datetime_column(nw_df, started_at_col)
     nw_df = _with_datetime_column(nw_df, finished_at_col)
     is_activity = _duration_minutes(started_at_col, finished_at_col) >= time_threshold_min
-    result_native = nw_df.with_columns(is_activity.alias("activity")).to_native()
+    nw_df = nw_df.with_columns(is_activity.alias("activity"))
+    result_native = nw_df.to_native()
+    if nw_df.implementation.is_pandas_like():
+        # pandas compares a missing duration as False, where the other backends give null.
+        timed = ~(nw_df.get_column(started_at_col).is_null() | nw_df.get_column(finished_at_col).is_null())
+        if not timed.all():
+            flags = nw_df.get_column("activity").to_native().astype("boolean").where(timed.to_numpy())
+            flags = nw.from_native(flags, series_only=True)
+            result_native = nw_df.with_columns(flags.alias("activity")).to_native()
 
     if wrapper is not None:
         from fastmob.core.staypoints_dataframe import Staypoints
