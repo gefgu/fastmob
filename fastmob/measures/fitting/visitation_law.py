@@ -26,6 +26,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _from_native,
     _in_backend_of,
     _plain_ids,
     _strip_time_zone,
@@ -132,7 +133,7 @@ def _staypoints_at_locations(df: nw.DataFrame, locations: Locations, lat_col: st
     if location_id_col not in df.columns:
         raise ValueError(f"Staypoints is missing global location-ID column {location_id_col!r}")
     catalogue = (
-        nw.from_native(locations.df, eager_only=True)
+        _from_native(locations.df)
         .select([location_id_col, locations.center_lat_col, locations.center_lng_col])
         .rename(
             {
@@ -319,7 +320,7 @@ def _prepare_visitation_law_data(
     if len(placed) == 0:
         return _empty_like(df, empty_columns)
 
-    homes = nw.from_native(
+    homes = _from_native(
         home_location(
             placed.to_native(),
             start_night=start_night,
@@ -329,7 +330,6 @@ def _prepare_visitation_law_data(
             lng_col=lng_col,
             uid_col=user_id_col,
         ),
-        eager_only=True,
     ).rename({lat_col: "home_lat", lng_col: "home_lng"})
 
     counts = _count_cell_visits(
@@ -419,7 +419,7 @@ def _bin_visitation_law(
     if n_bins <= 0:
         raise ValueError("n_bins must be positive.")
 
-    df = nw.from_native(vl_df, eager_only=True)
+    df = _from_native(vl_df)
     user_id_col = _detect_required_column(df, user_id_col, USER_ID_CANDIDATES)
     required = [h3_cell_col, "r_km", "f", "rf"]
     missing = [column for column in required if column not in df.columns]
@@ -709,7 +709,7 @@ def fit_visitation_law(
     rf_values, rho_values, _label = _bin_visitation_law(
         data,
         # The user column is the first one, under the name it was resolved to.
-        user_id_col=nw.from_native(data, eager_only=True).columns[0],
+        user_id_col=_from_native(data).columns[0],
         n_bins=n_bins,
         distance_bin_width_km=distance_bin_width_km,
     )
@@ -719,7 +719,7 @@ def fit_visitation_law(
         min_rf=min_rf,
         max_rf=max_rf,
     )
-    data_df = nw.from_native(data, eager_only=True)
+    data_df = _from_native(data)
     spectrum = nw.from_dict(
         {"rf": rf_values, "rho": rho_values},
         backend=data_df.implementation,

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._common import _as_arrow, _from_native
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -76,8 +75,8 @@ class RoadNetwork:
         """
         from fastmob._core import RoadNetworkHandle
 
-        nodes_sorted = nw.from_native(nodes_df, eager_only=True).sort("node_idx")
-        edges = nw.from_native(edges_df, eager_only=True)
+        nodes_sorted = _from_native(nodes_df).sort("node_idx")
+        edges = _from_native(edges_df)
         handle = RoadNetworkHandle(
             _as_arrow(edges.get_column("from_node")),
             _as_arrow(edges.get_column("to_node")),

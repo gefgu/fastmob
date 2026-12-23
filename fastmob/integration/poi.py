@@ -19,7 +19,7 @@ import pyarrow.compute as pc
 from fastmob._core import coordinates_all_finite
 from fastmob.core.base import unwrap_native
 from fastmob.integration._columns import _matched_series
-from fastmob.utils._common import _arrow_series, _coordinate_arrow, _detect_trajectory_columns
+from fastmob.utils._common import _arrow_series, _coordinate_arrow, _detect_trajectory_columns, _from_native
 
 from ..network._nearest import nearest_candidate
 
@@ -33,7 +33,7 @@ def _query_points(
     traj: IntoDataFrame | BaseDataFrame, lat_col: str | None, lng_col: str | None
 ) -> tuple[nw.DataFrame, pa.Array, pa.Array]:
     """Return the trajectory as a Narwhals dataframe with its latitudes and longitudes (NaN where missing)."""
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     _, lat_col, lng_col, _ = _detect_trajectory_columns(
         df, lat_col=lat_col, lng_col=lng_col, require_datetime=False, source=traj
     )
@@ -113,7 +113,7 @@ def join_with_pois(
     """
     df, query_lat, query_lng = _query_points(traj, lat_col, lng_col)
 
-    pois = nw.from_native(pois_df, eager_only=True)
+    pois = _from_native(pois_df)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
     poi_ids = pois.get_column(poi_id_col)
@@ -187,7 +187,7 @@ def join_with_pois_by_category(
     """
     df, query_lat, query_lng = _query_points(traj, lat_col, lng_col)
 
-    pois = nw.from_native(pois_df, eager_only=True)
+    pois = _from_native(pois_df)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
     poi_ids = pois.get_column(poi_id_col)

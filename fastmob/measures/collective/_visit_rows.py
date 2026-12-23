@@ -10,6 +10,7 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _skip_missing_coordinates,
     _with_datetime_column,
 )
@@ -77,7 +78,7 @@ def _visit_rows(
     >>> df.columns, len(df), uid_col
     (['datetime', 'lat', 'lng'], 1, None)
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )

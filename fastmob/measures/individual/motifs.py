@@ -23,6 +23,7 @@ from fastmob.utils._common import (
     _as_naive_microseconds,
     _detect_visit_columns,
     _drop_null_datetimes,
+    _from_native,
     _joint_factorize_arrow_values,
     _parsed_datetimes,
     _pick_existing_column,
@@ -282,7 +283,7 @@ def daily_motifs(
     >>> list(result.columns), (result["motif_id"] // 2**36).tolist()
     (['user_id', 'date', 'motif_id'], [2])
     """
-    df = nw.from_native(visits, eager_only=True)
+    df = _from_native(visits)
     backend = df.implementation
     columns = _detect_motif_columns(
         df,
@@ -451,11 +452,11 @@ def daily_motifs_from_staypoints(
     if locations.scope != "user":
         raise ValueError("generate_daily_motifs requires user-scoped Locations; purposes are user-specific")
 
-    sp_nw = nw.from_native(staypoints.df, eager_only=True)
+    sp_nw = _from_native(staypoints.df)
     if "location_id" not in sp_nw.columns:
         raise ValueError("generate_daily_motifs requires staypoints to have a 'location_id' column")
 
-    loc_nw = nw.from_native(locations.df, eager_only=True)
+    loc_nw = _from_native(locations.df)
     if uid_col not in loc_nw.columns:
         raise ValueError(f"generate_daily_motifs requires locations to have a {uid_col!r} column")
 
@@ -555,7 +556,7 @@ def motif_distribution(daily: IntoDataFrame, motif_id_col: str = "motif_id") -> 
             5      3        75.0
             7      1        25.0
     """
-    df = nw.from_native(daily, eager_only=True)
+    df = _from_native(daily)
     if motif_id_col not in df.columns:
         raise ValueError(f"Motif ID column {motif_id_col!r} does not exist.")
     total = len(df)

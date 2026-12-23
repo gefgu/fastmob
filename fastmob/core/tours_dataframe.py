@@ -21,6 +21,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _as_naive_utc,
     _drop_null_datetimes,
+    _from_native,
     _list_column_from_offsets,
     _narwhals_safe_value,
     _plain_ids,
@@ -83,7 +84,7 @@ class Tours(BaseDataFrame):
         super().__init__(df)
         self.uid_col = uid_col
         if validate:
-            _require_columns(nw.from_native(df, eager_only=True), _REQUIRED_COLUMNS, "Tours")
+            _require_columns(_from_native(df), _REQUIRED_COLUMNS, "Tours")
 
     @staticmethod
     def from_trips(trips: Trips, staypoints_with_location: Staypoints) -> Tours:
@@ -117,7 +118,7 @@ class Tours(BaseDataFrame):
         --------
         >>> tours = Tours.from_trips(trips, staypoints_with_location)  # doctest: +SKIP
         """
-        sp_nw = nw.from_native(staypoints_with_location.df, eager_only=True)
+        sp_nw = _from_native(staypoints_with_location.df)
         if "location_id" not in sp_nw.columns:
             raise ValueError(
                 "Tours.from_trips requires staypoints_with_location to have a 'location_id' column; "
@@ -129,7 +130,7 @@ class Tours(BaseDataFrame):
         uid_col = trips.uid_col
         group_key = uid_col if uid_col else "__uid__"
 
-        source = _drop_null_datetimes(nw.from_native(trips.df, eager_only=True), "started_at")
+        source = _drop_null_datetimes(_from_native(trips.df), "started_at")
         tl_nw = _plain_ids(source, uid_col)
         sp_nw = _plain_ids(sp_nw, uid_col)
         tl_nw = _as_naive_utc(tl_nw, "started_at", "finished_at")

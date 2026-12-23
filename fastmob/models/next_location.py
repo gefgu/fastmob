@@ -20,7 +20,13 @@ import pyarrow.compute as pc
 
 from fastmob._core import NextLocationModels
 from fastmob.constants import LOCATION_CANDIDATES, UID_CANDIDATES
-from fastmob.utils._common import _drop_null_datetimes, _factorize_arrow_values, _pick_existing_column, _timestamp_arrow
+from fastmob.utils._common import (
+    _drop_null_datetimes,
+    _factorize_arrow_values,
+    _from_native,
+    _pick_existing_column,
+    _timestamp_arrow,
+)
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_presorted_user_ends, _uid_arrow
 
 if TYPE_CHECKING:
@@ -190,7 +196,7 @@ class NextLocationPredictor:
         if uid_col is None:
             uid_col = getattr(traj, "uid_col", None)
 
-        df = nw.from_native(native_df, eager_only=True)
+        df = _from_native(native_df)
         if location_col is None:
             location_col = _pick_existing_column(df.columns, LOCATION_CANDIDATES)
         if location_col is None:
@@ -337,7 +343,7 @@ class NextLocationPredictor:
         >>> NextLocationPredictor().fit(visits).predict().values.tolist()
         [['ann', 'work']]
         """
-        proba = nw.from_native(self.predict_proba(top_k=max(top_k, 1)), eager_only=True)
+        proba = _from_native(self.predict_proba(top_k=max(top_k, 1)))
         return proba.filter(nw.col("rank") == 1).drop("rank", "probability").to_native()
 
     def evaluate(self, top_k: int = 1, n_holdout: int = 1) -> float:

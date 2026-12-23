@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES
-from fastmob.utils._common import _column_attribute, _pick_existing_column
+from fastmob.utils._common import _column_attribute, _from_native, _pick_existing_column
 
 from ..individual.home_location import home_location
 
@@ -113,7 +113,7 @@ def homes_per_location(
     visits_per_location : Total visit count per location across all users.
     home_location : Inferred home location from nighttime visits (individual measure).
     """
-    homes = nw.from_native(
+    homes = _from_native(
         home_location(
             traj,
             start_night=start_night,
@@ -123,7 +123,6 @@ def homes_per_location(
             lng_col=lng_col,
             uid_col=uid_col,
         ),
-        eager_only=True,
     )
     # `home_location` keeps the input's column names but does not report them, so they are detected again.
     home_lat = lat_col or _column_attribute(traj, "lat_col") or _pick_existing_column(homes.columns, LAT_CANDIDATES)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import narwhals as nw
 import numpy as np
 
 from fastmob._core import interpolate_at_indexed, interpolate_at_presorted
@@ -13,6 +12,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _take_uid_values,
     _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
@@ -117,7 +117,7 @@ def interpolate_at(
     if method not in _INTERPOLATE_AT_METHODS:
         raise ValueError(f"unknown interpolate_at method: {method!r}; choose from {sorted(_INTERPOLATE_AT_METHODS)}")
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

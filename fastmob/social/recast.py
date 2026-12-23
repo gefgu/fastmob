@@ -29,6 +29,7 @@ from fastmob.utils._common import (
     _as_local_time,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_native,
     _parsed_datetimes,
 )
 from fastmob.utils._local_time import _epoch_us, _local_clock, _LocalClock
@@ -335,7 +336,7 @@ def _prepare(staypoints: Staypoints, locations: Locations) -> _PreparedStaypoint
     if assigned.finished_at_col is None:
         raise ValueError("RECAST requires Staypoints with finished_at timestamps")
     uid_col, start_col, end_col = assigned.uid_col, assigned.started_at_col, assigned.finished_at_col
-    work = nw.from_native(assigned.df, eager_only=True).select([uid_col, "location_id", start_col, end_col])
+    work = _from_native(assigned.df).select([uid_col, "location_id", start_col, end_col])
     work = _drop_null_datetimes(work, start_col, end_col).drop_nulls()
     work = _parsed_datetimes(work, start_col, end_col)
     clock = _local_clock(work, start_col, end_col) if len(work) else None

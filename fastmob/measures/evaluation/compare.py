@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 
-from fastmob.utils._common import _detect_required_column, _finite_arrow_array
+from fastmob.utils._common import _detect_required_column, _finite_arrow_array, _from_native
 
 from .metrics import wasserstein_distance
 
@@ -93,8 +93,8 @@ def compare_to(
     1.0
     """
     metric = metric or wasserstein_distance
-    n1 = nw.from_native(df1, eager_only=True)
-    n2 = nw.from_native(df2, eager_only=True)
+    n1 = _from_native(df1)
+    n2 = _from_native(df2)
     for frame in (n1, n2):
         _detect_required_column(frame, value_col, [])
 

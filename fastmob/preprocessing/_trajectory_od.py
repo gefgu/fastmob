@@ -9,11 +9,7 @@ import numpy as np
 
 from fastmob._core import od_edge_counts_presorted
 from fastmob.core.base import BaseDataFrame
-from fastmob.utils._common import (
-    _as_arrow,
-    _prepare_trajectory,
-    _to_native,
-)
+from fastmob.utils._common import _as_arrow, _from_native, _prepare_trajectory, _to_native
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 from ._h3 import latlng_to_h3
@@ -90,7 +86,7 @@ def _trajectory_cells(
     if len(df) == 0:
         return df, datetime_col, uid_col
     with_cells = latlng_to_h3(df.to_native(), resolution, lat_col=lat_col, lng_col=lng_col, output_col=_ORIGIN_COL)
-    df = nw.from_native(with_cells, eager_only=True).drop_nulls(subset=[_ORIGIN_COL])
+    df = _from_native(with_cells).drop_nulls(subset=[_ORIGIN_COL])
     return df, datetime_col, uid_col
 
 

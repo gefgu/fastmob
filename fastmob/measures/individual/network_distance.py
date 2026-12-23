@@ -14,10 +14,7 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob._core import haversine_m_batch
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import (
-    _detect_trajectory_columns,
-    _prepare_trajectory,
-)
+from fastmob.utils._common import _detect_trajectory_columns, _from_native, _prepare_trajectory
 
 from ...network.road_graph import RoadNetwork
 from ...network.snap import snap_locations_to_graph
@@ -252,7 +249,7 @@ def radius_of_gyration_road(
      uid  radius_of_gyration
        1                 0.5
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, require_datetime=False, source=traj
     )

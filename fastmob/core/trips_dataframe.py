@@ -24,6 +24,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _as_naive_utc,
     _drop_null_datetimes,
+    _from_native,
     _list_column_from_offsets,
     _narwhals_safe_value,
     _null_sentinel_to_none,
@@ -91,7 +92,7 @@ class Trips(BaseDataFrame):
         super().__init__(df)
         self.uid_col = uid_col
         if validate:
-            _require_columns(nw.from_native(df, eager_only=True), _REQUIRED_COLUMNS, "Trips")
+            _require_columns(_from_native(df), _REQUIRED_COLUMNS, "Trips")
 
     @staticmethod
     def from_triplegs(triplegs: Triplegs, staypoints: Staypoints, gap_threshold_min: float = 15.0) -> Trips:
@@ -122,7 +123,7 @@ class Trips(BaseDataFrame):
         """
         del gap_threshold_min  # reserved; the current method needs only the activity flag
 
-        sp_nw = nw.from_native(staypoints.df, eager_only=True)
+        sp_nw = _from_native(staypoints.df)
         sp_nw = _drop_null_datetimes(sp_nw, staypoints.started_at_col)
         if "activity" not in sp_nw.columns:
             raise ValueError(
@@ -131,7 +132,7 @@ class Trips(BaseDataFrame):
             )
 
         uid_col = triplegs.uid_col
-        source = nw.from_native(triplegs.df, eager_only=True)
+        source = _from_native(triplegs.df)
         tl_nw = _plain_ids(source, uid_col)
         sp_nw = _plain_ids(sp_nw, uid_col)
         n_sp = len(sp_nw)
@@ -307,7 +308,7 @@ class Trips(BaseDataFrame):
         """
         from .flow_dataframe import FlowDataFrame
 
-        df = nw.from_native(self.df, eager_only=True)
+        df = _from_native(self.df)
         required = ["origin_location_id", "destination_location_id"]
         missing = [column for column in required if column not in df.columns]
         if missing:

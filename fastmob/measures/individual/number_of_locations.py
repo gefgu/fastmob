@@ -1,15 +1,10 @@
 from __future__ import annotations
 
-import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import number_of_locations_indexed, number_of_locations_presorted
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _detect_trajectory_columns,
-    _skip_missing_coordinates,
-)
+from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _from_native, _skip_missing_coordinates
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 from ._shared import _to_user_frame
@@ -72,7 +67,7 @@ def number_of_locations(
     ----------
     - [GHB2008] Gonzalez, M. C., Hidalgo, C. A. & Barabasi, A. L. (2008) Understanding individual human mobility patterns. Nature, 453, 779-782, https://www.nature.com/articles/nature06958.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

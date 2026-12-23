@@ -10,7 +10,7 @@ import pyarrow.compute as pc
 
 from fastmob import _core
 from fastmob.constants import DATETIME, UID
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._common import _as_arrow, _from_native
 
 from ._validation import epoch_seconds
 
@@ -134,7 +134,7 @@ class MarkovDiaryGenerator:
         if n_individuals < 0:
             raise ValueError("n_individuals must be greater than or equal to zero")
 
-        frame = nw.from_native(getattr(traj, "df", traj), eager_only=True)
+        frame = _from_native(getattr(traj, "df", traj))
         missing = [column for column in (UID, DATETIME, lid) if column not in frame.columns]
         if missing:
             raise ValueError(f"trajectory is missing required columns: {missing}")

@@ -10,6 +10,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _from_native,
     _narwhals_safe_value,
     _skip_missing_coordinates,
 )
@@ -85,7 +86,7 @@ def random_entropy(
     uncorrelated_entropy : Entropy weighted by visit frequency (ignores temporal order).
     real_entropy : Entropy that captures temporal order and frequency of visits.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

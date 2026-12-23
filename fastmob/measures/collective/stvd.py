@@ -27,6 +27,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _from_native,
     _in_backend_of,
     _present_mask,
 )
@@ -205,7 +206,7 @@ def mean_area_volume(
     work    09:00        0.143
     work    09:10        0.143
     """
-    nw_df = nw.from_native(visits, eager_only=True)
+    nw_df = _from_native(visits)
     cols = nw_df.columns
 
     user_id_col, area_col, _, start_col, end_col = _detect_visit_columns(
@@ -311,10 +312,10 @@ def build_stvd(
         start_col=sp.started_at_col,
         end_col=sp.finished_at_col,
     )
-    volume_nw = nw.from_native(volume, eager_only=True).rename({"area": "location_id"})
+    volume_nw = _from_native(volume).rename({"area": "location_id"})
 
     loc_nw = (
-        nw.from_native(locations.df, eager_only=True)
+        _from_native(locations.df)
         .select([locations.location_id_col, locations.center_lat_col, locations.center_lng_col])
         .rename({locations.location_id_col: "location_id"})
     )

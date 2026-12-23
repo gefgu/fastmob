@@ -22,6 +22,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_native,
     _plain_ids,
     _restore_ids,
     _timestamp_arrow,
@@ -67,7 +68,7 @@ def _target_indices(
     elif isinstance(targets, list):
         target_uids = targets
     else:
-        target_uids = nw.from_native(targets, eager_only=True).get_column(uid_col).unique().sort().to_list()
+        target_uids = _from_native(targets).get_column(uid_col).unique().sort().to_list()
     positions = {value: index for index, value in enumerate(uid_values.to_pylist())}
     return pa.array([positions[value] for value in target_uids if value in positions], type=pa.uint64())
 
@@ -122,7 +123,7 @@ def _stand_in_cells(df: nw.DataFrame, location_id_col: str, locations: Locations
     --------
     >>> cells = _stand_in_cells(df, "location_id", locations)  # doctest: +SKIP
     """
-    catalogue = nw.from_native(locations.df, eager_only=True).sort(
+    catalogue = _from_native(locations.df).sort(
         locations.center_lat_col, locations.center_lng_col, locations.location_id_col
     )
     known = _decoded_arrow(catalogue.get_column(locations.location_id_col))
@@ -288,7 +289,7 @@ def assess_risk(
     if not 0.0 <= tolerance <= 1.0:
         raise ValueError("tolerance must be in the interval [0.0, 1.0]")
     _check_h3_resolution(h3_resolution)
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

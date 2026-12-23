@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 import pyarrow as pa
 
-from fastmob.utils._common import _as_arrow, _detect_required_column
+from fastmob.utils._common import _as_arrow, _detect_required_column, _from_native
 
 try:
     from fastmob._core import stvd_emd as _stvd_emd
@@ -167,8 +167,8 @@ def stvd_emd(
     >>> print(round(stvd_emd(dist_a, dist_b), 3))
     74.156
     """
-    nw_a = nw.from_native(dist_a, eager_only=True)
-    nw_b = nw.from_native(dist_b, eager_only=True)
+    nw_a = _from_native(dist_a)
+    nw_b = _from_native(dist_b)
 
     time_col = _detect_required_column(nw_a, time_col, _TIME_CANDIDATES)
     weight_col = _detect_required_column(nw_a, weight_col, _WEIGHT_CANDIDATES)

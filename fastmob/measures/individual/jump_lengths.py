@@ -11,6 +11,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _grouped_arrow_values,
     _is_arrow_backed,
     _timestamp_arrow,
@@ -91,7 +92,7 @@ def jump_lengths(
     maximum_distance : Largest single jump length per user.
     distance_straight_line : Sum of all jump lengths per user.
     """
-    df = nw.from_native(unwrap_native(traj))
+    df = _from_native(unwrap_native(traj), eager_only=False)
     if isinstance(df, nw.LazyFrame):
         df = df.collect()
 

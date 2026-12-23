@@ -5,14 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal, TypedDict
 
-import narwhals as nw
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.constants import DESTINATION, FLOW, ORIGIN
 from fastmob.measures.evaluation.cpc import common_part_of_commuters, common_part_of_links
-from fastmob.utils._common import _as_arrow, _poisson_deviance, _present_mask
+from fastmob.utils._common import _as_arrow, _from_native, _poisson_deviance, _present_mask
 
 if TYPE_CHECKING:
     from fastmob.core.flow_dataframe import FlowDataFrame
@@ -57,7 +56,7 @@ def _summed_pairs(flows: FlowDataFrame) -> pa.Table:
     >>> _summed_pairs(FlowDataFrame(table, tile_id="tile_id")).to_pylist()
     [{'origin': 'a', 'destination': 'b', 'flow': 3.0}]
     """
-    frame = nw.from_native(flows.df, eager_only=True)
+    frame = _from_native(flows.df)
     table = pa.table(
         {
             "origin": _as_arrow(frame.get_column(ORIGIN)),

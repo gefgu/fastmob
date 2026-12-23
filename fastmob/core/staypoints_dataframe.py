@@ -18,6 +18,7 @@ from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES, TIMESTAMP_CANDIDAT
 from fastmob.utils._common import (
     _as_arrow,
     _detect_required_column,
+    _from_native,
     _parsed_datetimes,
     _pick_existing_column,
     _uint64_series,
@@ -82,7 +83,7 @@ class Staypoints(BaseDataFrame):
         validate: bool = True,
     ) -> None:
         super().__init__(df)
-        nw_df = nw.from_native(df, eager_only=True)
+        nw_df = _from_native(df)
         columns = nw_df.columns
 
         if lat_col is None:
@@ -165,7 +166,7 @@ class Staypoints(BaseDataFrame):
         ...                       "finished_at": [pd.Timestamp("2024-01-01 01:00")]})
         >>> Staypoints.validate(frame, "started_at", "finished_at")
         """
-        nw_df = nw.from_native(df, eager_only=True) if not isinstance(df, nw.DataFrame) else df
+        nw_df = _from_native(df) if not isinstance(df, nw.DataFrame) else df
         columns = [started_at_col] if finished_at_col is None else [started_at_col, finished_at_col]
         for col in columns:
             if col not in nw_df.columns:
@@ -236,7 +237,7 @@ class Staypoints(BaseDataFrame):
             lng_col = lng_col or staypoints.lng_col
             staypoints = staypoints.df
 
-        df = nw.from_native(staypoints, eager_only=True)
+        df = _from_native(staypoints)
         user_id_col = _detect_required_column(df, user_id_col, USER_ID_CANDIDATES)
         # ``started_at`` is what a `Staypoints` calls it; the others are the names of visit tables.
         timestamp_col = _detect_required_column(df, timestamp_col, TIMESTAMP_CANDIDATES + STARTED_AT_CANDIDATES)
@@ -314,7 +315,7 @@ class Staypoints(BaseDataFrame):
             lng_col=self.lng_col,
             uid_col=self.uid_col,
         )
-        nwc = nw.from_native(clustered, eager_only=True)
+        nwc = _from_native(clustered)
         nwc = nwc.with_columns(
             nw.when(nw.col("cluster") >= 0).then(nw.col("cluster")).otherwise(None).alias("location_id")
         ).drop("cluster")
@@ -355,7 +356,7 @@ class Staypoints(BaseDataFrame):
             raise ValueError("h3_resolution must be an integer between 0 and 15")
         from .locations_dataframe import Locations
 
-        nwc = nw.from_native(self.df, eager_only=True)
+        nwc = _from_native(self.df)
         cells = latlng_to_h3_arrow(
             _as_arrow(nwc.get_column(self.lat_col)), _as_arrow(nwc.get_column(self.lng_col)), h3_resolution
         )
@@ -407,10 +408,10 @@ class Staypoints(BaseDataFrame):
         """
         if locations.scope != "global":
             raise ValueError("associate_global_locations requires global Locations")
-        df = nw.from_native(self.df, eager_only=True)
+        df = _from_native(self.df)
         if location_id_col not in df.columns:
             raise ValueError(f"Staypoints is missing global location-ID column {location_id_col!r}")
-        known = set(nw.from_native(locations.df, eager_only=True).get_column(locations.location_id_col).to_list())
+        known = set(_from_native(locations.df).get_column(locations.location_id_col).to_list())
         # `.unique()` first: boxing every row into a Python object costs ~10 s at 100M rows of mostly repeated ids.
         assigned = set(df.get_column(location_id_col).drop_nulls().unique().to_list())
         unknown = assigned - known

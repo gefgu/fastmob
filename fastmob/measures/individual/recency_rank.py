@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import recency_rank_presorted, recency_rank_values_indexed
@@ -9,6 +8,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _skip_missing_coordinates,
     _timestamp_arrow,
     _with_datetime_column,
@@ -79,7 +79,7 @@ def recency_rank(
     ----------
     - [BDEM2015] Barbosa, H., de Lima-Neto, F. B., Evsukoff, A., Menezes, R. (2015) The effect of recency to human mobility, EPJ Data Science 4(21), https://epjdatascience.springeropen.com/articles/10.1140/epjds/s13688-015-0059-8
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

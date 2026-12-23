@@ -20,6 +20,7 @@ from fastmob.utils._common import (
     _as_local_time,
     _detect_trajectory_columns,
     _factorize_arrow_values,
+    _from_native,
     _plain_ids,
     _require_column,
     _restore_ids,
@@ -193,7 +194,7 @@ def home_work_table(
     >>> table = home_work_table(traj, targets=None, ...)  # doctest: +SKIP
     """
     _check_h3_resolution(h3_resolution)
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     named_datetime_col = datetime_col
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,

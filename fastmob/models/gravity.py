@@ -20,7 +20,7 @@ import pyarrow as pa
 from fastmob import _core
 from fastmob.constants import FLOW, RELEVANCE, TOT_OUTFLOW
 from fastmob.core import FlowDataFrame, Locations
-from fastmob.utils._common import _poisson_deviance
+from fastmob.utils._common import _from_native, _poisson_deviance
 from fastmob.utils._distance import haversine
 
 from ._outputs import _flow_frame
@@ -720,9 +720,9 @@ class Gravity:
         # Try native frames first: pandas exposes columns as attributes, which can
         # otherwise make a column named ``df`` look like a wrapper's table.
         try:
-            frame = nw.from_native(flow_df, eager_only=True)
+            frame = _from_native(flow_df)
         except TypeError:
-            frame = nw.from_native(flow_df.df, eager_only=True)
+            frame = _from_native(flow_df.df)
         missing = [col for col in (origin_col, destination_col, flow_col) if col not in frame.columns]
         if missing:
             raise KeyError(f"Gravity.fit missing flow columns: {missing}; available columns: {frame.columns}")

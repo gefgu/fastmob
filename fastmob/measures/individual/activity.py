@@ -25,6 +25,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_native,
     _pick_existing_column,
     _plain_ids,
     _strip_time_zone,
@@ -230,7 +231,7 @@ def visit_purpose_distribution(
         HOME      3        75.0
         WORK      1        25.0
     """
-    nw_df = nw.from_native(visits, eager_only=True)
+    nw_df = _from_native(visits)
 
     if activity_col is None:
         activity_col = _pick_existing_column(nw_df.columns, ACTIVITY_CANDIDATES)
@@ -326,7 +327,7 @@ def daily_activity_distribution(
     if bin_size_minutes <= 0 or 1440 % bin_size_minutes != 0:
         raise ValueError("bin_size_minutes must be a positive divisor of 1440")
 
-    nw_df = nw.from_native(visits, eager_only=True)
+    nw_df = _from_native(visits)
     if activity_col is None:
         activity_col = _pick_existing_column(nw_df.columns, ACTIVITY_CANDIDATES)
     if day_col is None:
@@ -555,7 +556,7 @@ def activity_transition_matrix(
     SHOP      25.0   0.0   0.0
     WORK      25.0   0.0   0.0
     """
-    nw_df = nw.from_native(visits, eager_only=True)
+    nw_df = _from_native(visits)
 
     if activity_col is None:
         activity_col = _pick_existing_column(nw_df.columns, ACTIVITY_CANDIDATES)

@@ -24,6 +24,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_native,
     _parsed_datetimes,
     _timestamp_arrow,
     _timestamps_and_ms,
@@ -466,7 +467,7 @@ def _segment_dataframe(
     >>> _segment_dataframe(traj, config, None, None, None, None)["segment_id"].tolist()
     [0, 0, 1]
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

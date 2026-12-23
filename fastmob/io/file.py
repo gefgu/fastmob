@@ -8,13 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pa_csv
 
 from fastmob.core import TrajDataFrame
 from fastmob.utils import _arrow_io
+from fastmob.utils._common import _from_native
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -120,7 +120,7 @@ def write(tdf: TrajDataFrame | IntoDataFrame, filename: str | os.PathLike[str], 
     """
     path = Path(filename)
     native = tdf.df if isinstance(tdf, TrajDataFrame) else tdf
-    table = nw.from_native(native, eager_only=True).to_arrow()
+    table = _from_native(native).to_arrow()
     if path.suffix.lower() == ".parquet":
         return _arrow_io.write_parquet(table, path, **kwargs)
     return _arrow_io.write_delimited(table, path, **kwargs)

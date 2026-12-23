@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob.utils._common import _as_arrow, _coordinate_arrow
+from fastmob.utils._common import _as_arrow, _coordinate_arrow, _from_native
 
 from ._nearest import nearest_candidate
 
@@ -57,8 +56,8 @@ def snap_locations_to_graph(
     >>> snap_locations_to_graph(places, nodes, max_distance_m=100.0).to_pylist()
     [1, -1]
     """
-    nodes = nw.from_native(nodes_df, eager_only=True)
-    tess = nw.from_native(tessellation_df, eager_only=True)
+    nodes = _from_native(nodes_df)
+    tess = _from_native(tessellation_df)
     if len(tess) == 0:
         return pa.array([], type=pa.int64())
     if len(nodes) == 0:

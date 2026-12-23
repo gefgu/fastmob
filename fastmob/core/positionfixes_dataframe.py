@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import narwhals as nw
+from fastmob.utils._common import _from_native
 
 from .trajectory_dataframe import TrajDataFrame
 
@@ -77,9 +77,7 @@ class Positionfixes(TrajDataFrame):
             leaving_time=True,
             **kwargs,
         )
-        stops_nw = nw.from_native(stops, eager_only=True).rename(
-            {self.datetime_col: "started_at", "leaving_datetime": "finished_at"}
-        )
+        stops_nw = _from_native(stops).rename({self.datetime_col: "started_at", "leaving_datetime": "finished_at"})
         # Assigned here, once, so that it survives later re-sorting: Trips records each trip's staypoints by it.
         stops_nw = stops_nw.with_row_index("staypoint_id")
         return Staypoints(

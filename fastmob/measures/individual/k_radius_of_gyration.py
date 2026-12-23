@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import k_radius_of_gyration_indexed, k_radius_of_gyration_presorted
@@ -9,6 +8,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -100,7 +100,7 @@ def k_radius_of_gyration(
     """
     if k < 1:
         raise ValueError(f"k must be at least 1, got {k}")
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

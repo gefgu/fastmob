@@ -24,6 +24,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _narwhals_safe_value,
     _timestamp_arrow,
     _with_datetime_column,
@@ -127,7 +128,7 @@ def _filter_speed(
     is_sorted: bool = False,
 ) -> IntoDataFrame:
     """Run ``filter(method="speed")``; see `filter` for the parameters."""
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
@@ -321,7 +322,7 @@ def filter(
 
     method_name, params = FILTER_METHODS[method](**method_kwargs)
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import warnings
 
-import narwhals as nw
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -10,12 +9,7 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob._core import radius_of_gyration_checked, radius_of_gyration_grouped
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _detect_trajectory_columns,
-    _filter_result_values,
-    _to_native,
-)
+from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _filter_result_values, _from_native, _to_native
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_codes, _uid_arrow
 
 from ._shared import _to_user_frame
@@ -98,7 +92,7 @@ def radius_of_gyration(
     --------
     k_radius_of_gyration : Radius of gyration restricted to the k most-visited locations.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

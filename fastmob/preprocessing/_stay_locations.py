@@ -15,6 +15,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _restore_ids,
     _take_uid_values,
     _timestamps_and_ms,
@@ -194,7 +195,7 @@ def stay_locations(
     >>> str(stops["leaving_datetime"].iloc[0])
     '2020-01-01 09:00:00'
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

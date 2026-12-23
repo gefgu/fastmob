@@ -14,6 +14,7 @@ from fastmob.utils._common import (
     _column_attribute,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_native,
     _pick_existing_column,
     _timestamp_arrow,
     _with_datetime_column,
@@ -88,7 +89,7 @@ def real_entropy(
     random_entropy : Maximum possible entropy assuming uniform visitation.
     uncorrelated_entropy : Entropy weighted by visit frequency (ignores temporal order).
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     datetime_col = datetime_col or _column_attribute(traj, "datetime_col")
     uid_col = uid_col or _column_attribute(traj, "uid_col")
     datetime_col = datetime_col or _pick_existing_column(df.columns, TIMESTAMP_CANDIDATES)

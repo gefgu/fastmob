@@ -22,6 +22,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _coordinate_arrow,
     _detect_trajectory_columns,
+    _from_native,
     _timestamp_arrow,
 )
 
@@ -100,14 +101,14 @@ def join_with_events(
     """
     from fastmob._core import nearest_event_within_window_arrow
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     datetime_col, lat_col, lng_col, _ = _detect_trajectory_columns(df, datetime_col, lat_col, lng_col, source=traj)
 
     query_lat = _coordinate_arrow(df, lat_col)
     query_lng = _coordinate_arrow(df, lng_col)
     query_time_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
 
-    events = nw.from_native(events_df, eager_only=True)
+    events = _from_native(events_df)
     event_lat = _coordinate_arrow(events, event_lat_col)
     event_lng = _coordinate_arrow(events, event_lng_col)
     event_ids = events.get_column(event_id_col)

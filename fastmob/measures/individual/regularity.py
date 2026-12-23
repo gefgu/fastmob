@@ -7,7 +7,14 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob.constants import LOCATION_CANDIDATES, LOCATION_TYPE_CANDIDATES, USER_ID_CANDIDATES
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import _column_attribute, _empty_like, _pick_existing_column, _plain_ids, _restore_ids
+from fastmob.utils._common import (
+    _column_attribute,
+    _empty_like,
+    _from_native,
+    _pick_existing_column,
+    _plain_ids,
+    _restore_ids,
+)
 
 
 def regularity(
@@ -62,7 +69,7 @@ def regularity(
          u1       0.250
          u2       0.333
     """
-    df = nw.from_native(unwrap_native(visits), eager_only=True)
+    df = _from_native(unwrap_native(visits))
     user_id_col = user_id_col or _column_attribute(visits, "uid_col")
 
     if user_id_col is None:

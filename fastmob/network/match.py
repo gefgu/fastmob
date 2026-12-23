@@ -8,13 +8,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core.base import unwrap_native
 from fastmob.network.road_graph import RoadNetwork
-from fastmob.utils._common import _decoded_arrow, _detect_trajectory_columns
+from fastmob.utils._common import _decoded_arrow, _detect_trajectory_columns, _from_native
 from fastmob.utils._user_ranges import _build_user_ranges_auto
 
 if TYPE_CHECKING:
@@ -171,7 +170,7 @@ def match_trajectory(
         raise ValueError("max_candidates must not be negative")
     if not gps_sigma_m > 0:
         raise ValueError("gps_sigma_m must be positive")
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob._core import interest_network as _interest_network
-from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _to_native
+from fastmob.utils._common import _as_arrow, _factorize_arrow_values, _from_native, _to_native
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -88,8 +87,8 @@ def interest_network(staypoints: Staypoints | IntoDataFrame, locations: Location
         raise ValueError("interest_network requires Staypoints with a user-ID column")
 
     assigned = sp.associate_global_locations(locations, location_id_col=locations.location_id_col)
-    frame = nw.from_native(assigned.df, eager_only=True)
-    catalogue = nw.from_native(locations.df, eager_only=True)
+    frame = _from_native(assigned.df)
+    catalogue = _from_native(locations.df)
     location_id_col = locations.location_id_col
     if location_id_col != "location_id":
         catalogue = catalogue.rename({location_id_col: "location_id"})

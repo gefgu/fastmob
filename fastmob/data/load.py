@@ -23,9 +23,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-import narwhals as nw
-
 from fastmob.data._frames import TrajDataFrame
+from fastmob.utils._common import _from_native
 
 if TYPE_CHECKING:
     from typing import Union
@@ -170,7 +169,7 @@ def load_dataset(
     dataset = dataset_instance.prepare(full_path_files)
 
     if isinstance(dataset, TrajDataFrame) and drop_columns:
-        columns = nw.from_native(dataset.df, eager_only=True).select("uid", "lat", "lng", "datetime")
+        columns = _from_native(dataset.df).select("uid", "lat", "lng", "datetime")
         dataset = TrajDataFrame(
             columns.to_native(),
             crs=getattr(dataset, "crs", None),

@@ -21,6 +21,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_visit_columns,
     _drop_null_datetimes,
+    _from_native,
     _parsed_datetimes,
     _plain_ids,
     _restore_ids,
@@ -233,7 +234,7 @@ def compute_profiles(
     >>> sorted(result["profile"].unique())
     ['regulars', 'routiners', 'scouters']
     """
-    nw_visits = nw.from_native(visits, eager_only=True)
+    nw_visits = _from_native(visits)
     user_id_col, location_id_col, purpose_col, start_col, end_col = _detect_visit_columns(
         nw_visits.columns,
         uid_col=user_id_col,
@@ -284,7 +285,7 @@ def compute_profiles(
     profiles = intermittance_and_degree_of_return(
         df.to_native(), user_id_col=user_id_col, location_id_col=location_token_col, impute_gaps=True
     )
-    profiles = nw.from_native(profiles, eager_only=True).select([user_id_col, *_CLUSTER_FEATURES])
+    profiles = _from_native(profiles).select([user_id_col, *_CLUSTER_FEATURES])
 
     metric_frames = [
         regularity(
@@ -301,7 +302,7 @@ def compute_profiles(
         _stationarity(df, user_id_col=user_id_col, start_col=start_col, end_col=end_col).to_native(),
     ]
     for metric_df in metric_frames:
-        profiles = profiles.join(nw.from_native(metric_df, eager_only=True), on=user_id_col, how="left")
+        profiles = profiles.join(_from_native(metric_df), on=user_id_col, how="left")
 
     # K-Means needs finite clustering features. Its starting centres depend on the row order, so fix that order.
     profiles = profiles.drop_nulls(subset=_CLUSTER_FEATURES).sort(user_id_col)

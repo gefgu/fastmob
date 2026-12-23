@@ -33,6 +33,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _from_native,
     _parsed_datetimes,
     _pick_existing_column,
     _plain_ids,
@@ -210,7 +211,7 @@ def _expand_to_5min_trajectory(
             expand_5min_trajectory_with_imputation_batch_indexed(start_ms, end_ms, location_codes, sorted_indices, ends)
         )
         if len(user_range_idx) == 0:
-            return nw.from_native(_empty_like(nw_df, columns), eager_only=True)
+            return _from_native(_empty_like(nw_df, columns))
         location_values = pc.take(location_labels, _as_arrow(location_codes_out))
         run_length_values = _as_arrow(run_lengths)
     else:
@@ -218,7 +219,7 @@ def _expand_to_5min_trajectory(
             start_ms, end_ms, sorted_indices, ends
         )
         if len(user_range_idx) == 0:
-            return nw.from_native(_empty_like(nw_df, columns), eager_only=True)
+            return _from_native(_empty_like(nw_df, columns))
         if impute_gaps:
             location_codes, location_labels = _factorize_arrow_values(nw_df.get_column(location_id_col), sort=False)
             users = np.asarray(_as_arrow(user_range_idx))
@@ -245,7 +246,7 @@ def _expand_to_5min_trajectory(
         location_id_col: location_values,
         _RUN_LENGTH_COL: run_length_values,
     }
-    return nw.from_native(_to_native(out_dict, nw_df), eager_only=True)
+    return _from_native(_to_native(out_dict, nw_df))
 
 
 def _cluster_ids_by_mean(values: list[float], labels: list[int], *, descending: bool = False) -> list[int]:
@@ -631,7 +632,7 @@ def intermittance_and_degree_of_return(
         raise ValueError(
             f"cold_start_strategy must be one of {list(get_args(COLD_START_STRATEGIES))}, got {cold_start_strategy!r}"
         )
-    nw_df = nw.from_native(unwrap_native(visits), eager_only=True)
+    nw_df = _from_native(unwrap_native(visits))
     user_id_col = user_id_col or _column_attribute(visits, "uid_col")
     datetime_col = datetime_col or _column_attribute(visits, "datetime_col")
 
@@ -796,7 +797,7 @@ def exploration_profiling(
         known_suffixes=known_suffixes,
         impute_gaps=impute_gaps,
     )
-    stats_nw = nw.from_native(stats, eager_only=True)
+    stats_nw = _from_native(stats)
     n_users = len(stats_nw)
     if n_users < 3:
         raise ValueError(f"exploration_profiling requires at least 3 users to form 3 clusters, got {n_users}.")
@@ -817,6 +818,4 @@ def exploration_profiling(
 
     profiles = [label_to_profile[label] for label in labels]
     table = stats_nw.with_columns(nw.new_series("profile", profiles, backend=stats_nw.implementation)).to_native()
-    return _restore_ids(
-        table, nw.from_native(unwrap_native(visits), eager_only=True), user_id_col or stats_nw.columns[0]
-    )
+    return _restore_ids(table, _from_native(unwrap_native(visits)), user_id_col or stats_nw.columns[0])

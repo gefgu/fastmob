@@ -14,6 +14,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_native,
     _restore_ids,
     _timestamp_arrow,
     _to_native,
@@ -119,7 +120,7 @@ def _per_user_distance(
     >>> result["km"].round().tolist()
     [111.0]
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

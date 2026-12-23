@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-import narwhals as nw
 import numpy as np
 import pyarrow as pa
 from narwhals.typing import IntoDataFrame
@@ -16,6 +15,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _skip_missing_coordinates,
     _take_uid_values,
     _timestamp_arrow,
@@ -112,7 +112,7 @@ def individual_mobility_network(
     - [BL2012] Bagrow, J. P. & Lin, Y.-R. (2012) Mesoscopic Structure and Social Aspects of Human Mobility. PLOS ONE 7(5): e37676. https://doi.org/10.1371/journal.pone.0037676
     - [SQBB2010] Song, C., Qu, Z., Blumm, N. & Barabasi, A. L. (2010) Limits of Predictability in Human Mobility. Science 327(5968), 1018-1021, https://science.sciencemag.org/content/327/5968/1018
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

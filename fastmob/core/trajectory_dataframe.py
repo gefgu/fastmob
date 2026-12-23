@@ -20,7 +20,7 @@ from fastmob.core.base import (
     _rows_to_table,
 )
 from fastmob.measures.individual import jump_lengths
-from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory, _strip_time_zone
+from fastmob.utils._common import _detect_trajectory_columns, _from_native, _prepare_trajectory, _strip_time_zone
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -189,18 +189,18 @@ class TrajDataFrame(BaseDataFrame):
 
         self.sorted = False
         # Through Narwhals: a pyarrow.Table's own `.columns` holds arrays, not names.
-        nw_columns = nw.from_native(self.df, eager_only=True).columns
+        nw_columns = _from_native(self.df).columns
         datetime_col = DATETIME if datetime_col is None and DATETIME in nw_columns else datetime_col
         lat_col = LATITUDE if lat_col is None and LATITUDE in nw_columns else lat_col
         lng_col = LONGITUDE if lng_col is None and LONGITUDE in nw_columns else lng_col
         uid_col = UID if uid_col is None and UID in nw_columns else uid_col
         self.trajectory_id_col = TID if TID in nw_columns else None
         self.datetime_col, self.lat_col, self.lng_col, self.uid_col = _detect_trajectory_columns(
-            nw.from_native(self.df, eager_only=True), datetime_col, lat_col, lng_col, uid_col
+            _from_native(self.df), datetime_col, lat_col, lng_col, uid_col
         )
 
         if timestamp and self.datetime_col is not None:
-            nw_df = nw.from_native(self.df)
+            nw_df = _from_native(self.df, eager_only=False)
             col_dtype = nw_df.schema[self.datetime_col]
             if not isinstance(col_dtype, nw.Datetime):
                 if "polars" in str(type(self.df)).lower():
@@ -212,7 +212,7 @@ class TrajDataFrame(BaseDataFrame):
                     self.df = nw_df.with_columns(nw.col(self.datetime_col).str.to_datetime()).to_native()
 
         if sort:
-            nw_df = nw.from_native(self.df, eager_only=True)
+            nw_df = _from_native(self.df)
             sorted_df, *_ = _prepare_trajectory(
                 nw_df,
                 datetime_col=self.datetime_col,
@@ -813,7 +813,7 @@ class TrajDataFrame(BaseDataFrame):
             sort_cols.append(self.uid_col)
         sort_cols.append(self.datetime_col)
 
-        nw_df = nw.from_native(self.df, eager_only=True)
+        nw_df = _from_native(self.df)
         sorted_df = nw_df.sort(sort_cols).to_native()
 
         result = TrajDataFrame(sorted_df, **self._column_names(), crs=self.crs, parameters=self.parameters.copy())
@@ -879,7 +879,7 @@ class TrajDataFrame(BaseDataFrame):
         >>> tdf[tdf.datetime_col].iloc[0]  # doctest: +SKIP
         Timestamp('2008-10-23 13:53:05')
         """
-        nw_df = nw.from_native(self.df, eager_only=True)
+        nw_df = _from_native(self.df)
         converted = nw_df.with_columns(
             nw.col(self.datetime_col).dt.replace_time_zone(from_timezone).dt.convert_time_zone(to_timezone)
         )

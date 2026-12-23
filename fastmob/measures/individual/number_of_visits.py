@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import narwhals as nw
 import numpy as np
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import number_of_visits_grouped, number_of_visits_presorted
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _detect_trajectory_columns,
-    _skip_missing_coordinates,
-)
+from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _from_native, _skip_missing_coordinates
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_codes, _uid_arrow
 
 from ._shared import _to_user_frame
@@ -71,7 +66,7 @@ def number_of_visits(
        2                 1
 
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

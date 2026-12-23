@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, overload
 import narwhals as nw
 
 from fastmob.preprocessing._transport_mode import _as_native_and_wrapper
-from fastmob.utils._common import _drop_null_datetimes, _in_backend_of, _with_datetime_column
+from fastmob.utils._common import _drop_null_datetimes, _from_native, _in_backend_of, _with_datetime_column
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -86,7 +86,7 @@ def create_activity_flag(
     started_at_col = getattr(wrapper, "started_at_col", "started_at")
     finished_at_col = getattr(wrapper, "finished_at_col", "finished_at")
 
-    nw_df = nw.from_native(native_df, eager_only=True)
+    nw_df = _from_native(native_df)
     nw_df = _with_datetime_column(nw_df, started_at_col)
     nw_df = _with_datetime_column(nw_df, finished_at_col)
     is_activity = _duration_minutes(started_at_col, finished_at_col) >= time_threshold_min
@@ -239,7 +239,7 @@ def identify_locations(
     if uid_col is None:
         raise ValueError("identify_locations requires staypoints to have a uid column")
 
-    stops = nw.from_native(staypoints.df, eager_only=True)
+    stops = _from_native(staypoints.df)
     if "location_id" not in stops.columns:
         raise ValueError("identify_locations requires staypoints to have a 'location_id' column")
 
@@ -279,7 +279,7 @@ def identify_locations(
     location_col = locations.location_id_col
     if locations.uid_col != uid_col:
         home, work = home.rename({uid_col: locations.uid_col}), work.rename({uid_col: locations.uid_col})
-    catalogue = nw.from_native(locations.df, eager_only=True)
+    catalogue = _from_native(locations.df)
     home, work = _in_backend_of(home, catalogue), _in_backend_of(work, catalogue)
     labeled = (
         catalogue.join(home, on=locations.uid_col, how="left")

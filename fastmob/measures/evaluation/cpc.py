@@ -14,6 +14,7 @@ from fastmob.utils._common import (
     _all_unsigned_integer_arrow,
     _as_arrow,
     _decoded_arrow,
+    _from_native,
     _joint_factorize_arrow_values,
     _present_mask,
 )
@@ -156,7 +157,7 @@ def _flow_table_edges(
         raise ValueError(f"{which}_columns keys must be among {_FLOW_ROLES}, got {sorted(unknown)}")
     native = table.df if isinstance(table, FlowDataFrame) else table
     try:
-        frame = nw.from_native(native, eager_only=True)
+        frame = _from_native(native)
     except TypeError as error:
         raise TypeError(
             f"{which} must be a FlowDataFrame or an eager dataframe with origin, destination and flow columns, "
@@ -184,7 +185,7 @@ def _flow_table_edges(
 
 def _trip_endpoints(trips: Trips, caller: str) -> tuple[nw.Series, nw.Series]:
     """Return the origin and destination location ids of a ``Trips`` table."""
-    frame = nw.from_native(trips.df, eager_only=True)
+    frame = _from_native(trips.df)
     origin, destination = "origin_location_id", "destination_location_id"
     if origin not in frame.columns or destination not in frame.columns:
         raise ValueError(f"{caller} requires Trips with origin_location_id and destination_location_id columns")
@@ -575,7 +576,7 @@ def common_part_of_commuters_distance(observed: Trips, predicted: Trips) -> floa
         raise TypeError("CPCD compares two Trips with distance_km columns")
     values = []
     for trips in (observed, predicted):
-        df = nw.from_native(trips.df, eager_only=True)
+        df = _from_native(trips.df)
         if "distance_km" not in df.columns:
             raise ValueError("CPCD requires Trips with a distance_km column")
         values.append(pc.cast(_as_arrow(df.get_column("distance_km")), pa.float64()))

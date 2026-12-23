@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import (
@@ -12,6 +11,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _hour_of_day,
     _skip_missing_coordinates,
 )
@@ -99,7 +99,7 @@ def max_distance_from_home(
     home_location : Inferred home location from nighttime visits.
     maximum_distance : Largest single jump length per user.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

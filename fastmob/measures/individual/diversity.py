@@ -17,6 +17,7 @@ from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _column_attribute,
     _drop_null_datetimes,
+    _from_native,
     _parsed_datetimes,
     _pick_existing_column,
     _plain_ids,
@@ -79,7 +80,7 @@ def diversity(
          u1      0.900
          u2      0.833
     """
-    df = nw.from_native(unwrap_native(visits), eager_only=True)
+    df = _from_native(unwrap_native(visits))
     user_id_col = user_id_col or _column_attribute(visits, "uid_col")
     datetime_col = (
         datetime_col or _column_attribute(visits, "datetime_col") or _column_attribute(visits, "started_at_col")
@@ -106,7 +107,7 @@ def diversity(
         order = []  # the sort would leave every row where it is
     if order and plain.implementation is nw.Implementation.POLARS:
         # Rows that tie keep their input order. A stable sort is 1.5x faster than a row number as last key.
-        plain = nw.from_native(plain.to_native().sort(order, maintain_order=True), eager_only=True)
+        plain = _from_native(plain.to_native().sort(order, maintain_order=True))
     elif order:
         # No other backend promises a stable sort, so the row number decides ties.
         plain = plain.with_row_index(ROW_ORDER_COL).sort([*order, ROW_ORDER_COL])

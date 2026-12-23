@@ -10,6 +10,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _hour_of_day,
     _iso_weekday,
     _skip_missing_coordinates,
@@ -89,7 +90,7 @@ def work_location(
     if not (0 <= start_work <= 23 and 0 <= end_work <= 24 and start_work < end_work):
         raise ValueError("work-hour bounds must satisfy 0 <= start_work < end_work <= 24")
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

@@ -24,6 +24,7 @@ from fastmob._core import tripleg_lengths_attributed
 from fastmob.utils._common import (
     _as_arrow,
     _as_naive_utc,
+    _from_native,
     _narwhals_safe_value,
     _plain_ids,
     _require_columns,
@@ -81,7 +82,7 @@ class Triplegs(BaseDataFrame):
         super().__init__(df)
         self.uid_col = uid_col
         if validate:
-            _require_columns(nw.from_native(df, eager_only=True), _REQUIRED_COLUMNS, "Triplegs")
+            _require_columns(_from_native(df), _REQUIRED_COLUMNS, "Triplegs")
 
     def predict_transport_mode(
         self,
@@ -227,7 +228,7 @@ class Triplegs(BaseDataFrame):
             uid_col=uid_col,
             **_stop_parameters(staypoints, stop_kwargs),
         )
-        source = nw.from_native(segmented, eager_only=True)
+        source = _from_native(segmented)
         fixes = _as_naive_utc(_plain_ids(source, uid_col), datetime_col)
         fixes = fixes.sort(([uid_col] if uid_col else []) + [datetime_col])
         fixes = _with_uid_codes(fixes, uid_col)
@@ -296,7 +297,7 @@ def _add_stop_flags(runs: nw.DataFrame, staypoints: Staypoints, uid_col: str | N
     # Join on integer milliseconds: backends can carry different datetime precisions (e.g. Polars microseconds against
     # a nanosecond column), which a join on the datetime columns rejects as a type mismatch.
     runs = runs.with_columns(nw.col("started_at").dt.timestamp("ms").alias("__started_at_ms__"))
-    stops = nw.from_native(staypoints.df, eager_only=True)
+    stops = _from_native(staypoints.df)
     stop_keys = (
         _as_naive_utc(_plain_ids(stops, uid_col), staypoints.started_at_col)
         .select(user + [staypoints.started_at_col])

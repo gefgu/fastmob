@@ -9,8 +9,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-import narwhals as nw
-
 from fastmob._core import (
     InterpolationConfig,
     interpolate_trajectory_indexed,
@@ -21,6 +19,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _take_uid_values,
     _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
@@ -147,7 +146,7 @@ def interpolate(
         raise ValueError(f"sampling_rate_s must be a positive number of seconds, got {sampling_rate_s!r}")
     method_name, params = INTERPOLATE_METHODS[method](**method_kwargs)
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

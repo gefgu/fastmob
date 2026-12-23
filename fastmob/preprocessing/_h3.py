@@ -17,6 +17,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _backend_values,
     _column_attribute,
+    _from_native,
     _is_arrow_backed,
     _pick_existing_column,
     _uint64_series,
@@ -67,7 +68,7 @@ def latlng_to_h3(
     >>> hex(result["h3_cell"].iloc[0])
     '0x89283082e73ffff'
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     lat_col = lat_col or _column_attribute(traj, "lat_col")
     lng_col = lng_col or _column_attribute(traj, "lng_col")
     if lat_col is None:
@@ -146,7 +147,7 @@ def h3_to_latlng(
     >>> round(result["center_lat"].iloc[0], 5)
     37.76927
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     if h3_col not in df.columns:
         raise ValueError(f"Could not find H3 cell column {h3_col!r}. Available columns: {df.columns}")
 

@@ -20,6 +20,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _from_native,
     _narwhals_safe_value,
     _timestamp_arrow,
     _to_arrow_columns,
@@ -180,7 +181,7 @@ def simplify(
         raise ValueError(f"unknown simplify method: {method!r}; choose from {sorted(SIMPLIFY_METHODS)}")
     method_name, params = SIMPLIFY_METHODS[method](**method_kwargs)
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-import narwhals as nw
 import pyarrow as pa
+
+from fastmob.utils._common import _from_native
 
 if TYPE_CHECKING:
     import numpy as np
@@ -64,9 +65,9 @@ def _rename_native_columns(df: IntoDataFrame, mapping: Mapping[Any, str]) -> Int
     mapping = {source: target for source, target in mapping.items() if source != target}
     if not mapping:
         return df
-    _require_rename_sources(mapping, nw.from_native(df, eager_only=True).columns)
+    _require_rename_sources(mapping, _from_native(df).columns)
     try:
-        return nw.from_native(df, eager_only=True).rename(mapping).to_native()
+        return _from_native(df).rename(mapping).to_native()
     except Exception:  # noqa: BLE001
         return df
 
@@ -130,11 +131,11 @@ class BaseDataFrame:
 
     def to_pandas(self) -> pd.DataFrame:
         """Return the wrapped data as a native pandas DataFrame."""
-        return nw.from_native(self.df, eager_only=True).to_pandas()
+        return _from_native(self.df).to_pandas()
 
     def to_polars(self) -> pl.DataFrame:
         """Return the wrapped data as a native Polars DataFrame."""
-        return nw.from_native(self.df, eager_only=True).to_polars()
+        return _from_native(self.df).to_polars()
 
     def compare_to(
         self,

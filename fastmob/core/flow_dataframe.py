@@ -10,6 +10,7 @@ import pyarrow as pa
 
 from fastmob.constants import DESTINATION, FLOW, ORIGIN, TILE_ID
 from fastmob.core.base import BaseDataFrame, _rename_native_columns, _rows_to_table
+from fastmob.utils._common import _from_native
 
 if TYPE_CHECKING:
     import geopandas as gpd
@@ -153,7 +154,7 @@ class FlowDataFrame(BaseDataFrame):
         >>> fdf.get_flow("B", "C")
         0
         """
-        nw_df = nw.from_native(self.df, eager_only=True)
+        nw_df = _from_native(self.df)
         matches = nw_df.filter((nw.col(ORIGIN) == origin_id) & (nw.col(DESTINATION) == destination_id))
         if len(matches) == 0:
             return 0
@@ -291,7 +292,7 @@ class FlowDataFrame(BaseDataFrame):
         if len(self.df) == 0:
             return np.zeros((0, 0))
 
-        nw_df = nw.from_native(self.df, eager_only=True)
+        nw_df = _from_native(self.df)
         origins = nw_df.get_column(ORIGIN).to_list()
         destinations = nw_df.get_column(DESTINATION).to_list()
         if self.tessellation is not None and self.tile_id in self.tessellation:

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-import narwhals as nw
 import numpy as np
 import pyarrow as pa
 from narwhals.typing import IntoDataFrame
@@ -12,6 +11,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _from_native,
     _skip_missing_coordinates,
     _take_uid_values,
     _values_to_list,
@@ -118,7 +118,7 @@ def location_frequency(
     frequency_rank : Rank locations by visit frequency (1 = most visited).
     visits_per_location : Total visits per location across all users (collective measure).
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,

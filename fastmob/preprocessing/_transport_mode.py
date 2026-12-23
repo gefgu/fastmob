@@ -15,7 +15,14 @@ from typing import TYPE_CHECKING, TypeVar, overload
 import narwhals as nw
 
 from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
-from fastmob.utils._common import _arrow_series, _as_arrow, _as_local_time, _drop_null_datetimes, _present_mask
+from fastmob.utils._common import (
+    _arrow_series,
+    _as_arrow,
+    _as_local_time,
+    _drop_null_datetimes,
+    _from_native,
+    _present_mask,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -143,7 +150,7 @@ def predict_transport_mode(
     thresholds = sorted((DEFAULT_MODE_CATEGORIES if categories is None else categories).items())
 
     native_df, wrapper = _as_native_and_wrapper(triplegs)
-    nw_df = nw.from_native(native_df, eager_only=True)
+    nw_df = _from_native(native_df)
 
     # Built from the largest threshold inwards, so the smallest matching threshold wins.
     mode_expr = None
@@ -227,7 +234,7 @@ def calculate_modal_split(
         raise ValueError(f"unknown modal-split freq: {freq!r}; choose from {sorted(_FREQ_TRUNCATE_UNITS)}")
 
     native_df, wrapper = _as_native_and_wrapper(triplegs)
-    nw_df = nw.from_native(native_df, eager_only=True)
+    nw_df = _from_native(native_df)
     if "mode" not in nw_df.columns:
         raise ValueError("calculate_modal_split requires a 'mode' column; run predict_transport_mode first")
 

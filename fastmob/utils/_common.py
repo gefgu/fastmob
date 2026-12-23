@@ -75,6 +75,109 @@ def _read_every_pandas_time_zone() -> None:
 _read_every_pandas_time_zone()
 
 
+# PyArrow (24.0 at least) segfaults when it exports a view array whose values all fit inline, as
+# ``cast(pa.string_view())`` builds them, and has no ``take``, ``filter``, ``sort`` or join for either view type.
+# Casting to the offset types is safe, so fastmob does that before anything else touches a view column.
+_PLAIN_FOR_VIEW = {
+    getattr(pa, view)(): getattr(pa, plain)()
+    for view, plain in (("string_view", "large_string"), ("binary_view", "large_binary"))
+    if hasattr(pa, view)
+}
+
+
+def _plain_type(dtype: pa.DataType) -> pa.DataType:
+    """Return ``dtype`` with every view type in it replaced by the offset type, also inside nested types.
+
+    >>> import pyarrow as pa
+    >>> _plain_type(pa.list_(pa.string_view()))
+    ListType(list<item: large_string>)
+    >>> _plain_type(pa.int64())
+    DataType(int64)
+    """
+    if dtype in _PLAIN_FOR_VIEW:
+        return _PLAIN_FOR_VIEW[dtype]
+    if pa.types.is_dictionary(dtype):
+        return pa.dictionary(dtype.index_type, _plain_type(dtype.value_type), dtype.ordered)
+    if not pa.types.is_nested(dtype):
+        return dtype
+
+    def plain(field: pa.Field) -> pa.Field:
+        return field.with_type(_plain_type(field.type))
+
+    if pa.types.is_list(dtype):
+        return pa.list_(plain(dtype.value_field))
+    if pa.types.is_large_list(dtype):
+        return pa.large_list(plain(dtype.value_field))
+    if pa.types.is_fixed_size_list(dtype):
+        return pa.list_(plain(dtype.value_field), dtype.list_size)
+    if pa.types.is_struct(dtype):
+        return pa.struct([plain(dtype.field(i)) for i in range(dtype.num_fields)])
+    if pa.types.is_map(dtype):
+        return pa.map_(plain(dtype.key_field), plain(dtype.item_field), keys_sorted=dtype.keys_sorted)
+    return dtype
+
+
+def _plain_arrow(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
+    """Cast away the view types of an array; any other array is returned as it is.
+
+    >>> import pyarrow as pa
+    >>> _plain_arrow(pa.array(["a"]).cast(pa.string_view())).type
+    DataType(large_string)
+    """
+    target = _plain_type(values.type)
+    return values if target == values.type else values.cast(target)
+
+
+def _without_views(data: Any) -> Any:
+    """Return a PyArrow or pandas table with its view columns cast; any other object is returned as it is.
+
+    Polars frames are left alone: Narwhals reads them into offset types.
+
+    >>> import pyarrow as pa
+    >>> table = pa.table({"uid": pa.array(["a"]).cast(pa.string_view())})
+    >>> _without_views(table).schema.field("uid").type
+    DataType(large_string)
+    """
+    if isinstance(data, pa.Table):
+        for position, field in enumerate(data.schema):
+            target = _plain_type(field.type)
+            if target != field.type:
+                data = data.set_column(position, field.with_type(target), data.column(position).cast(target))
+        return data
+    if not nw.dependencies.is_pandas_dataframe(data):
+        return data
+    plain = data
+    for position, dtype in enumerate(data.dtypes):
+        arrow_type = getattr(dtype, "pyarrow_dtype", None)
+        if arrow_type is None or _plain_type(arrow_type) == arrow_type:
+            continue
+        pandas = sys.modules["pandas"]
+        if plain is data:
+            plain = data.copy(deep=False)
+        values = _plain_arrow(pa.array(data.iloc[:, position].array))
+        plain.isetitem(position, pandas.arrays.ArrowExtensionArray(values))
+    return plain
+
+
+def _from_native(data: Any, *, eager_only: bool = True) -> nw.DataFrame:
+    """Wrap a caller's dataframe in Narwhals, with its view columns cast to offset types (see `_without_views`).
+
+    Every dataframe fastmob is given goes through here, so nothing downstream meets a view array.
+
+    >>> import pyarrow as pa
+    >>> table = pa.table({"uid": pa.array(["a"]).cast(pa.string_view())})
+    >>> _from_native(table).to_native().schema.field("uid").type
+    DataType(large_string)
+    """
+    if isinstance(data, nw.DataFrame):
+        native = data.to_native()
+        plain = _without_views(native)
+        if plain is native:
+            return data
+        data = plain
+    return nw.from_native(_without_views(data), eager_only=eager_only)
+
+
 def require_optional(module_name: str, extra: str) -> ModuleType:
     """Import an optional dependency or give its fastmob installation hint."""
     try:
@@ -475,6 +578,8 @@ def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
     This is the one conversion used at Python/Rust boundaries. NaN stays a NaN value: it is never turned into an
     Arrow null, so a consumer that treats NaN as missing has to test for it itself. Steps:
 
+    Arrays of a view type come back as the matching offset type (see `_plain_type`).
+
     1. A NumPy-backed pandas float series (Narwhals or native) is wrapped around its own buffer, without a copy.
        ``Series.to_arrow()`` would go through ``pa.Array.from_pandas``, which scans every value and turns NaN into
        null (about 40 ms per 24M rows).
@@ -515,14 +620,15 @@ def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
             return _objects_as_strings(values)
         if values.dtype == nw.Object and isinstance(array.type, pa.BaseExtensionType):
             return _objects_as_strings(values)
+        array = _plain_arrow(array)  # before combining chunks, which also crashes on views
         return _single_chunk(array) if isinstance(array, pa.ChunkedArray) else array
     if hasattr(values, "to_arrow"):
         values = values.to_arrow()
     if hasattr(values, "to_pyarrow"):
         values = values.to_pyarrow()
-    if isinstance(values, (pa.Array, pa.ChunkedArray)):
-        return values
-    return pa.array(values)
+    if not isinstance(values, (pa.Array, pa.ChunkedArray)):
+        values = pa.array(values)
+    return _plain_arrow(values)
 
 
 def _objects_as_strings(series: nw.Series) -> pa.Array:
@@ -1541,7 +1647,7 @@ def _prepare_trajectory(
     from fastmob.core.base import unwrap_native
     from fastmob.utils._user_ranges import _already_sorted
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
@@ -1558,7 +1664,7 @@ def _prepare_trajectory(
         df = df.with_row_index(ROW_ORDER_COL).sort(*sort_cols).drop(ROW_ORDER_COL)
     elif sort and df.implementation.is_pandas_like():
         # The sort also gave the result its own memory: without a copy, writing into it would write into the input.
-        df = nw.from_native(df.to_native().copy(), eager_only=True)
+        df = _from_native(df.to_native().copy())
     df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
 
     return df, datetime_col, lat_col, lng_col, uid_col

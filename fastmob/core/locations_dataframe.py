@@ -10,7 +10,7 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob.constants import LNG_CANDIDATES
-from fastmob.utils._common import _as_arrow, _in_backend_of, _pick_existing_column, _require_columns
+from fastmob.utils._common import _as_arrow, _from_native, _in_backend_of, _pick_existing_column, _require_columns
 
 from .base import BaseDataFrame
 
@@ -119,7 +119,7 @@ class Locations(BaseDataFrame):
         validate: bool = True,
     ) -> None:
         super().__init__(df)
-        nw_df = nw.from_native(df, eager_only=True)
+        nw_df = _from_native(df)
         if center_lng_col == "center_lng" and center_lng_col not in nw_df.columns:
             center_lng_col = (
                 _pick_existing_column(nw_df.columns, ["center_lon", "center_longitude", *LNG_CANDIDATES])
@@ -199,7 +199,7 @@ class Locations(BaseDataFrame):
         --------
         >>> locations = Locations.from_tessellation(tessellation)  # doctest: +SKIP
         """
-        df = nw.from_native(getattr(tessellation, "df", tessellation), eager_only=True)
+        df = _from_native(getattr(tessellation, "df", tessellation))
         if tile_id_col not in df.columns:
             raise ValueError(f"tessellation is missing tile ID column {tile_id_col!r}")
         if lat_col is None or lng_col is None:
@@ -245,7 +245,7 @@ class Locations(BaseDataFrame):
         """
         if self.scope != "global":
             raise ValueError("A global Locations catalogue is required for spatial generation models")
-        return nw.from_native(self.df, eager_only=True)
+        return _from_native(self.df)
 
     def model_input(self) -> ModelLocations:
         """Return the validated Arrow-ready input used by spatial models.
@@ -322,10 +322,10 @@ class Locations(BaseDataFrame):
         ...     staypoints, user_id_col="uid", location_id_col="location_id"
         ... )
         """
-        visits = nw.from_native(staypoints, eager_only=True)
+        visits = _from_native(staypoints)
         if location_id_col not in visits.columns:
             raise ValueError(f"Staypoints is missing location-ID column {location_id_col!r}")
-        catalogue = nw.from_native(self.df, eager_only=True)
+        catalogue = _from_native(self.df)
         if self.scope == "global":
             visit_keys = visits.select(location_id_col).drop_nulls().unique()
             catalogue_keys = catalogue.select(self.location_id_col).rename({self.location_id_col: location_id_col})

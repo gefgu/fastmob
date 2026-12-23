@@ -13,6 +13,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _from_native,
     _prepare_trajectory,
     _restore_ids,
     _skip_missing_coordinates,
@@ -121,7 +122,7 @@ def cluster(
         raise ValueError("min_samples must be an integer of at least 1")
     resolution = _resolve_resolution(cluster_radius_km, h3_resolution)
 
-    source = nw.from_native(unwrap_native(traj), eager_only=True)
+    source = _from_native(unwrap_native(traj))
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         source, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )

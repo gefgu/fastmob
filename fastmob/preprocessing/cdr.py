@@ -18,6 +18,7 @@ from fastmob.utils._common import (
     _as_local_time,
     _drop_null_datetimes,
     _empty_like,
+    _from_native,
     _parsed_datetimes,
     _plain_ids,
     _require_columns,
@@ -182,7 +183,7 @@ def cdr_to_visitation_df(
     """
     _validate_travel_parameters(avg_speed_kmh, circuity)
 
-    df = nw.from_native(unwrap_native(trajectory_df), eager_only=True).with_row_index(ROW_ORDER_COL)
+    df = _from_native(unwrap_native(trajectory_df)).with_row_index(ROW_ORDER_COL)
     _require_columns(df, [user_id_column, timestamp_column, venue_column, lat_column, lon_column])
 
     source = df
@@ -335,7 +336,7 @@ def cdr_to_trips_df(
     """
     _validate_travel_parameters(avg_speed_kmh, circuity)
 
-    df = nw.from_native(visitation_df, eager_only=True).with_row_index(ROW_ORDER_COL)
+    df = _from_native(visitation_df).with_row_index(ROW_ORDER_COL)
     _require_columns(
         df,
         [
