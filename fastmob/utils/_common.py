@@ -193,6 +193,8 @@ def _require_columns(df: nw.DataFrame, required: Sequence[str], level: str | Non
 def _in_backend_of(frame: nw.DataFrame, like: nw.DataFrame) -> nw.DataFrame:
     """Return ``frame`` in the backend of ``like``, so that the two can be joined.
 
+    A pandas index is dropped: PyArrow would turn a non-default one into an ``__index_level_0__`` column.
+
     >>> import narwhals as nw, pandas as pd, polars as pl
     >>> catalogue = nw.from_native(pd.DataFrame({"location_id": [1]}), eager_only=True)
     >>> _in_backend_of(catalogue, nw.from_native(pl.DataFrame({"a": [1]}), eager_only=True)).to_native().columns
@@ -200,7 +202,7 @@ def _in_backend_of(frame: nw.DataFrame, like: nw.DataFrame) -> nw.DataFrame:
     """
     if frame.implementation == like.implementation:
         return frame
-    table = frame.to_arrow()
+    table = nw.maybe_reset_index(frame).to_arrow()
     if like.implementation.is_pyarrow():  # which refuses to join ``string`` keys to ``large_string`` ones
         types = like.to_native().schema
         texts = (pa.string(), pa.large_string())

@@ -80,3 +80,14 @@ def test_validation_and_identification_across_libraries(stays_backend, places_ba
     short = Locations(BACKENDS[places_backend](own.iloc[1:]), uid_col="uid")
     with pytest.raises(ValueError, match="absent from the user-scoped"):
         short.validate_staypoint_assignments(frame, user_id_col="uid", location_id_col="location_id")
+
+
+@pytest.mark.parametrize("stays_backend", ["pandas", "polars", "pyarrow"])
+@pytest.mark.parametrize("name", [None, "row"], ids=["unnamed index", "named index"])
+def test_a_catalogue_index_is_not_joined_as_a_column(stays_backend, name) -> None:
+    stays = Staypoints(BACKENDS[stays_backend](_stays()))
+    places = Locations(_places().set_axis(pd.Index([10, 20, 30], name=name)), scope="global")
+
+    volume = _columns(build_stvd(stays, places))
+
+    assert list(volume) == ["location_id", "time_bin", "mean_volume", "center_lat", "center_lng"]
