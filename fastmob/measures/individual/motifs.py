@@ -24,6 +24,7 @@ from fastmob.utils._common import (
     _detect_visit_columns,
     _drop_null_datetimes,
     _joint_factorize_arrow_values,
+    _parsed_datetimes,
     _pick_existing_column,
     _timestamp_arrow,
 )
@@ -293,11 +294,12 @@ def daily_motifs(
         duration_col=duration_col,
     )
     uid_dtype = df.schema[columns.uid]
-    df = _drop_null_datetimes(df, columns.start, columns.end)
+    df = _parsed_datetimes(_drop_null_datetimes(df, columns.start, columns.end), columns.start, columns.end)
+    # The order of the visits is that of the instants; their days and hours are those of the local clock.
+    timestamps = _timestamp_arrow(df, columns.start)
     df = _as_naive_microseconds(df, columns.start, columns.end)
     df = df.with_columns(nw.col(columns.purpose).cast(nw.String).alias(columns.purpose))
 
-    timestamps = _timestamp_arrow(df, columns.start)
     uid_labels, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, columns.uid), timestamps)
 
     (location_codes,) = _encode_locations(df.get_column(columns.location))
@@ -460,11 +462,12 @@ def daily_motifs_from_staypoints(
     started_at_col = staypoints.started_at_col
     finished_at_col = staypoints.finished_at_col
     sp_nw = _drop_null_datetimes(sp_nw, started_at_col, finished_at_col)
+    sp_nw = _parsed_datetimes(sp_nw, started_at_col, finished_at_col)
+    timestamps = _timestamp_arrow(sp_nw, started_at_col)  # instants give the order, the local clock the days
     sp_nw = _as_naive_microseconds(sp_nw, started_at_col, finished_at_col)
     uid_dtype = sp_nw.schema[uid_col]
     backend = sp_nw.implementation
 
-    timestamps = _timestamp_arrow(sp_nw, started_at_col)
     uid_labels, indices, ends = _build_user_ranges_auto(len(sp_nw), _uid_arrow(sp_nw, uid_col), timestamps)
 
     visit_location_codes, lookup_location_codes = _encode_locations(

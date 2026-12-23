@@ -32,6 +32,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _factorize_arrow_values,
+    _parsed_datetimes,
     _pick_existing_column,
     _plain_ids,
     _restore_ids,
@@ -40,6 +41,7 @@ from fastmob.utils._common import (
     _timestamps_ms_to_datetime_ns,
     _to_native,
 )
+from fastmob.utils._local_time import _LocalClock, _local_clock
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 COLD_START_STRATEGIES = Literal["frequency", "baseline", "max_frequency", "suffix", "none"]
@@ -55,6 +57,78 @@ _RUN_LENGTH_COL = "__fastmob_run_length__"
 # ("frequency") or maximum ("max_frequency") visit count.
 _MEAN_FREQUENCY_LEVEL = 0.8
 _MAX_FREQUENCY_LEVEL = 0.9
+_HOUR_MS = 3_600_000
+_DAY_MS = 24 * _HOUR_MS
+_FIVE_MIN_MS = 5 * 60_000
+# The hours in which `expand_5min_trajectory_with_imputation_batch_indexed` learns a user's usual place.
+_ANCHOR_WINDOWS = ((2, 3, 4, 5), (10,), (14, 15, 16))
+
+
+def _impute_across_clock_changes(
+    marks_ms: np.ndarray, codes: np.ndarray, clock: _LocalClock
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fill one user's gaps and run-length encode, as the imputing kernel does, when the clock changes.
+
+    The kernel reads hours and days from the timestamps it walks, so it cannot walk instants and read the local
+    clock. This does the same steps with the two apart:
+
+    1. Take the most common location of each anchor window (hours of the local clock), ties to the one seen first.
+    2. Walk every 5-minute instant from the first to the last mark, filling a gap with the anchor of its local hour.
+    3. Run-length encode; a run ends when the location changes, at the first return, and at local midnight.
+
+    Parameters
+    ----------
+    marks_ms : numpy.ndarray
+        The user's observed 5-minute instants, in Unix milliseconds.
+    codes : numpy.ndarray
+        Location code of each mark.
+    clock : _LocalClock
+        The offsets of the user's time zone.
+
+    Returns
+    -------
+    run_starts_ms : numpy.ndarray
+        Instant of each run's first slice.
+    run_codes : numpy.ndarray
+        Location code of each run.
+    run_lengths : numpy.ndarray
+        Number of slices of each run.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from fastmob.utils._local_time import _LocalClock
+    >>> utc = _LocalClock(np.array([], dtype=np.int64), np.array([0]))
+    >>> hour = 3_600_000
+    >>> starts, codes, lengths = _impute_across_clock_changes(
+    ...     np.array([2 * hour, 3 * hour]), np.array([0, 0]), utc
+    ... )
+    >>> codes.tolist(), lengths.tolist()
+    ([0, 0], [1, 12])
+    """
+    order = np.argsort(marks_ms, kind="stable")
+    marks_ms, codes = marks_ms[order], codes[order]
+    grid = np.arange(marks_ms[0], marks_ms[-1] + 1, _FIVE_MIN_MS)
+    local = grid + clock.offset(grid * 1000) // 1000
+    hours = local // _HOUR_MS % 24
+    observed = (marks_ms - marks_ms[0]) // _FIVE_MIN_MS
+
+    places = np.full(len(grid), -1, dtype=np.int64)
+    for window in _ANCHOR_WINDOWS:
+        seen_in_window = codes[np.isin(hours[observed], window)]
+        if len(seen_in_window):
+            values, first, counts = np.unique(seen_in_window, return_index=True, return_counts=True)
+            places[np.isin(hours, window)] = values[np.lexsort((first, -counts))[0]]
+    places[observed] = codes
+
+    keep = places >= 0
+    grid, places, days = grid[keep], places[keep], local[keep] // _DAY_MS
+    is_return = np.ones(len(places), dtype=bool)
+    is_return[np.unique(places, return_index=True)[1]] = False
+    new_run = np.ones(len(places), dtype=bool)
+    new_run[1:] = (places[1:] != places[:-1]) | (is_return[1:] != is_return[:-1]) | (days[1:] != days[:-1])
+    starts = np.flatnonzero(new_run)
+    return grid[starts], places[starts], np.diff(np.append(starts, len(places)))
 
 
 def _expand_to_5min_trajectory(
@@ -81,6 +155,9 @@ def _expand_to_5min_trajectory(
     Runs are compressed because a long, sparse check-in history otherwise expands to hundreds of
     thousands of near-identical rows per user. Counting callers must sum ``_RUN_LENGTH_COL``. A
     run ends at midnight, so every day with slices keeps a row and days can be counted.
+
+    With time-zone-aware stays the slices are those of the time that passed, while the returned
+    timestamps, the days and the hours of the imputation are those of the local clock.
 
     Parameters
     ----------
@@ -113,6 +190,11 @@ def _expand_to_5min_trajectory(
     >>> len(_expand_to_5min_trajectory(stays, "uid", "location_id", "start", "end"))
     3
     """
+    nw_df = _parsed_datetimes(nw_df, start_col, end_col)
+    # While the clock does not change, slicing the clock readings is the same as slicing the instants.
+    clock = _local_clock(nw_df, start_col, end_col)
+    if clock is None:
+        nw_df = _as_local_time(nw_df, start_col, end_col)
     start_ms = _timestamp_arrow(nw_df, start_col, as_ms=True)
     end_ms = _timestamp_arrow(nw_df, end_col, as_ms=True)
     start_timestamps = _timestamp_arrow(nw_df, start_col)
@@ -121,7 +203,7 @@ def _expand_to_5min_trajectory(
     )
     columns = [user_id_col, _TRAJECTORY_TIMESTAMP_COL, location_id_col, _RUN_LENGTH_COL]
 
-    if impute_gaps:
+    if impute_gaps and clock is None:
         # The kernel picks the filling locations itself, so it takes location codes.
         location_codes, location_labels = _factorize_arrow_values(nw_df.get_column(location_id_col), sort=False)
         user_range_idx, timestamps_ms, location_codes_out, run_lengths = (
@@ -137,8 +219,25 @@ def _expand_to_5min_trajectory(
         )
         if len(user_range_idx) == 0:
             return nw.from_native(_empty_like(nw_df, columns), eager_only=True)
-        location_values = pc.take(_as_arrow(nw_df.get_column(location_id_col)), _as_arrow(source_row_idx))
-        run_length_values = np.ones(len(user_range_idx), dtype=np.uint32)
+        if impute_gaps:
+            location_codes, location_labels = _factorize_arrow_values(nw_df.get_column(location_id_col), sort=False)
+            users = np.asarray(_as_arrow(user_range_idx))
+            marks = np.asarray(_as_arrow(timestamps_ms))
+            codes = np.asarray(_as_arrow(location_codes))[np.asarray(_as_arrow(source_row_idx))]
+            bounds = np.flatnonzero(np.diff(users)) + 1
+            runs = [
+                _impute_across_clock_changes(marks[first:last], codes[first:last], clock)
+                for first, last in zip(np.append(0, bounds), np.append(bounds, len(users)))
+            ]
+            timestamps_ms, run_codes, run_length_values = (np.concatenate(column) for column in zip(*runs))
+            user_range_idx = np.repeat(users[np.append(0, bounds)], [len(starts) for starts, _, _ in runs])
+            location_values = pc.take(location_labels, _as_arrow(run_codes))
+        else:
+            location_values = pc.take(_as_arrow(nw_df.get_column(location_id_col)), _as_arrow(source_row_idx))
+            run_length_values = np.ones(len(user_range_idx), dtype=np.uint32)
+        if clock is not None:
+            instants_ms = np.asarray(_as_arrow(timestamps_ms), dtype=np.int64)
+            timestamps_ms = instants_ms + clock.offset(instants_ms * 1000) // 1000
 
     out_dict = {
         user_id_col: _take_uid_values(uid_values, user_range_idx),
@@ -550,7 +649,7 @@ def intermittance_and_degree_of_return(
         end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES)
         if datetime_col is not None and end_timestamp_col is not None:
             nw_df = _expand_to_5min_trajectory(
-                nw_df=_as_local_time(nw_df, datetime_col, end_timestamp_col),
+                nw_df=nw_df,
                 user_id_col=user_id_col,
                 location_id_col=location_id_col,
                 start_col=datetime_col,

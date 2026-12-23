@@ -25,6 +25,7 @@ from fastmob.utils._common import (
     _strip_time_zone,
     _with_datetime_column,
 )
+from fastmob.utils._local_time import _split_at_clock_changes
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 # Day names, lower-cased, that each `day_filter` value keeps.
@@ -334,6 +335,9 @@ def daily_activity_distribution(
     )
     df = _drop_null_datetimes(df, start_time_col)
     df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
+    if end_time_col and end_time_col in df.columns:
+        # A visit across a daylight saving change is split there: its end can read earlier than its start.
+        df = _split_at_clock_changes(df, start_time_col, end_time_col)
 
     codes, labels = _factorize_arrow_values(df.get_column(activity_col), sort=True)
     categories = labels.to_pylist()

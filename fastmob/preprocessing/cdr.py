@@ -18,10 +18,12 @@ from fastmob.utils._common import (
     _as_local_time,
     _drop_null_datetimes,
     _empty_like,
+    _parsed_datetimes,
     _plain_ids,
     _require_columns,
     _restore_ids,
 )
+from fastmob.utils._local_time import _offsets_at
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 if TYPE_CHECKING:
@@ -119,6 +121,10 @@ def cdr_to_visitation_df(
        distance times ``circuity`` at ``avg_speed_kmh``), never earlier than the last record at the venue.
     4. Leave the end and duration of each user's last stay missing.
 
+    Order, gaps and durations follow the instants, so a daylight saving change does not alter them. With
+    time-zone-aware timestamps the output ones are naive UTC, while ``date`` and ``day_of_week`` are those of the
+    local calendar.
+
     Parameters
     ----------
     trajectory_df : dataframe or TrajDataFrame
@@ -181,7 +187,7 @@ def cdr_to_visitation_df(
     source = df
     df = _plain_ids(_drop_null_datetimes(df, timestamp_column), user_id_column, venue_column)
     df = (
-        _as_local_time(df, timestamp_column)
+        _parsed_datetimes(df, timestamp_column)
         .select([user_id_column, timestamp_column, venue_column, lat_column, lon_column, ROW_ORDER_COL])
         .drop_nulls(subset=[user_id_column, venue_column, lat_column, lon_column])
         .sort(user_id_column, timestamp_column, ROW_ORDER_COL)
@@ -202,6 +208,7 @@ def cdr_to_visitation_df(
     lats = df.get_column(lat_column).to_list()
     lons = df.get_column(lon_column).to_list()
     timestamps_s = _timestamp_seconds(df, timestamp_column)
+    local_timestamps_s = _timestamp_seconds(_as_local_time(df, timestamp_column), timestamp_column)
 
     starts, ends, _, has_end_timestamp = _cdr_visitation_stays(
         _stable_codes(venues),
@@ -228,6 +235,7 @@ def cdr_to_visitation_df(
     out: dict[str, list[object]] = {col: [] for col in _VISITATION_COLUMNS}
     for stay_idx, (start, end, has_end) in enumerate(zip(starts, ends, has_end_timestamp)):
         start_dt = _ts_to_dt(timestamps_s[start])
+        local_start = _ts_to_dt(local_timestamps_s[start])
         if has_end:
             next_start_ts_s = timestamps_s[end]
             last_origin_ts_s = timestamps_s[end - 1]
@@ -247,8 +255,8 @@ def cdr_to_visitation_df(
         out["start_timestamp"].append(start_dt)
         out["end_timestamp"].append(end_dt)
         out["duration_minutes"].append(duration)
-        out["date"].append(_date_midnight(start_dt))
-        out["day_of_week"].append(start_dt.strftime("%A").lower())
+        out["date"].append(_date_midnight(local_start))
+        out["day_of_week"].append(local_start.strftime("%A").lower())
         out["purpose"].append("UNKNOWN")
         out["main_mode"].append("UNKNOWN")
         out["weight"].append(1.0)
@@ -271,6 +279,10 @@ def cdr_to_trips_df(
     2. Make a trip from every stay that has an end time to the same user's next stay.
     3. Take the estimated travel time as its duration, capped at the gap between the two stays.
     4. Set the arrival to the next stay's start and the departure to arrival minus duration.
+
+    Gaps and durations follow the instants. With time-zone-aware timestamps the output ones are naive UTC, while
+    ``date`` and ``day_of_week`` are those of the local calendar. Naive timestamps, such as those
+    `cdr_to_visitation_df` returns, are read as they are.
 
     Parameters
     ----------
@@ -337,7 +349,7 @@ def cdr_to_trips_df(
 
     source = df
     df = _plain_ids(_drop_null_datetimes(df, "start_timestamp"), user_id_column, "area")
-    df = _as_local_time(df, "start_timestamp", "end_timestamp")
+    df = _parsed_datetimes(df, "start_timestamp", "end_timestamp")
     df = df.sort(user_id_column, "start_timestamp", ROW_ORDER_COL).drop(ROW_ORDER_COL)
 
     if len(df) == 0:
@@ -361,7 +373,7 @@ def cdr_to_trips_df(
         df.with_columns(
             nw.when(nw.col("end_timestamp").is_null())
             .then(None)
-            .otherwise(nw.col("end_timestamp").cast(nw.Datetime).dt.timestamp("ms") / 1000.0)
+            .otherwise(nw.col("end_timestamp").dt.timestamp("ms") / 1000.0)
             .alias("__fastmob_end_ts_s__")
         )
         .get_column("__fastmob_end_ts_s__")
@@ -381,15 +393,23 @@ def cdr_to_trips_df(
         circuity,
     )
 
+    # Each trip leaves at its arrival minus the travel time, which is capped at the gap between the two stays.
+    durations = [
+        min(travel_minutes, max((start_timestamps_s[dest] - end_timestamps_s[origin]) / 60.0, 0.0))
+        for origin, dest, travel_minutes in zip(origins, destinations, estimated_travel_minutes)
+    ]
+    departures_s = [start_timestamps_s[dest] - duration * 60.0 for dest, duration in zip(destinations, durations)]
+    instants_us = np.round(np.array(departures_s) * 1e6).astype(np.int64)
+    offsets_s = _offsets_at(df, "start_timestamp", instants_us) / 1e6
+
     out: dict[str, list[object]] = {col: [] for col in _TRIPS_COLUMNS}
     trip_counts: dict[Hashable, int] = {}
-    for origin_idx, dest_idx, travel_minutes in zip(origins, destinations, estimated_travel_minutes):
-        departure_s = end_timestamps_s[origin_idx]
+    for origin_idx, dest_idx, duration, departure_s, offset_s in zip(
+        origins, destinations, durations, departures_s, offsets_s.tolist()
+    ):
         arrival_s = start_timestamps_s[dest_idx]
-        observed_gap_minutes = max((arrival_s - departure_s) / 60.0, 0.0)
-        duration = min(travel_minutes, observed_gap_minutes)
-        departure_s = arrival_s - duration * 60.0
         departure_dt = _ts_to_dt(departure_s)
+        local_departure = _ts_to_dt(departure_s + offset_s)
         user_id = users[origin_idx]
         trip_counts[user_id] = trip_counts.get(user_id, 0) + 1
 
@@ -406,8 +426,8 @@ def cdr_to_trips_df(
         out["duration_minutes"].append(duration)
         out["Purpose_D"].append(purposes[dest_idx])
         out["main_mode"].append("UNKNOWN")
-        out["date"].append(_date_midnight(departure_dt))
-        out["day_of_week"].append(departure_dt.strftime("%A").lower())
+        out["date"].append(_date_midnight(local_departure))
+        out["day_of_week"].append(local_departure.strftime("%A").lower())
 
     trips = nw.from_dict(out, backend=df.implementation).to_native()
     if source.implementation is nw.Implementation.PYARROW and user_id_column in source.columns:

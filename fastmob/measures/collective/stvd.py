@@ -28,8 +28,8 @@ from fastmob.utils._common import (
     _empty_like,
     _factorize_arrow_values,
     _present_mask,
-    _with_datetime_column,
 )
+from fastmob.utils._local_time import _split_at_clock_changes
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -62,7 +62,8 @@ def _aggregate_mean_area_volume(
     """Run the Rust aggregation on a non-empty visit table and build the result.
 
     1. Drop the rows without a timestamp (with a warning) or without an area (null or NaN).
-       Then parse both timestamps and keep their local clock time, in microseconds.
+       Then parse both timestamps and keep their local clock time, in microseconds, splitting the stays that go
+       through a daylight saving change (`_split_at_clock_changes`).
     2. Replace areas and users by codes and aggregate them in Rust.
     3. Map the area codes back, format the time bins and sort by ``(str(area), time_bin)``.
 
@@ -100,8 +101,8 @@ def _aggregate_mean_area_volume(
         nw_df = nw_df.filter(_arrow_series(nw_df, "__has_area__", has_area))
     if len(nw_df) == 0:
         return _empty_like(nw_df, ["area", "time_bin", "mean_volume"])
-    nw_df = _with_datetime_column(_with_datetime_column(nw_df, start_col), end_col)
-    nw_df = _as_naive_microseconds(nw_df, start_col, end_col)
+    # A stay across a daylight saving change is split there, so that its bins are the clock times that happened.
+    nw_df = _as_naive_microseconds(_split_at_clock_changes(nw_df, start_col, end_col), start_col, end_col)
 
     area_codes, area_labels = _factorize_arrow_values(_as_arrow(nw_df.get_column(area_col)), sort=False)
     user_codes, _ = _factorize_arrow_values(_as_arrow(nw_df.get_column(user_id_col)), sort=False, labels=False)
@@ -174,6 +175,9 @@ def mean_area_volume(
       no bins and is silently skipped.
     - Stays spanning midnight are handled correctly: bins are attributed to the
       date on which each bin falls.
+    - With time-zone-aware timestamps, bins and dates are those of the local clock,
+      and a stay covers the clock times that passed during it, also across a
+      daylight saving change.
 
     Examples
     --------
