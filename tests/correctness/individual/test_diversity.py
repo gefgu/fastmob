@@ -168,3 +168,10 @@ def _on_backend(data: pd.DataFrame, backend: str):
     if backend == "pyarrow":
         return pa.Table.from_pandas(data, preserve_index=False)
     return data
+
+
+def test_diversity_without_a_location_column_says_which_one_is_missing():
+    visits = pd.DataFrame({"uid": [1], "datetime": pd.to_datetime(["2020-01-01"])})
+
+    with pytest.raises(ValueError, match="location id column is required"):
+        diversity(visits)

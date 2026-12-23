@@ -92,6 +92,8 @@ def diversity(
         datetime_col = _pick_existing_column(df.columns, [*TIMESTAMP_CANDIDATES, *DATETIME_CANDIDATES, "started_at"])
     else:
         _require_column(df.columns, datetime_col)
+    if location_id_col is None:
+        raise ValueError(f"A location id column is required (looked for {LOCATION_CANDIDATES}); pass location_id_col.")
 
     df = df.filter(~nw.col(location_id_col).is_null())
     plain = _plain_ids(df, user_id_col, location_id_col)
