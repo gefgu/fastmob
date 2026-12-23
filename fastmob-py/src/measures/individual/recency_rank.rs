@@ -47,8 +47,8 @@ pub fn recency_rank_values_indexed<'py>(
     let ranked = recency_rank_indexed_values_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),
-        &indices.as_slice()?,
-        &ends.as_slice()?,
+        indices.as_usize_slice()?,
+        ends.as_usize_slice()?,
         valid_rows.as_deref(),
     )
     .map_err(PyValueError::new_err)?;
@@ -69,7 +69,7 @@ pub fn recency_rank_presorted<'py>(
     let ranked = recency_rank_presorted_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),
-        &ends.as_slice()?,
+        ends.as_usize_slice()?,
         valid_rows.as_deref(),
     )
     .map_err(PyValueError::new_err)?;

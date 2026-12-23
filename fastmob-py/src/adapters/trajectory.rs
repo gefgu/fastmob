@@ -8,7 +8,6 @@
 //!
 //! The exceptions:
 //!
-//! - [`run_ranges_timed_coordinate_arrow`] checks neither lengths nor ranges.
 //! - [`run_two_sequence_arrow`] has no `ends` to check.
 //! - [`run_presorted_group_coordinate_arrow`] accepts null rows, although it is presorted, and
 //!   reports them in `valid_rows`.
@@ -29,7 +28,8 @@ use fastmob_core::utils::{validate_ends, validate_indexed_ends};
 
 use crate::utils::{
     ArrowIndexArrayExt, arrow_usize_values, arrow_valid_rows, arrow_values, as_f64_array,
-    as_i64_array, as_nullable_f64_array, as_nullable_i64_array, as_u64_array, ms_to_seconds,
+    as_i64_array, as_nullable_f64_array, as_nullable_i64_array, as_u64_array,
+    ranges_from_cumulative_ends,
 };
 
 // ---------------------------------------------------------------------------
@@ -145,9 +145,9 @@ where
         latitudes: arrow_values(&latitudes),
         longitudes: arrow_values(&longitudes),
     };
-    let ends = ends.as_slice()?;
-    validate_ends(coordinates.latitudes.len(), &ends).map_err(PyValueError::new_err)?;
-    Ok(py.detach(|| operation(coordinates, &ends)))
+    let ends = ends.as_usize_slice()?;
+    validate_ends(coordinates.latitudes.len(), ends).map_err(PyValueError::new_err)?;
+    Ok(py.detach(|| operation(coordinates, ends)))
 }
 
 /// Indexed latitude/longitude.
@@ -166,9 +166,9 @@ where
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     validate_coordinate_lengths(latitudes.len(), longitudes.len())?;
-    let indices = indices.as_slice()?;
-    let ends = ends.as_slice()?;
-    validate_indexed_ends(latitudes.len(), &indices, &ends).map_err(PyValueError::new_err)?;
+    let indices = indices.as_usize_slice()?;
+    let ends = ends.as_usize_slice()?;
+    validate_indexed_ends(latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
 
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
     let coordinates = CoordinateView {
@@ -178,8 +178,8 @@ where
     Ok(py.detach(|| {
         operation(IndexedCoordinateView {
             coordinates,
-            indices: &indices,
-            ends: &ends,
+            indices,
+            ends,
             valid_rows: valid_rows.as_deref(),
         })
     }))
@@ -211,9 +211,9 @@ where
         longitudes: arrow_values(&longitudes),
         times: arrow_values(&times),
     };
-    let ends = ends.as_slice()?;
-    validate_ends(coordinates.latitudes.len(), &ends).map_err(PyValueError::new_err)?;
-    Ok(py.detach(|| operation(coordinates, &ends)))
+    let ends = ends.as_usize_slice()?;
+    validate_ends(coordinates.latitudes.len(), ends).map_err(PyValueError::new_err)?;
+    Ok(py.detach(|| operation(coordinates, ends)))
 }
 
 /// Indexed latitude/longitude/time, time in `f64` (seconds, or hour of day).
@@ -234,9 +234,9 @@ where
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let times = as_nullable_f64_array(times, "times")?;
     validate_timed_coordinate_lengths(latitudes.len(), longitudes.len(), times.len())?;
-    let indices = indices.as_slice()?;
-    let ends = ends.as_slice()?;
-    validate_indexed_ends(latitudes.len(), &indices, &ends).map_err(PyValueError::new_err)?;
+    let indices = indices.as_usize_slice()?;
+    let ends = ends.as_usize_slice()?;
+    validate_indexed_ends(latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
 
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes, &times]);
     let coordinates = TimedCoordinateView {
@@ -247,36 +247,11 @@ where
     Ok(py.detach(|| {
         operation(IndexedTimedCoordinateView {
             coordinates,
-            indices: &indices,
-            ends: &ends,
+            indices,
+            ends,
             valid_rows: valid_rows.as_deref(),
         })
     }))
-}
-
-/// Latitude/longitude/seconds for kernels that take their own `(start, end)` ranges.
-///
-/// Only types and nulls are checked here, not lengths or ranges.
-pub fn run_ranges_timed_coordinate_arrow<T, F>(
-    py: Python<'_>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    timestamps_s: ArrowPyArray,
-    operation: F,
-) -> PyResult<T>
-where
-    F: FnOnce(TimedCoordinateView<'_>) -> T + Send,
-    T: Send,
-{
-    let latitudes = as_f64_array(latitudes, "latitudes")?;
-    let longitudes = as_f64_array(longitudes, "longitudes")?;
-    let timestamps_s = as_f64_array(timestamps_s, "timestamps_s")?;
-    let coordinates = TimedCoordinateView {
-        latitudes: arrow_values(&latitudes),
-        longitudes: arrow_values(&longitudes),
-        times: arrow_values(&timestamps_s),
-    };
-    Ok(py.detach(|| operation(coordinates)))
 }
 
 // ---------------------------------------------------------------------------
@@ -286,7 +261,7 @@ where
 /// Presorted, timestamps passed through as `i64` milliseconds (no conversion, no copy).
 ///
 /// For kernels generic over `fastmob_core::preprocessing::segment::Timestamp`.
-pub fn run_presorted_timed_coordinate_arrow_raw_ms<T, F>(
+pub fn run_presorted_timed_coordinate_arrow_ms<T, F>(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
@@ -307,15 +282,15 @@ where
         longitudes: arrow_values(&longitudes),
         times: arrow_values(&timestamps_ms),
     };
-    let ends = ends.as_slice()?;
-    validate_ends(coordinates.latitudes.len(), &ends).map_err(PyValueError::new_err)?;
-    Ok(py.detach(|| operation(coordinates, &ends)))
+    let ends = ends.as_usize_slice()?;
+    validate_ends(coordinates.latitudes.len(), ends).map_err(PyValueError::new_err)?;
+    Ok(py.detach(|| operation(coordinates, ends)))
 }
 
-/// Indexed counterpart of [`run_presorted_timed_coordinate_arrow_raw_ms`].
+/// Indexed counterpart of [`run_presorted_timed_coordinate_arrow_ms`].
 ///
 /// Nulls (including null timestamps) are reported through `valid_rows`.
-pub fn run_indexed_timed_coordinate_arrow_raw_ms<T, F>(
+pub fn run_indexed_timed_coordinate_arrow_ms<T, F>(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
@@ -336,8 +311,8 @@ where
     // per 25M rows.
     let indices = as_u64_array(indices, "indices")?;
     let indices = arrow_usize_values(&indices);
-    let ends = ends.as_slice()?;
-    validate_indexed_ends(latitudes.len(), indices, &ends).map_err(PyValueError::new_err)?;
+    let ends = ends.as_usize_slice()?;
+    validate_indexed_ends(latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
 
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes, &timestamps_ms]);
     let coordinates = TimedCoordinateView {
@@ -349,87 +324,17 @@ where
         operation(IndexedTimedCoordinateView {
             coordinates,
             indices,
-            ends: &ends,
+            ends,
             valid_rows: valid_rows.as_deref(),
         })
     }))
 }
 
-/// Presorted, `i64` millisecond timestamps handed to `operation` as `f64` seconds.
-///
-/// The conversion happens once here, so the core kernels only know about seconds.
-pub fn run_presorted_timed_coordinate_arrow_ms<T, F>(
-    py: Python<'_>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    timestamps_ms: ArrowPyArray,
-    ends: ArrowPyArray,
-    operation: F,
-) -> PyResult<T>
-where
-    F: FnOnce(TimedCoordinateView<'_>, &[usize]) -> T + Send,
-    T: Send,
-{
-    run_presorted_timed_coordinate_arrow_raw_ms(
-        py,
-        latitudes,
-        longitudes,
-        timestamps_ms,
-        ends,
-        |view, ends| {
-            let times_s = ms_to_seconds(view.times);
-            let view = TimedCoordinateView {
-                latitudes: view.latitudes,
-                longitudes: view.longitudes,
-                times: &times_s,
-            };
-            operation(view, ends)
-        },
-    )
-}
-
-/// Indexed counterpart of [`run_presorted_timed_coordinate_arrow_ms`].
-pub fn run_indexed_timed_coordinate_arrow_ms<T, F>(
-    py: Python<'_>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    timestamps_ms: ArrowPyArray,
-    indices: ArrowPyArray,
-    ends: ArrowPyArray,
-    operation: F,
-) -> PyResult<T>
-where
-    F: FnOnce(IndexedTimedCoordinateView<'_>) -> T + Send,
-    T: Send,
-{
-    run_indexed_timed_coordinate_arrow_raw_ms(
-        py,
-        latitudes,
-        longitudes,
-        timestamps_ms,
-        indices,
-        ends,
-        |view| {
-            let times_s = ms_to_seconds(view.coordinates.times);
-            operation(IndexedTimedCoordinateView {
-                coordinates: TimedCoordinateView {
-                    latitudes: view.coordinates.latitudes,
-                    longitudes: view.coordinates.longitudes,
-                    times: &times_s,
-                },
-                indices: view.indices,
-                ends: view.ends,
-                valid_rows: view.valid_rows,
-            })
-        },
-    )
-}
-
 /// The rows a timed kernel reads: each user's `(start, end)` slice where it is stored, or rows
 /// listed by indices.
 pub enum TimedRows<'v, 'r> {
-    InPlace(TimedCoordinateView<'v>, &'r [(usize, usize)]),
-    Indexed(IndexedTimedCoordinateView<'v>),
+    InPlace(TimedCoordinateView<'v, i64>, &'r [(usize, usize)]),
+    Indexed(IndexedTimedCoordinateView<'v, i64>),
 }
 
 /// [`run_indexed_timed_coordinate_arrow_ms`] when `indices` is given, else
@@ -463,15 +368,9 @@ where
             longitudes,
             timestamps_ms,
             ends,
-            |view, ends| operation(TimedRows::InPlace(view, &ranges_of(ends))),
+            |view, ends| operation(TimedRows::InPlace(view, &ranges_from_cumulative_ends(ends))),
         ),
     }
-}
-
-/// Each user's `(start, end)` from the exclusive `ends`.
-pub fn ranges_of(ends: &[usize]) -> Vec<(usize, usize)> {
-    let starts = std::iter::once(0).chain(ends.iter().copied());
-    starts.zip(ends.iter().copied()).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -496,7 +395,7 @@ where
     let group_longitudes = as_f64_array(group_longitudes, "group_longitudes")?;
     let row_latitudes = as_nullable_f64_array(row_latitudes, "row_latitudes")?;
     let row_longitudes = as_nullable_f64_array(row_longitudes, "row_longitudes")?;
-    let ends = ends.as_slice()?;
+    let ends = ends.as_usize_slice()?;
     validate_group_coordinate_lengths(
         group_latitudes.len(),
         group_longitudes.len(),
@@ -504,7 +403,7 @@ where
         row_longitudes.len(),
         ends.len(),
     )?;
-    validate_ends(row_latitudes.len(), &ends).map_err(PyValueError::new_err)?;
+    validate_ends(row_latitudes.len(), ends).map_err(PyValueError::new_err)?;
     let valid_rows = arrow_valid_rows(&[&row_latitudes, &row_longitudes]);
     let coordinates = GroupCoordinateView {
         group_latitudes: arrow_values(&group_latitudes),
@@ -513,7 +412,7 @@ where
         row_longitudes: arrow_values(&row_longitudes),
         valid_rows: valid_rows.as_deref(),
     };
-    Ok(py.detach(|| operation(coordinates, &ends)))
+    Ok(py.detach(|| operation(coordinates, ends)))
 }
 
 /// Indexed counterpart of [`run_presorted_group_coordinate_arrow`].
@@ -531,8 +430,8 @@ where
     F: FnOnce(IndexedGroupCoordinateView<'_>) -> T + Send,
     T: Send,
 {
-    let indices = indices.as_slice()?;
-    let ends = ends.as_slice()?;
+    let indices = indices.as_usize_slice()?;
+    let ends = ends.as_usize_slice()?;
 
     let group_latitudes = as_f64_array(group_latitudes, "group_latitudes")?;
     let group_longitudes = as_f64_array(group_longitudes, "group_longitudes")?;
@@ -545,7 +444,7 @@ where
         row_longitudes.len(),
         ends.len(),
     )?;
-    validate_indexed_ends(row_latitudes.len(), &indices, &ends).map_err(PyValueError::new_err)?;
+    validate_indexed_ends(row_latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
     let valid_rows = arrow_valid_rows(&[&row_latitudes, &row_longitudes]);
     let coordinates = GroupCoordinateView {
         group_latitudes: arrow_values(&group_latitudes),
@@ -557,8 +456,8 @@ where
     Ok(py.detach(|| {
         operation(IndexedGroupCoordinateView {
             coordinates,
-            indices: &indices,
-            ends: &ends,
+            indices,
+            ends,
         })
     }))
 }

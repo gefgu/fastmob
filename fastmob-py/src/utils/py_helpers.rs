@@ -192,24 +192,6 @@ pub fn arrow_valid_rows(arrays: &[&dyn Array]) -> Option<Vec<bool>> {
 /// Columns this long are converted on the rayon pool; a serial pass over 25M rows costs ~60 ms.
 const PARALLEL_MIN_LEN: usize = 1 << 16;
 
-/// Millisecond timestamps as `f64` seconds, the unit the timed kernels take.
-///
-/// [`NULL_TIMESTAMP_SENTINEL_MS`] becomes NaN, which the kernels skip as a missing row.
-pub fn ms_to_seconds(values: &[i64]) -> Vec<f64> {
-    let convert = |&t: &i64| {
-        if t == NULL_TIMESTAMP_SENTINEL_MS {
-            f64::NAN
-        } else {
-            t as f64 / MILLISECONDS_PER_SECOND
-        }
-    };
-    if values.len() < PARALLEL_MIN_LEN {
-        values.iter().map(convert).collect()
-    } else {
-        values.par_iter().map(convert).collect()
-    }
-}
-
 /// H3 resolution from a Python integer. `name` is the argument named in the error.
 pub fn h3_resolution(resolution: u8, name: &str) -> PyResult<Resolution> {
     Resolution::try_from(resolution).map_err(|_| {
@@ -225,8 +207,8 @@ pub fn h3_resolution(resolution: u8, name: &str) -> PyResult<Resolution> {
 pub trait ArrowIndexArrayExt {
     /// Borrow the values.
     fn as_u64_slice(&self) -> PyResult<&[u64]>;
-    /// Copy the values into a `Vec<usize>`, the type most kernels take.
-    fn as_slice(&self) -> PyResult<Vec<usize>>;
+    /// Borrow the values as `usize`, the type most kernels take.
+    fn as_usize_slice(&self) -> PyResult<&[usize]>;
 }
 
 fn index_array(array: &ArrowPyArray) -> PyResult<&UInt64Array> {
@@ -249,8 +231,8 @@ impl ArrowIndexArrayExt for ArrowPyArray {
         Ok(arrow_values(index_array(self)?))
     }
 
-    fn as_slice(&self) -> PyResult<Vec<usize>> {
-        Ok(arrow_usize_values(index_array(self)?).to_vec())
+    fn as_usize_slice(&self) -> PyResult<&[usize]> {
+        Ok(arrow_usize_values(index_array(self)?))
     }
 }
 
@@ -341,12 +323,10 @@ pub fn bool_results_into_arrow(results: Vec<bool>) -> ArrowPyArray {
 }
 
 /// Widen kernel indices or offsets to the `u64` that Python receives.
+///
+/// Both types are 8 bytes wide, so the standard library collects into the same allocation.
 pub fn u64_from_usize(values: Vec<usize>) -> Vec<u64> {
-    if values.len() < PARALLEL_MIN_LEN {
-        values.into_iter().map(|value| value as u64).collect()
-    } else {
-        values.par_iter().map(|&value| value as u64).collect()
-    }
+    values.into_iter().map(|value| value as u64).collect()
 }
 
 /// Kernel seconds as an `int64` Arrow array of milliseconds, the unit Python passes in.

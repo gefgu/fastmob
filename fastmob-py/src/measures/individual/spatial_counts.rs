@@ -17,9 +17,11 @@ pub fn number_of_visits_presorted<'py>(
     n_values: usize,
     ends: ArrowPyArray,
 ) -> PyResult<Bound<'py, PyArray1<u64>>> {
-    Ok(number_of_visits_from_ends_impl(n_values, &ends.as_slice()?)
-        .map_err(PyValueError::new_err)?
-        .into_pyarray(py))
+    Ok(
+        number_of_visits_from_ends_impl(n_values, ends.as_usize_slice()?)
+            .map_err(PyValueError::new_err)?
+            .into_pyarray(py),
+    )
 }
 
 /// [`number_of_visits_presorted`] for rows in any order: `codes` is the user of each row, below

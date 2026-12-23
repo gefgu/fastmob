@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use arrow_array::{Array, Float64Array, Int64Array, StringArray};
 use fastmob_core::utils::validate_indexed_ends;
 use pyo3::exceptions::PyValueError;
@@ -117,8 +119,11 @@ pub fn match_trajectories(
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let times_s = as_nullable_f64_array(times_s, "times_s")?;
-    let ends = ends.as_slice()?;
-    let indices = indices.map(|indices| indices.as_slice()).transpose()?;
+    let ends = ends.as_usize_slice()?;
+    let indices = indices
+        .as_ref()
+        .map(|indices| indices.as_usize_slice())
+        .transpose()?;
     let settings = MatchSettings {
         candidate_radius_m,
         max_candidates,
@@ -129,8 +134,9 @@ pub fn match_trajectories(
 
     let graph = &network.graph;
     let n_rows = latitudes.len();
-    let rows = indices.unwrap_or_else(|| (0..n_rows).collect());
-    validate_indexed_ends(n_rows, &rows, &ends).map_err(PyValueError::new_err)?;
+    // Without indices the rows are read in their own order.
+    let rows = indices.map_or_else(|| Cow::Owned((0..n_rows).collect()), Cow::Borrowed);
+    validate_indexed_ends(n_rows, &rows, ends).map_err(PyValueError::new_err)?;
     let segments = road_segments(
         arrow_values(&edge_from),
         arrow_values(&edge_to),
@@ -140,7 +146,7 @@ pub fn match_trajectories(
         arrow_values(&node_lng),
     )?;
     let fixes = gps_fixes(&latitudes, &longitudes, &times_s)?;
-    let matches = py.detach(|| match_users(graph, &segments, &fixes, &rows, &ends, &settings));
+    let matches = py.detach(|| match_users(graph, &segments, &fixes, &rows, ends, &settings));
 
     let floats = |value: fn(&Match) -> f64| {
         into_arrow(Float64Array::from_iter(

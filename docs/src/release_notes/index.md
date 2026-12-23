@@ -98,6 +98,8 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   building an index first.
 - Faster too: the measures of places and visits, the entropy measures, `smooth`, `interpolate`, `simplify`,
   `cluster`, map matching (it now searches road segments through a spatial index), and Gravity fitting and sampling.
+- Less data is copied between Python and Rust. Waiting times on sorted data are about 30% faster, mean square
+  displacement on unsorted data about 35%, and several measures on unsorted data 10 to 17%.
 - Distance-distribution fits, their profile intervals and tests search in Rust: about 1.5 to 12 times faster.
   Results can differ by about one part in a million. Where the likelihood is flat, as it can be for small samples,
   parameters can differ more while fitting equally well.

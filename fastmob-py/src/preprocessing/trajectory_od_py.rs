@@ -19,11 +19,11 @@ pub fn od_edge_counts_presorted(
     drop_self_loops: bool,
 ) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
     let cells = as_u64_array(cells, "cells")?;
-    let ends = ends.as_slice()?;
-    validate_ends(cells.len(), &ends).map_err(PyValueError::new_err)?;
+    let ends = ends.as_usize_slice()?;
+    validate_ends(cells.len(), ends).map_err(PyValueError::new_err)?;
 
     let (origins, destinations, counts) =
-        py.detach(|| od_edge_counts_impl(arrow_values(&cells), &ends, drop_self_loops));
+        py.detach(|| od_edge_counts_impl(arrow_values(&cells), ends, drop_self_loops));
 
     Ok((
         u64_results_into_arrow(origins),

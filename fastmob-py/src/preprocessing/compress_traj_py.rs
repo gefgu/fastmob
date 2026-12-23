@@ -9,7 +9,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::{ranges_of, run_presorted_coordinate_arrow};
+use crate::adapters::trajectory::run_presorted_coordinate_arrow;
+use crate::utils::ranges_from_cumulative_ends;
 use crate::utils::{
     ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_f64_array, as_nullable_f64_array,
     f64_results_into_arrow, u64_from_usize, u64_results_into_arrow,
@@ -103,26 +104,25 @@ pub fn compress_trajectory_representatives_indexed(
                 compress_trajectory_representatives_impl(
                     view.latitudes,
                     view.longitudes,
-                    &ranges_of(ends),
+                    &ranges_from_cumulative_ends(ends),
                     spatial_radius_km,
                 )
             })?;
         return Ok(representatives_into_arrow(representatives));
     };
-    let sorted_indices = sorted_indices.as_slice()?;
-    let ends = ends.as_slice()?;
+    let sorted_indices = sorted_indices.as_usize_slice()?;
+    let ends = ends.as_usize_slice()?;
 
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
-    validate_indexed_ends(latitudes.len(), &sorted_indices, &ends)
-        .map_err(PyValueError::new_err)?;
+    validate_indexed_ends(latitudes.len(), sorted_indices, ends).map_err(PyValueError::new_err)?;
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
     let representatives = py.detach(|| {
         compress_trajectory_representatives_indexed_impl(
             arrow_values(&latitudes),
             arrow_values(&longitudes),
-            &sorted_indices,
-            &ends,
+            sorted_indices,
+            ends,
             valid_rows.as_deref(),
             spatial_radius_km,
         )

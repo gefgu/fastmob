@@ -31,13 +31,13 @@ fn on_coordinates<T: Send>(
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     validate_coordinate_lengths(latitudes.len(), longitudes.len())?;
-    let ends = ends.as_slice()?;
+    let ends = ends.as_usize_slice()?;
     if latitudes.null_count() != 0 || longitudes.null_count() != 0 {
         return Ok(None);
     }
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
-    py.detach(|| kernel(lats, lngs, &ends))
+    py.detach(|| kernel(lats, lngs, ends))
         .map_err(PyValueError::new_err)
 }
 
@@ -137,7 +137,7 @@ pub fn mean_square_displacement_try_presorted(
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     validate_coordinate_lengths(latitudes.len(), longitudes.len())?;
-    let ends = ends.as_slice()?;
+    let ends = ends.as_usize_slice()?;
     let timestamps = extract_arrow_array(timestamps, "timestamps")?;
     let ticks_per_second = match timestamps.field().data_type() {
         DataType::Timestamp(TimeUnit::Second, _) => 1,
@@ -160,7 +160,7 @@ pub fn mean_square_displacement_try_presorted(
             lngs,
             timestamps.values(),
             ticks_per_second,
-            &ends,
+            ends,
             delta_s,
             valid_rows.as_deref(),
         )

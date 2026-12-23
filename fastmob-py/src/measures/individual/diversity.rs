@@ -14,7 +14,7 @@ pub fn diversity_users(
 ) -> PyResult<Vec<f64>> {
     let location_ids = as_u32_array(location_ids, "location_ids")?;
     let ranges = ranges_from_ends(ends, location_ids.len())?;
-    let location_ids = arrow_values(&location_ids).to_vec();
+    let location_ids = arrow_values(&location_ids);
     py.detach(move || core_diversity_users(location_ids, ranges))
         .map_err(PyValueError::new_err)
 }

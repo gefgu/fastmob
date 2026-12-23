@@ -23,13 +23,13 @@ pub fn h3_cluster_labels_arrow(
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
-    let ends = group_ends.as_slice()?;
+    let ends = group_ends.as_usize_slice()?;
     let labels = py
         .detach(|| {
             h3_connected_components(
                 arrow_values(&latitudes),
                 arrow_values(&longitudes),
-                &ends,
+                ends,
                 resolution,
                 min_samples,
                 valid_rows.as_deref(),

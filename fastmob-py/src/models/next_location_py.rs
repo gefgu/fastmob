@@ -31,10 +31,10 @@ impl PyNextLocationModels {
         backoff: bool,
     ) -> PyResult<Self> {
         let codes = as_u32_array(location_codes, "location_codes")?;
-        let indices = sorted_indices.as_slice()?;
-        let ends = ends.as_slice()?;
+        let indices = sorted_indices.as_usize_slice()?;
+        let ends = ends.as_usize_slice()?;
         let config = CoreNextLocationConfig::new(order, backoff);
-        let models = markov_fit_indexed(arrow_values(&codes), &indices, &ends, &config)
+        let models = markov_fit_indexed(arrow_values(&codes), indices, ends, &config)
             .map_err(PyValueError::new_err)?;
         Ok(Self { models })
     }
@@ -54,10 +54,10 @@ impl PyNextLocationModels {
         top_k: usize,
     ) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
         let codes = as_u32_array(context_codes, "context_codes")?;
-        let starts = context_starts.as_slice()?;
-        let ends = context_ends.as_slice()?;
+        let starts = context_starts.as_usize_slice()?;
+        let ends = context_ends.as_usize_slice()?;
         let (out_codes, out_probs, out_starts, out_ends) =
-            markov_predict_batch(&self.models, arrow_values(&codes), &starts, &ends, top_k)
+            markov_predict_batch(&self.models, arrow_values(&codes), starts, ends, top_k)
                 .map_err(PyValueError::new_err)?;
         Ok((
             u32_results_into_arrow(out_codes),

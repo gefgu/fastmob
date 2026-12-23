@@ -12,9 +12,9 @@ pub fn fit_truncated_powerlaw_grid(
     values: PyReadonlyArray1<'_, f64>,
     n_bins: usize,
 ) -> PyResult<((f64, f64, f64, f64), Vec<f64>, Vec<f64>)> {
-    let values = values.as_slice()?.to_vec();
+    let values = values.as_slice()?;
     let fit = py
-        .detach(|| core_fit_truncated_powerlaw_grid(&values, n_bins))
+        .detach(|| core_fit_truncated_powerlaw_grid(values, n_bins))
         .map_err(PyValueError::new_err)?;
     let [c, r0, beta, kappa] = fit.parameters;
     Ok(((c, r0, beta, kappa), fit.x, fit.y))

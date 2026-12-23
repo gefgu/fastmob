@@ -55,8 +55,8 @@ pub fn individual_mobility_network_indexed<'py>(
     let network = individual_mobility_network_indexed_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),
-        &indices.as_slice()?,
-        &ends.as_slice()?,
+        indices.as_usize_slice()?,
+        ends.as_usize_slice()?,
         self_loops,
         valid_rows.as_deref(),
     )
@@ -79,7 +79,7 @@ pub fn individual_mobility_network_presorted<'py>(
     let network = individual_mobility_network_presorted_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),
-        &ends.as_slice()?,
+        ends.as_usize_slice()?,
         self_loops,
         valid_rows.as_deref(),
     )

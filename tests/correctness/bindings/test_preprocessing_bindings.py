@@ -1,8 +1,8 @@
 """The trajectory kernels of `fastmob._core`, including the variants the package does not call.
 
-Each operation has a variant for rows grouped by user (``ranges``) and one that reaches the
-rows through ``sorted_indices``; some also take plain lists. All must give the answer worked
-out by hand for two small users.
+Each operation has a variant that reaches the rows through ``sorted_indices``, or reads them in
+place without any; some also take rows grouped by user (``ranges``) or plain lists. All must give
+the answer worked out by hand for two small users.
 """
 
 from __future__ import annotations
@@ -62,7 +62,6 @@ def test_speed_filter() -> None:
     config = _core.FilterConfig(max_speed_kmh=500.0)
 
     assert _core.filter_trajectory(LATS, LNGS, TIMES_S, RANGES, config) == kept
-    assert _values(_core.filter_trajectory_presorted(*_grouped(), RANGES, config)) == kept
     assert _values(_core.filter_trajectory_indexed(*_shuffled(), config)) == _as_shuffled(kept)
     assert _values(_core.filter_trajectory_indexed(*_in_place(), config)) == kept
 
@@ -102,12 +101,11 @@ def test_speed_filter_settings_can_be_read_and_changed() -> None:
 def test_outliers(method, kept) -> None:
     config = _core.OutlierConfig(method=method, max_speed_kmh=500.0)
 
-    assert _values(_core.outlier_trajectory_presorted(*_grouped(), RANGES, config)) == kept
     assert _values(_core.outlier_trajectory_indexed(*_shuffled(), config)) == _as_shuffled(kept)
     assert _values(_core.outlier_trajectory_indexed(*_in_place(), config)) == kept
 
     config.max_speed_kmh = 1e9
-    assert _values(_core.outlier_trajectory_presorted(*_grouped(), RANGES, config)) == [True] * 6
+    assert _values(_core.outlier_trajectory_indexed(*_in_place(), config)) == [True] * 6
 
 
 def test_outlier_settings_can_be_read_and_changed() -> None:
@@ -126,7 +124,6 @@ def test_simplification() -> None:
     kept = [True, True, True, True, False, True]
     config = _core.SimplifyConfig(method="min_distance", min_distance_km=100.0)
 
-    assert _values(_core.simplify_trajectory_presorted(*_grouped(), RANGES, config)) == kept
     assert _values(_core.simplify_trajectory_indexed(*_shuffled(), config)) == _as_shuffled(kept)
     assert _values(_core.simplify_trajectory_indexed(*_in_place(), config)) == kept
 
@@ -163,16 +160,14 @@ def test_compression() -> None:
 def test_stay_locations() -> None:
     settings = (1.0, 15.0, 1e12, float("inf"), True)  # radius km, minimum minutes, gap, speed, include last
 
-    grouped = _core.detect_stay_locations_batch_presorted(*_grouped(), RANGES, *settings)
     indexed = _core.detect_stay_locations_batch_indexed(*_shuffled(), *settings)
-
     in_place = _core.detect_stay_locations_batch_indexed(*_in_place(), *settings)
 
     # Only the second user stays: 20 minutes at latitude 5.
-    for result, seconds in ((grouped, 1), (indexed, 1000), (in_place, 1000)):
+    for result in (indexed, in_place):
         assert _values(result[0]) == [5.0]
         assert _values(result[1]) == [0.0]
-        assert [_stamp(result[2]), _stamp(result[3])] == [0.0, 1200.0 * seconds]
+        assert [_stamp(result[2]), _stamp(result[3])] == [0.0, 1_200_000.0]
         assert result[4].tolist() == [1]
 
 

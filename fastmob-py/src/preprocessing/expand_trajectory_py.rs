@@ -47,14 +47,14 @@ fn intervals(
 }
 
 /// The user grouping of `n_rows` rows, checked.
-fn grouping(
+fn grouping<'a>(
     n_rows: usize,
-    sorted_indices: ArrowPyArray,
-    ends: ArrowPyArray,
-) -> PyResult<(Vec<usize>, Vec<usize>)> {
-    let indices = sorted_indices.as_slice()?;
-    let ends = ends.as_slice()?;
-    validate_indexed_ends(n_rows, &indices, &ends).map_err(PyValueError::new_err)?;
+    sorted_indices: &'a ArrowPyArray,
+    ends: &'a ArrowPyArray,
+) -> PyResult<(&'a [usize], &'a [usize])> {
+    let indices = sorted_indices.as_usize_slice()?;
+    let ends = ends.as_usize_slice()?;
+    validate_indexed_ends(n_rows, indices, ends).map_err(PyValueError::new_err)?;
     Ok((indices, ends))
 }
 
@@ -71,14 +71,14 @@ pub fn expand_5min_trajectory_batch_indexed<'py>(
     ends: ArrowPyArray,
 ) -> PyResult<ExpandTrajectoryBatchResult<'py>> {
     let (start, end) = intervals(start_timestamps_ms, end_timestamps_ms)?;
-    let (indices, ends) = grouping(start.len(), sorted_indices, ends)?;
+    let (indices, ends) = grouping(start.len(), &sorted_indices, &ends)?;
 
     let (user_range_idx, timestamps_ms, source_row_idx) = py.detach(|| {
         expand_5min_trajectory_batch_indexed_impl(
             arrow_values(&start),
             arrow_values(&end),
-            &indices,
-            &ends,
+            indices,
+            ends,
         )
     });
 
@@ -111,15 +111,15 @@ pub fn expand_5min_trajectory_with_imputation_batch_indexed<'py>(
             "location_codes must have the same length as start_timestamps_ms",
         ));
     }
-    let (indices, ends) = grouping(start.len(), sorted_indices, ends)?;
+    let (indices, ends) = grouping(start.len(), &sorted_indices, &ends)?;
 
     let (user_range_idx, timestamps_ms, location_out, run_length_out) = py.detach(|| {
         expand_5min_trajectory_with_imputation_batch_indexed_impl(
             arrow_values(&start),
             arrow_values(&end),
             arrow_values(&location_codes),
-            &indices,
-            &ends,
+            indices,
+            ends,
         )
     });
 

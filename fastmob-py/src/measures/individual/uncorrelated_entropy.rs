@@ -47,13 +47,13 @@ pub fn uncorrelated_entropy_presorted(
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     validate_coordinate_lengths(latitudes.len(), longitudes.len())?;
-    let ends = ends.as_slice()?;
+    let ends = ends.as_usize_slice()?;
     let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     let values = py
         .detach(|| {
-            uncorrelated_entropy_presorted_impl(lats, lngs, &ends, normalize, valid_rows.as_deref())
+            uncorrelated_entropy_presorted_impl(lats, lngs, ends, normalize, valid_rows.as_deref())
         })
         .map_err(PyValueError::new_err)?;
     Ok(f64_results_into_arrow(values))

@@ -9,7 +9,7 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::adapters::trajectory::{
-    run_indexed_timed_coordinate_arrow_raw_ms, run_presorted_timed_coordinate_arrow_raw_ms,
+    run_indexed_timed_coordinate_arrow_ms, run_presorted_timed_coordinate_arrow_ms,
 };
 use crate::utils::{
     arrow_values, as_i64_array, ranges_from_cumulative_ends, u32_results_into_arrow,
@@ -169,7 +169,7 @@ pub fn segment_trajectory_presorted(
         .map(|ids| as_i64_array(ids, "bucket_ids"))
         .transpose()?;
     let bucket_slice = bucket_ids.as_ref().map(arrow_values);
-    let segment_ids = run_presorted_timed_coordinate_arrow_raw_ms(
+    let segment_ids = run_presorted_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -215,7 +215,7 @@ pub fn segment_trajectory_indexed(
         .map(|ids| as_i64_array(ids, "bucket_ids"))
         .transpose()?;
     let bucket_slice = bucket_ids.as_ref().map(arrow_values);
-    let segment_ids = run_indexed_timed_coordinate_arrow_raw_ms(
+    let segment_ids = run_indexed_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,

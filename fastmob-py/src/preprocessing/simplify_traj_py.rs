@@ -8,9 +8,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::{
-    TimedRows, run_ranges_timed_coordinate_arrow, run_timed_coordinate_rows_arrow_ms,
-};
+use crate::adapters::trajectory::{TimedRows, run_timed_coordinate_rows_arrow_ms};
 use crate::utils::bool_results_into_arrow;
 
 /// Settings of trajectory simplification.
@@ -63,38 +61,11 @@ impl PySimplifyConfig {
     }
 }
 
-/// Keep mask of simplification for rows grouped by user; `ranges` are each user's `(start, end)`.
+/// Keep mask of simplification, with timestamps in milliseconds.
 ///
-/// # Warning
+/// With `sorted_indices`, each user's rows are collected through them. Without, the rows must
+/// already be grouped by user and are read where they are (see below).
 ///
-/// `ranges` and column lengths are not validated here. `fastmob-core` 0.3.1 panics (Python gets
-/// a `PanicException`) on overlapping, reversed or out-of-bounds ranges before writing anything,
-/// and on a column shorter than `latitudes`; a longer one is not reported. The `fastmob` package
-/// does not call this function: validate the input before it does.
-#[pyfunction]
-pub fn simplify_trajectory_presorted(
-    py: Python<'_>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    timestamps_s: ArrowPyArray,
-    ranges: Vec<(usize, usize)>,
-    config: PySimplifyConfig,
-) -> PyResult<ArrowPyArray> {
-    let keep_mask =
-        run_ranges_timed_coordinate_arrow(py, latitudes, longitudes, timestamps_s, |view| {
-            simplify_trajectory_impl(
-                view.latitudes,
-                view.longitudes,
-                view.times,
-                &ranges,
-                &config.0,
-            )
-        })?;
-    Ok(bool_results_into_arrow(keep_mask))
-}
-
-/// [`simplify_trajectory_presorted`] for rows reached through `sorted_indices`, with timestamps in
-/// milliseconds.
 ///
 /// Without `sorted_indices`, rows are grouped by user with no null and no non-finite value (and,
 /// for the timed kernels, in time order unless stored order is wanted): they are read in place.

@@ -1,3 +1,4 @@
+use arrow_array::Int64Array;
 use fastmob_core::measures::individual::waiting_times::{
     waiting_times_flat_impl, waiting_times_impl, waiting_times_indexed_flat_impl,
     waiting_times_indexed_impl,
@@ -10,7 +11,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{
     ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_i64_array, as_nullable_i64_array,
-    f64_results_into_arrow, ms_to_seconds, u64_from_usize,
+    f64_results_into_arrow, u64_from_usize,
 };
 
 /// `(starts, ends, waits_s)`: user `i` owns `waits_s[starts[i]..ends[i]]`.
@@ -31,39 +32,26 @@ fn grouped_into_py(
     )
 }
 
-/// The inputs of the presorted kernels: seconds (no nulls allowed) and group ends.
-fn presorted_inputs(
-    timestamps_ms: ArrowPyArray,
-    ends: ArrowPyArray,
-) -> PyResult<(Vec<f64>, Vec<usize>)> {
-    let timestamps_ms = as_i64_array(timestamps_ms, "timestamps_ms")?;
-    Ok((
-        ms_to_seconds(arrow_values(&timestamps_ms)),
-        ends.as_slice()?,
-    ))
-}
-
 /// The inputs of the indexed kernels, checked against each other.
-struct IndexedInputs {
-    timestamps_s: Vec<f64>,
+struct IndexedInputs<'a> {
+    timestamps_ms: Int64Array,
     valid_rows: Option<Vec<bool>>,
-    indices: Vec<usize>,
-    ends: Vec<usize>,
+    indices: &'a [usize],
+    ends: &'a [usize],
 }
 
-fn indexed_inputs(
+fn indexed_inputs<'a>(
     timestamps_ms: ArrowPyArray,
-    indices: ArrowPyArray,
-    ends: ArrowPyArray,
-) -> PyResult<IndexedInputs> {
-    let indices = indices.as_slice()?;
-    let ends = ends.as_slice()?;
+    indices: &'a ArrowPyArray,
+    ends: &'a ArrowPyArray,
+) -> PyResult<IndexedInputs<'a>> {
+    let indices = indices.as_usize_slice()?;
+    let ends = ends.as_usize_slice()?;
     let timestamps_ms = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
     let valid_rows = arrow_valid_rows(&[&timestamps_ms]);
-    let timestamps_s = ms_to_seconds(arrow_values(&timestamps_ms));
-    validate_indexed_ends(timestamps_s.len(), &indices, &ends).map_err(PyValueError::new_err)?;
+    validate_indexed_ends(timestamps_ms.len(), indices, ends).map_err(PyValueError::new_err)?;
     Ok(IndexedInputs {
-        timestamps_s,
+        timestamps_ms,
         valid_rows,
         indices,
         ends,
@@ -77,8 +65,9 @@ pub fn waiting_times_presorted<'py>(
     timestamps_ms: ArrowPyArray,
     ends: ArrowPyArray,
 ) -> PyResult<PyGroupedF64<'py>> {
-    let (timestamps_s, ends) = presorted_inputs(timestamps_ms, ends)?;
-    let grouped = waiting_times_impl(&timestamps_s, &ends).map_err(PyValueError::new_err)?;
+    let timestamps_ms = as_i64_array(timestamps_ms, "timestamps_ms")?;
+    let grouped = waiting_times_impl(arrow_values(&timestamps_ms), ends.as_usize_slice()?)
+        .map_err(PyValueError::new_err)?;
     Ok(grouped_into_py(py, grouped))
 }
 
@@ -88,8 +77,9 @@ pub fn waiting_times_presorted_flat(
     timestamps_ms: ArrowPyArray,
     ends: ArrowPyArray,
 ) -> PyResult<ArrowPyArray> {
-    let (timestamps_s, ends) = presorted_inputs(timestamps_ms, ends)?;
-    let waits = waiting_times_flat_impl(&timestamps_s, &ends).map_err(PyValueError::new_err)?;
+    let timestamps_ms = as_i64_array(timestamps_ms, "timestamps_ms")?;
+    let waits = waiting_times_flat_impl(arrow_values(&timestamps_ms), ends.as_usize_slice()?)
+        .map_err(PyValueError::new_err)?;
     Ok(f64_results_into_arrow(waits))
 }
 
@@ -101,11 +91,11 @@ pub fn waiting_times_indexed<'py>(
     indices: ArrowPyArray,
     ends: ArrowPyArray,
 ) -> PyResult<PyGroupedF64<'py>> {
-    let inputs = indexed_inputs(timestamps_ms, indices, ends)?;
+    let inputs = indexed_inputs(timestamps_ms, &indices, &ends)?;
     let grouped = waiting_times_indexed_impl(
-        &inputs.timestamps_s,
-        &inputs.indices,
-        &inputs.ends,
+        arrow_values(&inputs.timestamps_ms),
+        inputs.indices,
+        inputs.ends,
         inputs.valid_rows.as_deref(),
     )
     .map_err(PyValueError::new_err)?;
@@ -119,11 +109,11 @@ pub fn waiting_times_indexed_flat(
     indices: ArrowPyArray,
     ends: ArrowPyArray,
 ) -> PyResult<ArrowPyArray> {
-    let inputs = indexed_inputs(timestamps_ms, indices, ends)?;
+    let inputs = indexed_inputs(timestamps_ms, &indices, &ends)?;
     let waits = waiting_times_indexed_flat_impl(
-        &inputs.timestamps_s,
-        &inputs.indices,
-        &inputs.ends,
+        arrow_values(&inputs.timestamps_ms),
+        inputs.indices,
+        inputs.ends,
         inputs.valid_rows.as_deref(),
     )
     .map_err(PyValueError::new_err)?;

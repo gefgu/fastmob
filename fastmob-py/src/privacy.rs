@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use fastmob_core::preprocessing::h3::{INVALID_CELL, batch_latlng_to_cells};
 use fastmob_core::privacy::{AttackKind, PrivacyRiskResult, privacy_assess_risk_impl};
 use pyo3::exceptions::PyValueError;
@@ -89,11 +91,11 @@ pub fn privacy_assess_risk(
         .transpose()?;
     let time_keys_slice = time_keys.as_ref().map(arrow_values);
     let indices = match indices.as_ref() {
-        Some(values) => Some(values.as_slice()?),
+        Some(values) => Some(values.as_usize_slice()?),
         None => None,
     };
-    let ends = ends.as_slice()?;
-    let target_user_indices = target_user_indices.as_slice()?;
+    let ends = ends.as_usize_slice()?;
+    let target_user_indices = target_user_indices.as_usize_slice()?;
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let provided_location_ids = location_ids
@@ -108,8 +110,9 @@ pub fn privacy_assess_risk(
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     let row_is_valid = |row: usize| valid_rows.as_ref().is_none_or(|rows| rows[row]);
-    let (location_ids, h3_valid_rows) = if let Some(ids) = provided_location_ids {
-        let cells = arrow_values(&ids).to_vec();
+    // Provided ids are read where they are; H3 cells are computed here.
+    let (location_ids, h3_valid_rows) = if let Some(ids) = provided_location_ids.as_ref() {
+        let cells = Cow::Borrowed(arrow_values(ids));
         let valid = (0..cells.len()).map(row_is_valid).collect();
         (cells, valid)
     } else {
@@ -121,16 +124,16 @@ pub fn privacy_assess_risk(
                 .enumerate()
                 .map(|(row, &cell)| cell != INVALID_CELL && row_is_valid(row))
                 .collect();
-            (cells, valid)
+            (Cow::Owned(cells), valid)
         })
     };
     let result = privacy_assess_risk_impl(
         lats,
         lngs,
         time_keys_slice,
-        indices.as_deref(),
-        &ends,
-        &target_user_indices,
+        indices,
+        ends,
+        target_user_indices,
         attack_kind(attack)?,
         knowledge_length,
         tolerance,

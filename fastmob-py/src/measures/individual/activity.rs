@@ -20,9 +20,9 @@ pub fn activity_counts(
     n_activities: usize,
 ) -> PyResult<ArrowPyArray> {
     let codes = as_u32_array(codes, "codes")?;
-    let codes = arrow_values(&codes).to_vec();
+    let codes = arrow_values(&codes);
     let values = py
-        .detach(move || activity_counts_impl(&codes, n_activities))
+        .detach(move || activity_counts_impl(codes, n_activities))
         .map_err(PyValueError::new_err)?;
     Ok(u64_results_into_arrow(values))
 }
@@ -37,12 +37,12 @@ pub fn activity_transition_counts(
     ends: ArrowPyArray,
     n_activities: usize,
 ) -> PyResult<ArrowPyArray> {
-    let indices = indices.as_slice()?;
-    let ends = ends.as_slice()?;
+    let indices = indices.as_usize_slice()?;
+    let ends = ends.as_usize_slice()?;
     let codes = as_u32_array(codes, "codes")?;
-    let codes = arrow_values(&codes).to_vec();
+    let codes = arrow_values(&codes);
     let values = py
-        .detach(move || activity_transition_counts_impl(&codes, &indices, &ends, n_activities))
+        .detach(move || activity_transition_counts_impl(codes, indices, ends, n_activities))
         .map_err(PyValueError::new_err)?;
     Ok(u64_results_into_arrow(values))
 }
@@ -62,16 +62,16 @@ pub fn daily_activity_percentages(
     let start_minutes = as_i64_array(start_minutes, "start_minutes")?;
     let end_minutes = as_i64_array(end_minutes, "end_minutes")?;
     let valid_rows = as_bool_array(valid_rows, "valid_rows")?;
-    let codes = arrow_values(&codes).to_vec();
-    let start_minutes = arrow_values(&start_minutes).to_vec();
-    let end_minutes = arrow_values(&end_minutes).to_vec();
+    let codes = arrow_values(&codes);
+    let start_minutes = arrow_values(&start_minutes);
+    let end_minutes = arrow_values(&end_minutes);
     let valid_rows = arrow_bool_values(&valid_rows);
     let values = py
         .detach(move || {
             daily_activity_percentages_impl(
-                &codes,
-                &start_minutes,
-                &end_minutes,
+                codes,
+                start_minutes,
+                end_minutes,
                 &valid_rows,
                 n_activities,
                 bin_size_minutes,

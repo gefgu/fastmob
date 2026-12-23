@@ -64,36 +64,36 @@ fn location_frequency_values_from_arrow<'py>(
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
-    let ends = ends.as_slice()?;
+    let ends = ends.as_usize_slice()?;
     let no_nulls = latitudes.nulls().is_none() && longitudes.nulls().is_none();
     let is_valid_row = row_validity(&latitudes, &longitudes);
 
     let (out_lats, out_lngs, out_values, out_user_indices, out_starts, out_ends, rank_means) =
         match indices {
             Some(indices) => {
-                let indices = indices.as_slice()?;
+                let indices = indices.as_usize_slice()?;
                 if no_nulls {
                     location_frequency_indexed_values_impl(
-                        lats, lngs, &indices, &ends, normalize, None,
+                        lats, lngs, indices, ends, normalize, None,
                     )
                 } else {
                     location_frequency_indexed_values_with_row_validity_impl(
                         lats,
                         lngs,
-                        &indices,
-                        &ends,
+                        indices,
+                        ends,
                         normalize,
                         is_valid_row,
                     )
                 }
             }
             None if no_nulls => {
-                location_frequency_presorted_values_impl(lats, lngs, &ends, normalize, None)
+                location_frequency_presorted_values_impl(lats, lngs, ends, normalize, None)
             }
             None => location_frequency_presorted_values_with_row_validity_impl(
                 lats,
                 lngs,
-                &ends,
+                ends,
                 normalize,
                 is_valid_row,
             ),
@@ -123,27 +123,27 @@ fn frequency_rank_from_arrow<'py>(
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
-    let ends = ends.as_slice()?;
+    let ends = ends.as_usize_slice()?;
     let no_nulls = latitudes.nulls().is_none() && longitudes.nulls().is_none();
     let is_valid_row = row_validity(&latitudes, &longitudes);
 
     let (out_lats, out_lngs, out_ranks, out_user_indices) = match indices {
         Some(indices) => {
-            let indices = indices.as_slice()?;
+            let indices = indices.as_usize_slice()?;
             if no_nulls {
-                frequency_rank_indexed_impl(lats, lngs, &indices, &ends, None)
+                frequency_rank_indexed_impl(lats, lngs, indices, ends, None)
             } else {
                 frequency_rank_indexed_with_row_validity_impl(
                     lats,
                     lngs,
-                    &indices,
-                    &ends,
+                    indices,
+                    ends,
                     is_valid_row,
                 )
             }
         }
-        None if no_nulls => frequency_rank_presorted_impl(lats, lngs, &ends, None),
-        None => frequency_rank_presorted_with_row_validity_impl(lats, lngs, &ends, is_valid_row),
+        None if no_nulls => frequency_rank_presorted_impl(lats, lngs, ends, None),
+        None => frequency_rank_presorted_with_row_validity_impl(lats, lngs, ends, is_valid_row),
     }
     .map_err(PyValueError::new_err)?;
 

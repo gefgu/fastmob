@@ -45,10 +45,10 @@ pub fn visitation_distances(
     let location_latitudes = as_f64_array(location_latitudes, "location_latitudes")?;
     let location_longitudes = as_f64_array(location_longitudes, "location_longitudes")?;
     core_visitation_distances_km(
-        arrow_values(&home_latitudes).to_vec(),
-        arrow_values(&home_longitudes).to_vec(),
-        arrow_values(&location_latitudes).to_vec(),
-        arrow_values(&location_longitudes).to_vec(),
+        arrow_values(&home_latitudes),
+        arrow_values(&home_longitudes),
+        arrow_values(&location_latitudes),
+        arrow_values(&location_longitudes),
     )
     .map_err(PyValueError::new_err)
 }
