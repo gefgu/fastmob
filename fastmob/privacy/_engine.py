@@ -25,6 +25,7 @@ from fastmob.utils._common import (
     _from_dict,
     _from_native,
     _hashable,
+    _is_nested,
     _nested_keys,
     _parsed_datetimes,
     _plain_ids,
@@ -77,7 +78,7 @@ def _target_indices(
         target_uids = targets
         if source.implementation is nw.Implementation.PYARROW:
             kind = source.to_native().schema.field(uid_col).type
-            if pa.types.is_nested(kind):
+            if _is_nested(kind):
                 target_uids = _nested_keys(pa.array(targets, kind)).to_pylist()
     else:
         wanted = _plain_ids(_from_native(targets), uid_col).select(uid_col).unique().sort(uid_col)

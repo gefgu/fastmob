@@ -20,6 +20,7 @@ from fastmob.utils._common import (
     _detect_required_column,
     _finite_arrow_array,
     _from_native,
+    _is_nested,
     _nested_keys,
 )
 
@@ -132,7 +133,7 @@ def compare_to(
     dtype = n1.schema[group_col]
     # A map has no Narwhals type of its own on PyArrow.
     if isinstance(dtype, (nw.Struct, nw.List, nw.Array)) or (
-        dtype == nw.Unknown and pa.types.is_nested(_as_arrow(n1.get_column(group_col)).type)
+        dtype == nw.Unknown and _is_nested(_as_arrow(n1.get_column(group_col)).type)
     ):
         n1, n2 = (_text_groups(frame, group_col, originals) for frame in (n1, n2))
     labels1 = set(n1.get_column(group_col).unique().to_list())

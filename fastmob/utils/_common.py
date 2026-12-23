@@ -88,6 +88,15 @@ _PLAIN_FOR_VIEW = {
 }
 
 
+def _is_nested(kind: pa.DataType) -> bool:
+    """Whether ``kind`` holds other values; before PyArrow 15, `pyarrow.types.is_nested` missed fixed-size lists.
+
+    >>> _is_nested(pa.list_(pa.int8(), 2)), _is_nested(pa.string())
+    (True, False)
+    """
+    return pa.types.is_nested(kind) or pa.types.is_fixed_size_list(kind)
+
+
 def _plain_type(dtype: pa.DataType) -> pa.DataType:
     """Return ``dtype`` with every view type in it replaced by the offset type, also inside nested types.
 
@@ -101,7 +110,7 @@ def _plain_type(dtype: pa.DataType) -> pa.DataType:
         return _PLAIN_FOR_VIEW[dtype]
     if pa.types.is_dictionary(dtype):
         return pa.dictionary(dtype.index_type, _plain_type(dtype.value_type), dtype.ordered)
-    if not pa.types.is_nested(dtype):
+    if not _is_nested(dtype):
         return dtype
 
     def plain(field: pa.Field) -> pa.Field:
@@ -907,7 +916,7 @@ def _encode_nested(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
     """
     table = df.to_native()
     for column in dict.fromkeys(columns):
-        if column in df.columns and pa.types.is_nested(_storage_array(table.column(column)).type):
+        if column in df.columns and _is_nested(_storage_array(table.column(column)).type):
             table = table.set_column(table.column_names.index(column), column, _nested_keys(table.column(column)))
     return df if table is df.to_native() else _from_native(table)
 
@@ -952,7 +961,7 @@ def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | No
         kind = source.to_native().schema.field(column).type
         position = result.column_names.index(column)
         out = result.schema.field(column).type
-        if pa.types.is_nested(kind) and (pa.types.is_string(out) or pa.types.is_large_string(out)):
+        if _is_nested(kind) and (pa.types.is_string(out) or pa.types.is_large_string(out)):
             values = _decode_nested(result.column(column), source.to_native().column(column))
             result = result.set_column(position, column, values)
         elif isinstance(source.schema[column], (nw.Categorical, nw.Enum)):
@@ -1049,7 +1058,7 @@ def _grouping_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.Chunked
     if pa.types.is_decimal(values.type):
         ranks = pc.rank(values, sort_keys="ascending", null_placement="at_end", tiebreaker="dense")
         return pc.if_else(values.is_valid(), ranks, None)
-    if not pa.types.is_nested(values.type):
+    if not _is_nested(values.type):
         return values
     try:
         import polars as pl
@@ -1257,7 +1266,7 @@ def _from_dict(columns: Mapping[str, Any], backend: nw.Implementation) -> nw.Dat
 
         columns = {
             name: pl.from_arrow(pa.table({name: values})).get_column(name)
-            if isinstance(values, (pa.Array, pa.ChunkedArray)) and pa.types.is_nested(values.type)
+            if isinstance(values, (pa.Array, pa.ChunkedArray)) and _is_nested(values.type)
             else values
             for name, values in columns.items()
         }

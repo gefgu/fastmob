@@ -260,7 +260,7 @@ class TrajDataFrame(BaseDataFrame):
         if isinstance(df, dict):
             table = pa.table(df)
             _require_valid_rename(mapping, table.column_names)
-            return table.rename_columns(mapping) if mapping else table
+            return table.rename_columns([mapping.get(name, name) for name in table.column_names])
         if isinstance(df, (list, np.ndarray)) and len(df) > 0:
             _require_valid_rename(mapping, range(len(df[0])))
             return _rows_to_table(df, [str(mapping.get(idx, idx)) for idx in range(len(df[0]))])

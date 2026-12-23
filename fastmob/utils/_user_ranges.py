@@ -24,7 +24,7 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from ._common import _as_arrow, _factorize_arrow_values, _grouping_array, _timestamp_arrow
+from ._common import _as_arrow, _factorize_arrow_values, _grouping_array, _is_nested, _timestamp_arrow
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -224,7 +224,7 @@ def _read_by_value(values: pa.Array | pa.ChunkedArray | None) -> bool:
         values = values.combine_chunks()
     dictionary = values.dictionary
     # PyArrow cannot look for repeated structs or lists in a dictionary: read those by value too.
-    if pa.types.is_floating(dictionary.type) or pa.types.is_nested(dictionary.type):
+    if pa.types.is_floating(dictionary.type) or _is_nested(dictionary.type):
         return True
     return len(pc.unique(dictionary)) != len(dictionary)
 

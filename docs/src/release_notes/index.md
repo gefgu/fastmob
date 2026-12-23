@@ -76,7 +76,8 @@ before upgrading. Needs `fastmob-core` 0.4.0.
   Polars 1.27 or newer, and decimal ids 1.33 or newer. Fixed-size `Array` ids work on 1.39, and not fully on
   1.33. Sliced struct and `Array` columns with nulls are read correctly.
 - `location_time_risk` parses datetime strings.
-- `mean_area_volume`, `build_stvd` and `daily_motifs` work with PyArrow 14, the oldest version `fastmob` declares.
+- `mean_area_volume`, `build_stvd`, `daily_motifs` and `TrajDataFrame` built from a dictionary with other column
+  names work with PyArrow 14, the oldest version `fastmob` declares.
 - Stays and a `Locations` catalogue can come from different dataframe libraries.
 - `load_dataset(..., drop_columns=True)` works for the trajectory datasets instead of raising `TypeError`.
 - `string_view` and `binary_view` columns no longer crash the process. They are read, and returned, as

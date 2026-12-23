@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import narwhals as nw
 import numpy as np
-import pyarrow as pa
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import haversine_m_batch
@@ -20,6 +19,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _from_native,
     _grouping_array,
+    _is_nested,
     _merge_signed_zeros,
     _plain_ids,
     _prepare_trajectory,
@@ -176,7 +176,7 @@ def jump_lengths_road(
     uids = None
     if uid_col is not None:
         column = _as_arrow(df.get_column(uid_col))
-        if pa.types.is_nested(column.type):
+        if _is_nested(column.type):
             # NumPy would spread structs and lists over two dimensions. Their codes compare one per row, with a missing
             # id made equal to another missing one, as it is among strings.
             uids = _grouping_array(column).fill_null(len(column)).to_numpy(zero_copy_only=False)
