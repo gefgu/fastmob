@@ -70,3 +70,46 @@ def test_match_trajectory_columns_keep_their_types_when_nothing_matches():
 def test_match_trajectory_rejects_impossible_options(option, value):
     with pytest.raises(ValueError, match=option):
         match_trajectory(_traj(["a", "a", "a"]), network=_network(), **{option: value})
+
+
+@pytest.mark.parametrize("centre", [(0.0, 0.0), (-17.0, 180.0), (89.9995, 10.0)])
+def test_match_trajectory_picks_the_same_segments_for_many_fixes_as_for_one(centre):
+    # One fix is compared with every segment; many fixes go through the spatial index.
+    step = 0.0005
+    cells = range(6)
+    nodes = pa.table(
+        {
+            "node_idx": list(range(36)),
+            "lat": [centre[0] + (row - 3) * step / 2 for row in cells for _ in cells],
+            "lng": [(centre[1] + (column - 3) * step + 180.0) % 360.0 - 180.0 for _ in cells for column in cells],
+        }
+    )
+    pairs = [(row * 6 + column, row * 6 + column + 1) for row in cells for column in range(5)]
+    pairs += [(node, node + 6) for node in range(30)]
+    pairs += [(to, start) for start, to in pairs]
+    edges = pa.table(
+        {
+            "from_node": [start for start, _ in pairs],
+            "to_node": [to for _, to in pairs],
+            "weight_ds": [10] * len(pairs),
+            "length_m": [50.0] * len(pairs),
+        }
+    )
+    network = RoadNetwork.build(edges, nodes)
+    # On nodes, between them and far from all of them; an hour apart, so each fix is matched on its own.
+    offsets = [(row / 4, column / 3) for row in range(-6, 7, 2) for column in range(-8, 9, 3)] + [(-400.0, 400.0)]
+    traj = pa.table(
+        {
+            "datetime": [3600 * number for number in range(len(offsets))],
+            "lat": [min(centre[0] + north * step, 90.0) for north, _ in offsets],
+            "lng": [(centre[1] + east * step + 180.0) % 360.0 - 180.0 for _, east in offsets],
+        }
+    )
+
+    together = match_trajectory(traj, network=network)
+    alone = pa.concat_tables(
+        [match_trajectory(traj.slice(number, 1), network=network) for number in range(traj.num_rows)]
+    )
+
+    assert together.equals(alone)
+    assert {"gap_start", "unmatched"} <= set(together.column("match_status").to_pylist())

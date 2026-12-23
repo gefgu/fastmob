@@ -5,17 +5,16 @@
 //! 3. Moving between two states costs the length of the route between them.
 //! 4. Viterbi picks the best chain of states. A time gap or an impossible move starts a new chain.
 
-use std::f64::consts::PI;
-
 use fastmob_core::network::road_graph::RoadGraph;
+use fastmob_core::network::segment_search::{SegmentIndex, project_onto_segment};
 use rayon::prelude::*;
 
-const METRES_PER_DEGREE_LNG_AT_EQUATOR: f64 = 111_320.0;
-const METRES_PER_DEGREE_LAT: f64 = 110_540.0;
 /// Score margin of a state that has no rival: large enough for the match score to be 1 to within 3e-9.
 const UNRIVALLED_MARGIN: f64 = 20.0;
 /// Fewer fixes than this are not worth splitting between threads.
 const MIN_FIXES_PER_TASK: usize = 16;
+/// Fewer fixes than this are compared with every segment: indexing them would cost more.
+const MIN_FIXES_TO_INDEX: usize = 16;
 
 /// One directed road segment, taken as a straight line between its end nodes.
 pub struct Segment {
@@ -90,25 +89,19 @@ impl Layer {
     }
 }
 
-/// Project a fix onto a segment, in a local flat frame centred on the segment's start.
+/// The straight line of a segment, as `[from_lat, from_lng, to_lat, to_lng]`.
+fn line(segment: &Segment) -> [f64; 4] {
+    [
+        segment.from_lat,
+        segment.from_lng,
+        segment.to_lat,
+        segment.to_lng,
+    ]
+}
+
+/// Project a fix onto a segment.
 fn project(segment: &Segment, fix: &Fix, gps_sigma_m: f64) -> Candidate {
-    let scale = ((segment.from_lat + segment.to_lat) * PI / 360.0).cos();
-    let x = (fix.lng - segment.from_lng) * METRES_PER_DEGREE_LNG_AT_EQUATOR * scale;
-    let y = (fix.lat - segment.from_lat) * METRES_PER_DEGREE_LAT;
-    let dx = (segment.to_lng - segment.from_lng) * METRES_PER_DEGREE_LNG_AT_EQUATOR * scale;
-    let dy = (segment.to_lat - segment.from_lat) * METRES_PER_DEGREE_LAT;
-    let squared_length = dx * dx + dy * dy;
-    let mut fraction = 0.0;
-    if squared_length != 0.0 {
-        let along = (x * dx + y * dy) / squared_length;
-        // Written as comparisons so that NaN gives 0.
-        if along > 0.0 {
-            fraction = if along < 1.0 { along } else { 1.0 };
-        }
-    }
-    let across_x = x - fraction * dx;
-    let across_y = y - fraction * dy;
-    let distance_m = (across_x * across_x + across_y * across_y).sqrt();
+    let (fraction, distance_m) = project_onto_segment(&line(segment), fix.lat, fix.lng);
     let sigmas = distance_m / gps_sigma_m;
     Candidate {
         from: segment.from,
@@ -123,12 +116,29 @@ fn project(segment: &Segment, fix: &Fix, gps_sigma_m: f64) -> Candidate {
 }
 
 /// The nearest segments within the search radius, nearest first. A fix with a NaN coordinate has none.
-fn candidates(segments: &[Segment], fix: &Fix, settings: &MatchSettings) -> Vec<Candidate> {
-    let mut near: Vec<Candidate> = segments
-        .iter()
-        .map(|segment| project(segment, fix, settings.gps_sigma_m))
-        .filter(|candidate| candidate.distance_m <= settings.candidate_radius_m)
-        .collect();
+///
+/// `index`, when given, narrows the segments to measure; `found` is scratch space for it.
+fn candidates(
+    segments: &[Segment],
+    index: Option<&SegmentIndex>,
+    found: &mut Vec<usize>,
+    fix: &Fix,
+    settings: &MatchSettings,
+) -> Vec<Candidate> {
+    let within = |segment: &Segment| {
+        let candidate = project(segment, fix, settings.gps_sigma_m);
+        (candidate.distance_m <= settings.candidate_radius_m).then_some(candidate)
+    };
+    let mut near: Vec<Candidate> = match index {
+        Some(index) => {
+            index.candidates(fix.lat, fix.lng, found);
+            found
+                .iter()
+                .filter_map(|&number| within(&segments[number]))
+                .collect()
+        }
+        None => segments.iter().filter_map(within).collect(),
+    };
     near.sort_by(|a, b| {
         a.distance_m
             .total_cmp(&b.distance_m)
@@ -279,6 +289,12 @@ pub fn match_users(
             Some(user)
         })
         .collect();
+    let index = (fixes.len() >= MIN_FIXES_TO_INDEX)
+        .then(|| {
+            let lines: Vec<[f64; 4]> = segments.iter().map(line).collect();
+            SegmentIndex::new(&lines, settings.candidate_radius_m)
+        })
+        .flatten();
     // A path calculator is as large as the graph, so it is shared by a chunk of users instead of rebuilt per route.
     let chunk_size = (users.len() / (rayon::current_num_threads() * 4)).max(1);
     let matches: Vec<(usize, Match)> = users
@@ -301,7 +317,9 @@ pub fn match_users(
                 let candidates_per_row = user_rows
                     .par_iter()
                     .with_min_len(MIN_FIXES_PER_TASK)
-                    .map(|&row| candidates(segments, &fixes[row], settings))
+                    .map_init(Vec::new, |found, &row| {
+                        candidates(segments, index.as_ref(), found, &fixes[row], settings)
+                    })
                     .collect();
                 match_user(
                     user_rows,
