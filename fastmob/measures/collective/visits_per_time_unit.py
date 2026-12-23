@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 import narwhals as nw
@@ -113,7 +114,8 @@ def _resample_with_pandas(df: nw.DataFrame, datetime_col: str, freq: str) -> nw.
     """Count rows per ``freq`` bin with pandas, for offsets Narwhals cannot truncate to (such as ``"1W"``).
 
     1. Convert the datetime column to pandas and resample it. Aware datetimes are binned by their local clock
-       readings: resampling them raises when the clock jumps over a midnight.
+       readings: resampling them raises when the clock jumps over a midnight. Without rows, pandas only checks
+       ``freq``: resampling an empty column raises.
     2. Drop the empty bins.
     3. Rebuild the result in the backend of ``df``, sorted by time, and place the bin labels back in the zone.
 
@@ -138,6 +140,9 @@ def _resample_with_pandas(df: nw.DataFrame, datetime_col: str, freq: str) -> nw.
     >>> _resample_with_pandas(df, "datetime", "1W").get_column("n_visits").to_list()
     [2]
     """
+    if len(df) == 0:
+        import_module("pandas").tseries.frequencies.to_offset(freq)  # raises for an unknown alias
+        return df.select(datetime_col).with_columns(nw.lit(0, nw.Int64).alias("n_visits"))
     backend = df.implementation
     zone = _zone_of(df, datetime_col)
     wall = df.select(datetime_col) if zone is None else _as_local_time(df.select(datetime_col), datetime_col)
