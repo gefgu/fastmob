@@ -390,8 +390,10 @@ def _count_each_stay_once(
     ----------
     stays : numpy.ndarray
         Stay number of each row, from 0.
-    start_minutes, end_minutes : numpy.ndarray
-        Minute of the day of each row's start and end; an end before the start wraps past midnight.
+    start_minutes : numpy.ndarray
+        Minute of the day of each row's start.
+    end_minutes : numpy.ndarray
+        Minute of the day of each row's end; an end before the start wraps past midnight.
     bin_size_minutes : int
         Width of the time bins.
 
