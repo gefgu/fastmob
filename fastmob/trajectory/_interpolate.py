@@ -21,7 +21,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _from_native,
     _take_uid_values,
-    _timestamp_arrow,
+    _timestamps_and_ms,
     _timestamps_ms_to_datetime_ns,
     _to_native,
 )
@@ -160,8 +160,7 @@ def interpolate(
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
-    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
-    timestamp_arrow = _timestamp_arrow(df, datetime_col)
+    timestamp_arrow, times_data = _timestamps_and_ms(df, datetime_col)
 
     config = InterpolationConfig(method=method_name, sampling_rate_s=sampling_rate_s, **params)
 

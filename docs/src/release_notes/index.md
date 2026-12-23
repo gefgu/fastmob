@@ -47,9 +47,17 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   or repeats midnight. A day, week, month or year is one period of the local calendar: pandas used to cut months and
   years in UTC, and Polars split a day whose midnight came twice.
 - Arrow-backed pandas datetimes with a time zone are read on the local clock, not in UTC.
+- Polars and PyArrow datetimes with a time zone are read on the local clock too. They were read in UTC, so
+  `home_location`, `work_location`, `max_distance_from_home`, `mean_area_volume`, `visits_per_time_unit` by day or
+  week, `cdr_to_visitation_df` and `intermittance_and_degree_of_return` with a cold start or imputed gaps can give
+  other results. `filter`, `compress`, `cluster` and `visits_per_time_unit` now return the zone and time unit they
+  were given instead of naive UTC microseconds.
 
 **Column types**
 
+- Polars datetime columns that hold strings are parsed; waiting times and other results were null or empty.
+- On pandas, an integer POI or event id next to a point with no match has the nullable `Int64` or `UInt64` type,
+  so no id is rounded.
 - On Polars and PyArrow, the columns added by `join_with_events`, `join_with_pois` and
   `join_with_pois_by_category` have the type of the POI or event column, even when nothing matches.
 - `compute_profiles` and `generate_triplegs` accept Polars `Enum` ids.
@@ -100,6 +108,9 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   `cluster`, map matching (it now searches road segments through a spatial index), and Gravity fitting and sampling.
 - Less data is copied between Python and Rust. Waiting times on sorted data are about 30% faster, mean square
   displacement on unsorted data about 35%, and several measures on unsorted data 10 to 17%.
+- Slower: on some small inputs, location frequency, frequency and recency rank, number of locations and the
+  individual mobility network take up to about 3 ms per million rows longer, part of it the new checks for
+  missing values.
 - Distance-distribution fits, their profile intervals and tests search in Rust: about 1.5 to 12 times faster.
   Results can differ by about one part in a million. Where the likelihood is flat, as it can be for small samples,
   parameters can differ more while fitting equally well.

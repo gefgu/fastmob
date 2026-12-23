@@ -29,6 +29,7 @@ from fastmob.constants import (
     LAT_CANDIDATES,
     LNG_CANDIDATES,
     LOCATION_CANDIDATES,
+    MS_PER_DAY,
     NULL_I64,
     ROW_ORDER_COL,
     TIMESTAMP_CANDIDATES,
@@ -624,9 +625,8 @@ def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
     """Return a concrete Arrow array from a Narwhals, pandas, pyo3-arrow, NumPy or Arrow value.
 
     This is the one conversion used at Python/Rust boundaries. NaN stays a NaN value: it is never turned into an
-    Arrow null, so a consumer that treats NaN as missing has to test for it itself. Steps:
-
-    Arrays of a view type come back as the matching offset type (see `_plain_type`).
+    Arrow null, so a consumer that treats NaN as missing has to test for it itself. Arrays of a view type come back
+    as the matching offset type (see `_plain_type`). Steps:
 
     1. A NumPy-backed pandas float series (Narwhals or native) is wrapped around its own buffer, without a copy.
        ``Series.to_arrow()`` would go through ``pa.Array.from_pandas``, which scans every value and turns NaN into
@@ -1370,7 +1370,7 @@ def _iso_weekday(df: nw.DataFrame, datetime_col: str) -> nw.Series:
     """
     local = _strip_time_zone(_with_datetime_column(df, datetime_col), datetime_col)
     # 1970-01-01 was a Thursday, the fourth day of its week.
-    fast = _clock_field(local, datetime_col, 86_400_000, 3, 7, "__weekday__")
+    fast = _clock_field(local, datetime_col, MS_PER_DAY, 3, 7, "__weekday__")
     if fast is not None:
         return local.select((fast + 1).alias("__weekday__")).get_column("__weekday__")
     weekday = nw.col(datetime_col).dt.weekday().cast(nw.Float64)
@@ -1577,6 +1577,8 @@ def _detect_trajectory_columns(
         User-ID column; auto-detected when None. A frame without one is a single user.
     cast_float_coordinates : bool, optional
         Whether to cast the coordinates and return the dataframe along with the names.
+    source : object, optional
+        The object the caller was given; a fastmob wrapper supplies the column names not passed explicitly.
     require_datetime : bool, optional
         When False, a missing datetime column is not an error.
 

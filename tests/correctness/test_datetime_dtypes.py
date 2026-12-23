@@ -71,14 +71,13 @@ def _baseline(variant: str) -> str:
     return f"naive-{backend}"
 
 
-def _values(result, drop: str | None = None):
+def _values(result):
     """Sorted rows of a result with every datetime masked: zone and type are expected to differ."""
 
     def normalise(value):
         if isinstance(value, dict) and "rows" in value:
-            keep = [i for i, column in enumerate(value["columns"]) if column != drop]
-            rows = [normalise([row[i] for i in keep]) for row in value["rows"]]
-            return {"columns": [value["columns"][i] for i in keep], "rows": sorted(rows, key=repr)}
+            rows = [normalise(row) for row in value["rows"]]
+            return {"columns": value["columns"], "rows": sorted(rows, key=repr)}
         if isinstance(value, dict):
             return {key: normalise(item) for key, item in value.items() if key != "arrow"}
         if isinstance(value, list):
@@ -90,21 +89,18 @@ def _values(result, drop: str | None = None):
     return normalise(snapshot._plain(result))
 
 
-def _call(fn, data, drop: str | None = None):
+def _call(fn, data):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return _values(fn(data), drop)
+        return _values(fn(data))
 
 
-def _skip_known_difference(name: str, variant: str) -> str | None:
-    """Skip what is expected to differ, or return the result column that is."""
+def _skip_known_difference(name: str, variant: str) -> None:
+    """Skip what is expected to differ."""
     if name.startswith("interpolate_at") and variant.startswith("tz"):
         pytest.skip("the query times of this call are naive, which is a different instant in an aware frame")
     if name == "match_trajectory" and variant.startswith("string"):
         pytest.skip("match_trajectory reads its datetime column as documented: date strings count as no time")
-    if name in ("diversity", "compute_profiles") and variant == "arrowdtype":
-        return "diversity"  # diversity depends on the order an unstable sort leaves; that is a separate issue
-    return None
 
 
 CONTEXT_CALLS = {
@@ -118,26 +114,26 @@ CONTEXT_CALLS = {
 @pytest.mark.parametrize("name", snapshot._traj_calls())
 def test_trajectory_call_accepts_datetime_type(name, variant):
     fn = snapshot._traj_calls()[name]
-    drop = _skip_known_difference(name, variant)
+    _skip_known_difference(name, variant)
     try:
-        expected = _call(fn, _Frames(_baseline(variant)).dwell, drop)
+        expected = _call(fn, _Frames(_baseline(variant)).dwell)
     except Exception:  # noqa: BLE001 - what plain datetimes cannot do either is not about datetime types
         pytest.skip("fails with plain datetimes too")
 
-    assert _call(fn, _Frames(variant).dwell, drop) == expected
+    assert _call(fn, _Frames(variant).dwell) == expected
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
 @pytest.mark.parametrize("name", CONTEXT_CALLS)
 def test_other_call_accepts_datetime_type(name, variant):
     fn = CONTEXT_CALLS[name]
-    drop = _skip_known_difference(name, variant)
+    _skip_known_difference(name, variant)
     try:
-        expected = _call(fn, _Frames(_baseline(variant)), drop)
+        expected = _call(fn, _Frames(_baseline(variant)))
     except Exception:  # noqa: BLE001 - as above
         pytest.skip("fails with plain datetimes too")
 
-    assert _call(fn, _Frames(variant), drop) == expected
+    assert _call(fn, _Frames(variant)) == expected
 
 
 @pytest.mark.parametrize("variant", ["tz-pandas", "tz-polars", "tz-pyarrow"])

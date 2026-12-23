@@ -21,6 +21,7 @@ from fastmob.constants import (
     DATETIME_CANDIDATES,
     END_TIMESTAMP_CANDIDATES,
     LOCATION_CANDIDATES,
+    MS_PER_DAY,
     MS_PER_HOUR,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
@@ -59,7 +60,6 @@ _RUN_LENGTH_COL = "__fastmob_run_length__"
 # ("frequency") or maximum ("max_frequency") visit count.
 _MEAN_FREQUENCY_LEVEL = 0.8
 _MAX_FREQUENCY_LEVEL = 0.9
-_DAY_MS = 24 * MS_PER_HOUR
 _FIVE_MIN_MS = 5 * 60_000
 # The hours in which `expand_5min_trajectory_with_imputation_batch_indexed` learns a user's usual place.
 _ANCHOR_WINDOWS = ((2, 3, 4, 5), (10,), (14, 15, 16))
@@ -123,7 +123,7 @@ def _impute_across_clock_changes(
     places[observed] = codes
 
     keep = places >= 0
-    grid, places, days = grid[keep], places[keep], local[keep] // _DAY_MS
+    grid, places, days = grid[keep], places[keep], local[keep] // MS_PER_DAY
     is_return = np.ones(len(places), dtype=bool)
     is_return[np.unique(places, return_index=True)[1]] = False
     new_run = np.ones(len(places), dtype=bool)

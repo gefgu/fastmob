@@ -107,6 +107,27 @@ def test_join_with_pois_keeps_text_and_uuid_ids_next_to_a_missing_point(backend)
         assert result["id_poi"].isna().tolist() == [False, True]
 
 
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+@pytest.mark.parametrize(("identifier", "dtype"), [(622236750694711295, "int64"), (2**64 - 3, "uint64")])
+def test_join_with_pois_keeps_every_digit_of_an_integer_id_next_to_a_missing_point(backend, identifier, dtype):
+    """A point without coordinates must not turn the other ids into floats, which round them."""
+    pois = pd.DataFrame({"lat": [0.0], "lng": [0.0], "id": pd.Series([identifier], dtype=dtype), "name_poi": ["here"]})
+    if backend != "pandas":
+        pois = _from_pandas(pois, backend)
+    traj = _on_backend({"lat": [0.0, float("nan")], "lng": [0.0, 0.0]}, backend)
+
+    result = nw.from_native(join_with_pois(traj, pois), eager_only=True)
+
+    assert result["id_poi"].is_null().to_list() == [False, True]
+    assert int(result["id_poi"][0]) == identifier  # a NumPy float would compare equal after rounding
+
+
+def _from_pandas(data: pd.DataFrame, backend: str):
+    if backend == "polars":
+        return pytest.importorskip("polars").from_pandas(data)
+    return pa.Table.from_pandas(data, preserve_index=False)
+
+
 def test_join_with_pois_without_pois_gives_null_distance_only_to_points_without_coordinates():
     traj = pd.DataFrame({"lat": [0.0, float("nan")], "lng": [0.0, 0.0]})
     result = join_with_pois(traj, _POIS.iloc[:0])

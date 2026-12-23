@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
+import numpy as np
 import pyarrow as pa
 from narwhals.typing import IntoDataFrame
 
@@ -195,9 +196,13 @@ def _visit_user_frame(
     df: nw.DataFrame,
     user_id_col: str | None,
     user_ids: pa.Array | pa.ChunkedArray | None,
-    columns: dict[str, list[float] | list[int]],
+    columns: dict[str, np.ndarray],
 ) -> IntoDataFrame:
-    """Build a visit measure's result from per-user Python lists, with the user id first when there is one."""
+    """Build a visit measure's result from per-user NumPy arrays, with the user id first when there is one.
+
+    Arrays rather than lists, so that the columns of an empty result keep their type: pandas makes an empty list
+    ``object``.
+    """
     if user_id_col:
         return _restore_ids(_to_native({user_id_col: user_ids, **columns}, df), df, user_id_col)
     return nw.from_dict(columns, backend=df.implementation).to_native()

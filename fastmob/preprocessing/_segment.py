@@ -16,7 +16,7 @@ from fastmob._core import (
     segment_trajectory_indexed,
     segment_trajectory_presorted,
 )
-from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
+from fastmob.constants import MS_PER_DAY, TEMPORAL_TRUNCATE_UNITS
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -46,8 +46,6 @@ __all__ = [
     "segment_by_temporal",
     "segment_by_value_change",
 ]
-
-_MS_PER_DAY = 86_400_000
 
 
 def segment_by_angle_change(
@@ -411,7 +409,7 @@ def _temporal_bucket_ids(df: nw.DataFrame, datetime_col: str, temporal_unit: str
     # Monday-started weeks (the epoch, 1970-01-01, was a Thursday, hence the three-day shift).
     days = _as_local_time(df, datetime_col).with_columns(nw.col(datetime_col).dt.truncate("1d"))
     day_ms = np.asarray(_timestamp_arrow(days, datetime_col, as_ms=True))
-    return pa.array(np.floor_divide(day_ms + 3 * _MS_PER_DAY, 7 * _MS_PER_DAY).astype(np.int64))
+    return pa.array(np.floor_divide(day_ms + 3 * MS_PER_DAY, 7 * MS_PER_DAY).astype(np.int64))
 
 
 def _segment_dataframe(
@@ -491,16 +489,11 @@ def _segment_dataframe(
         bucket_ids = _temporal_bucket_ids(df, datetime_col, temporal_unit)
 
     # Rows already in time order are read in place; otherwise each user's rows are ordered by time. The contiguous
-    # kernel also needs finite coordinates and grouped users (checked by `_build_user_ranges_auto`). Float uids stay on
-    # the indexed route, whose factorizer is what says which of them are one user.
+    # kernel also needs finite coordinates and grouped users (checked by `_build_user_ranges_auto`).
     uid_values = _uid_arrow(df, uid_col)
-    ranges = None
-    if not (uid_col is not None and df.schema[uid_col].is_float()):
-        try:
-            ranges = _build_user_ranges_auto(len(df), uid_values, timestamps, coordinates=(lats_data, lngs_data))
-        except pa.ArrowNotImplementedError:
-            pass  # run-end encoding has no kernel for this uid type (dictionary, string_view, ...)
-    if ranges is None:
+    try:
+        ranges = _build_user_ranges_auto(len(df), uid_values, timestamps, coordinates=(lats_data, lngs_data))
+    except pa.ArrowNotImplementedError:  # run-end encoding has no kernel for this uid type (UUID, struct, list)
         ranges = _build_indexed_user_ranges(len(df), uid_values, timestamps)
     _, indices, ends = ranges
 

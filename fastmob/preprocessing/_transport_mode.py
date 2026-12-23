@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, TypeVar, overload
 
 import narwhals as nw
 
-from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
+from fastmob.constants import MS_PER_DAY, TEMPORAL_TRUNCATE_UNITS
 from fastmob.utils._common import (
     _arrow_series,
     _as_arrow,
@@ -44,8 +44,6 @@ _FREQ_TRUNCATE_UNITS = {freq: unit for freq, unit in TEMPORAL_TRUNCATE_UNITS.ite
 
 _Wrapper = TypeVar("_Wrapper", "Staypoints", "Triplegs")
 
-_MS_PER_DAY = 86_400_000
-
 
 def _frequency_bucket(column: str, freq: str) -> nw.Expr:
     """Return the start of the ``freq`` period each naive datetime of ``column`` falls in; weeks start on Monday.
@@ -59,9 +57,9 @@ def _frequency_bucket(column: str, freq: str) -> nw.Expr:
     if freq != "week":
         return local.dt.truncate(_FREQ_TRUNCATE_UNITS[freq])
     # Narwhals cannot truncate to weeks. 1970-01-01 was a Thursday, three days after a Monday.
-    days = local.dt.timestamp("ms") // _MS_PER_DAY
+    days = local.dt.timestamp("ms") // MS_PER_DAY
     monday = (days + 3) // 7 * 7 - 3
-    return (monday * _MS_PER_DAY).cast(nw.Datetime("ms"))
+    return (monday * MS_PER_DAY).cast(nw.Datetime("ms"))
 
 
 @overload

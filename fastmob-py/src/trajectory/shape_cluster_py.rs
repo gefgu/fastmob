@@ -14,13 +14,15 @@ pub fn trajectory_shape_signatures<'py>(
     trajectories: Vec<(PyReadonlyArray1<'py, f64>, PyReadonlyArray1<'py, f64>)>,
     depth: usize,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let columns: Vec<(&[f64], &[f64])> = trajectories
+    // Copied, although the kernels only read them: another Python thread can write to a NumPy array
+    // while the GIL is released.
+    let owned: Vec<(Vec<f64>, Vec<f64>)> = trajectories
         .iter()
-        .map(|(lats, lngs)| Ok((lats.as_slice()?, lngs.as_slice()?)))
+        .map(|(lats, lngs)| Ok((lats.as_slice()?.to_vec(), lngs.as_slice()?.to_vec())))
         .collect::<PyResult<_>>()?;
 
     let signatures = py
-        .detach(|| batch_distance_geometry_signatures(&columns, depth))
+        .detach(|| batch_distance_geometry_signatures(&owned, depth))
         .map_err(PyValueError::new_err)?;
 
     let flat: Vec<f64> = signatures.into_iter().flatten().collect();
@@ -45,7 +47,11 @@ pub fn cluster_trajectory_shape_signatures<'py>(
             "flat_signatures length must be a multiple of signature_len",
         ));
     }
-    let rows: Vec<&[f64]> = flat.chunks_exact(signature_len).collect();
+    // Copied for the same reason as in `trajectory_shape_signatures`.
+    let rows: Vec<Vec<f64>> = flat
+        .chunks_exact(signature_len)
+        .map(<[f64]>::to_vec)
+        .collect();
 
     let labels = py
         .detach(|| cluster_shape_signatures(&rows, epsilon, min_cluster_size))

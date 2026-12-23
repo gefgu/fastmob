@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import narwhals as nw
+import numpy as np
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
@@ -146,7 +147,7 @@ def trajectory_entropy(
     df, user_id_col, location_id_col = _ordered_visits(visits, user_id_col, location_id_col, timestamp_col)
     location_codes, user_ids, ends = _location_sequences(df, user_id_col, location_id_col)
     entropies = _real_entropy_users_rust(location_codes, ends, normalized)
-    result = _visit_user_frame(df, user_id_col, user_ids, {"entropy": entropies})
+    result = _visit_user_frame(df, user_id_col, user_ids, {"entropy": np.asarray(entropies, dtype=np.float64)})
     return _restore_ids(result, source, user_id_col)
 
 
@@ -222,10 +223,10 @@ def trajectory_predictability(
         user_id_col,
         user_ids,
         {
-            "real_entropy": real_entropies,
-            "predictability": predictabilities,
-            "n_unique_locations": n_unique_locations,
-            "n_steps": n_steps,
+            "real_entropy": np.asarray(real_entropies, dtype=np.float64),
+            "predictability": np.asarray(predictabilities, dtype=np.float64),
+            "n_unique_locations": np.asarray(n_unique_locations, dtype=np.int64),
+            "n_steps": np.asarray(n_steps, dtype=np.int64),
         },
     )
     return _restore_ids(result, source, user_id_col)

@@ -23,6 +23,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob.constants import MS_PER_DAY
 from fastmob.core import Locations, Staypoints
 from fastmob.utils._common import (
     _as_arrow,
@@ -36,8 +37,6 @@ from fastmob.utils._local_time import _epoch_us, _local_clock, _LocalClock
 
 if TYPE_CHECKING:
     from fastmob.utils._common import ColumnLike
-
-_MS_PER_DAY = 86_400_000
 
 
 class RecastClass(IntEnum):
@@ -277,7 +276,7 @@ def _local_day_pieces(
     >>> (starts // 3_600_000).tolist(), (ends // 3_600_000).tolist()
     ([23, 24], [24, 25])
     """
-    day_us = _MS_PER_DAY * 1000
+    day_us = MS_PER_DAY * 1000
     first_day = (starts_us + clock.offset(starts_us)).min() // day_us - 1
     last_day = (ends_us + clock.offset(ends_us)).max() // day_us + 2
     days = np.arange(first_day, last_day + 1)

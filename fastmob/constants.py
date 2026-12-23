@@ -56,6 +56,7 @@ NO_CELL = 2**64 - 1
 
 SECONDS_PER_DAY = 86_400
 MS_PER_HOUR = 3_600_000
+MS_PER_DAY = 86_400_000
 
 # Longitude/latitude in degrees (WGS 84), the CRS of every coordinate column.
 DEFAULT_CRS = "EPSG:4326"

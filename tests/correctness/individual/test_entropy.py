@@ -220,3 +220,25 @@ def test_sorted_visits_read_in_place_match_visits_that_are_sorted_first(backend,
     in_place = run(["a", "b", "c"])
     assert [row["uid"] for row in in_place] == ["a", "b", "c"]
     assert run(["c", "a", "b"]) == in_place
+
+
+@pytest.mark.parametrize("function", ["trajectory_entropy", "trajectory_predictability", "diversity"])
+def test_empty_pandas_visits_give_numeric_columns(function):
+    """An empty input is typed like any other: value columns built from no values must not become ``object``."""
+    from fastmob.measures import individual
+
+    function = getattr(individual, function)
+    visits = pd.DataFrame(
+        {
+            "uid": pd.Series([], dtype="object"),
+            "datetime": pd.Series([], dtype="datetime64[ns]"),
+            "location_id": pd.Series([], dtype="int64"),
+        }
+    )
+
+    result = function(visits)
+
+    assert len(result) == 0
+    assert {name: dtype.kind for name, dtype in result.dtypes.drop("uid").items()} == {
+        name: "i" if name.startswith("n_") else "f" for name in result.columns.drop("uid")
+    }

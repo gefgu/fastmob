@@ -48,8 +48,8 @@ pub struct IndexedCoordinateView<'a> {
     pub valid_rows: Option<&'a [bool]>,
 }
 
-/// `T` is the time representation: `f64` (the default, what most kernels take) or `i64`
-/// milliseconds when a kernel reads the Arrow column as it is.
+/// `T` is the time column: `i64` milliseconds, read by the kernels as it is, or `f64` (the default)
+/// for the hour of day.
 pub struct TimedCoordinateView<'a, T = f64> {
     pub latitudes: &'a [f64],
     pub longitudes: &'a [f64],

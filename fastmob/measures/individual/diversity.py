@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import narwhals as nw
+import numpy as np
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import diversity_users
@@ -112,7 +113,7 @@ def diversity(
         # No other backend promises a stable sort, so the row number decides ties.
         plain = plain.with_row_index(ROW_ORDER_COL).sort([*order, ROW_ORDER_COL])
     location_codes, user_ids, ends = _location_sequences(plain, user_id_col, location_id_col)
-    values = diversity_users(location_codes, ends)
+    values = np.asarray(diversity_users(location_codes, ends), dtype=np.float64)
 
     result = _visit_user_frame(plain, user_id_col, user_ids, {"diversity": values if user_id_col else values[:1]})
     return _restore_ids(result, df, user_id_col)

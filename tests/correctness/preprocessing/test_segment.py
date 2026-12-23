@@ -565,7 +565,7 @@ def _count_kernel_calls(monkeypatch):
         ("unsorted_time_within_user", "str", "indexed"),
         ("null_uid_block", "str", "presorted"),
         ("clean", "categorical", "presorted"),
-        ("clean", "float", "indexed"),
+        ("clean", "float", "presorted"),
         ("nan_coordinate", "str", "indexed"),
         ("infinite_coordinate", "str", "indexed"),
         ("null_datetime", "str", "presorted"),
@@ -581,6 +581,25 @@ def test_sorted_input_reaches_the_expected_kernel(monkeypatch, scenario, uid_kin
     other = "indexed" if expected == "presorted" else "presorted"
     assert calls[expected] == 1
     assert calls[other] == 0
+
+
+def test_float_uids_split_into_the_same_users_on_both_routes(monkeypatch):
+    """-0.0 and 0.0 are one user, and so are all NaNs, whether the rows are read in place or through indices."""
+    nan = float("nan")
+    uids = [-0.0, 0.0, 0.0, nan, -nan, 2.5, 2.5]
+    df = pd.DataFrame(
+        {
+            "uid": uids,
+            "datetime": pd.to_datetime([0, 60, 120, 0, 60, 0, 4000], unit="s"),
+            "lat": [48.0] * len(uids),
+            "lng": [2.0] * len(uids),
+        }
+    )
+    in_place = segment(df, method="observation_gap", gap_s=900.0)["segment_id"].tolist()
+    with monkeypatch.context() as m:
+        _force_indexed_route(m)
+        indexed = segment(df, method="observation_gap", gap_s=900.0)["segment_id"].tolist()
+    assert in_place == indexed == [0, 0, 0, 0, 0, 0, 1]
 
 
 def test_presorted_kernel_rejects_inconsistent_arguments():

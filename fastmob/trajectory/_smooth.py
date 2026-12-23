@@ -25,27 +25,14 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _from_native,
+    _narwhals_safe_value,
     _own_data,
-    _timestamp_arrow,
+    _timestamps_and_ms,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 if TYPE_CHECKING:
-    import numpy as np
     from narwhals.typing import IntoDataFrame
-
-    from fastmob.utils._common import ColumnLike
-
-
-def _to_new_series_values(values: ColumnLike) -> ColumnLike | np.ndarray:
-    """Convert a kernel result to NumPy before handing it to ``nw.new_series``.
-
-    The kernel's arrow arrays have no ``to_pyarrow``, and on Polars two of them added in one ``with_columns`` collide
-    on an empty default name.
-    """
-    if hasattr(values, "to_numpy"):
-        return values.to_numpy()
-    return values
 
 
 def _prepare_kalman_cv(
@@ -154,8 +141,7 @@ def smooth(
 
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
-    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
-    timestamp_arrow = _timestamp_arrow(df, datetime_col)
+    timestamp_arrow, times_data = _timestamps_and_ms(df, datetime_col)
 
     config = SmoothConfig(method=method_name, **params)
 
@@ -168,8 +154,8 @@ def smooth(
         out_lats, out_lngs = smooth_trajectory_indexed(lats_data, lngs_data, times_data, indices, ends, config)
 
     result = df.with_columns(
-        nw.new_series(lat_col, _to_new_series_values(out_lats), backend=df.implementation),
-        nw.new_series(lng_col, _to_new_series_values(out_lngs), backend=df.implementation),
+        nw.new_series(lat_col, _narwhals_safe_value(_as_arrow(out_lats)), backend=df.implementation),
+        nw.new_series(lng_col, _narwhals_safe_value(_as_arrow(out_lngs)), backend=df.implementation),
     )
 
     return _own_data(result.to_native(), lat_col, lng_col)

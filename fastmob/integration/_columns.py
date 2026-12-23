@@ -48,7 +48,8 @@ def _matched_series(df: nw.DataFrame, name: str, source: nw.Series, rows: pa.Arr
     1. Between two Polars or two PyArrow inputs, takes the rows in the backend, so the values keep the column's type
        even when the first row, or every row, has no match.
     2. Otherwise picks the values with NumPy, which keeps their type (see `_numpy_series`), and nulls the unmatched
-       rows in the backend, so that no other value changes type.
+       rows in the backend, so that no other value changes type. pandas turns plain integers into floats to hold a null,
+       which rounds large ids, so there they become its nullable integers first.
 
     Parameters
     ----------
@@ -92,5 +93,9 @@ def _matched_series(df: nw.DataFrame, name: str, source: nw.Series, rows: pa.Arr
         # PyArrow has no if-else for extension types (UUIDs), but it can take a null row.
         positions = pa.array(np.arange(len(rows)), mask=~found.to_numpy(zero_copy_only=False))
         return _arrow_series(df, name, pc.take(matched.to_native(), positions))
+    if df.implementation.is_pandas_like() and getattr(matched.to_native().dtype, "kind", "") in ("i", "u"):
+        native = matched.to_native()
+        nullable = str(native.dtype).replace("uint", "UInt").replace("int", "Int")
+        matched = nw.from_native(native.astype(nullable), series_only=True)
     keep = _arrow_series(df, "keep", found)
     return matched.to_frame().with_columns(keep).select(nw.when(nw.col("keep")).then(nw.col(name))).get_column(name)

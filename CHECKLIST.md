@@ -351,7 +351,7 @@ What a tick means:
 | `fastmob-core/src/utils/haversine.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/utils/helpers.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/utils/mod.rs` | x | x | x | x | x | x | x |
-| `fastmob-core/src/utils/timestamp.rs` | x | x | x | x | x | x |   |
+| `fastmob-core/src/utils/timestamp.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/valid_rows_tests.rs` | x | x | x | x | x | x | x |
 
 Progress: 336/338 files fully audited.
