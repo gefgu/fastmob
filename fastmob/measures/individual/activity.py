@@ -399,8 +399,10 @@ def _count_each_stay_once(
     -------
     rows : numpy.ndarray
         The input row that each output row takes its activity from.
-    start_minutes, end_minutes : numpy.ndarray
-        Minutes of the output rows.
+    start_minutes : numpy.ndarray
+        Start minute of each output row.
+    end_minutes : numpy.ndarray
+        End minute of each output row.
 
     Examples
     --------
