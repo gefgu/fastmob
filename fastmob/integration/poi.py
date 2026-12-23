@@ -18,7 +18,7 @@ import pyarrow.compute as pc
 
 from fastmob._core import coordinates_all_finite
 from fastmob.core.base import unwrap_native
-from fastmob.integration._columns import _coordinate_arrow, _numpy_series
+from fastmob.integration._columns import _coordinate_arrow, _matched_series
 from fastmob.utils._common import _arrow_series, _detect_trajectory_columns
 
 from ..network._nearest import nearest_candidate
@@ -45,51 +45,6 @@ def _missing_points(query_lat: pa.Array, query_lng: pa.Array) -> np.ndarray:
     if coordinates_all_finite(query_lat, query_lng):
         return np.zeros(len(query_lat), dtype=bool)
     return ~pc.and_(pc.is_finite(query_lat), pc.is_finite(query_lng)).to_numpy(zero_copy_only=False)
-
-
-def _matched_series(df: nw.DataFrame, name: str, values: np.ndarray, rows: pa.Array) -> nw.Series:
-    """Return ``values[rows]`` as a series of ``df``'s backend, null where ``rows`` is null.
-
-    1. Without any POI value, every row is None.
-    2. Otherwise picks the values with NumPy, which keeps their type (see `_numpy_series`).
-    3. Nulls the unmatched rows in the backend, so that no other value changes type.
-
-    Parameters
-    ----------
-    df : narwhals.DataFrame
-        Dataframe the series will be added to.
-    name : str
-        Name of the new column.
-    values : numpy.ndarray
-        One value per POI.
-    rows : pyarrow.Array
-        ``int64`` POI row of each point, null where there is none.
-
-    Returns
-    -------
-    narwhals.Series
-        One value per point.
-
-    Examples
-    --------
-    >>> import narwhals as nw, numpy as np, polars as pl, pyarrow as pa
-    >>> df = nw.from_native(pl.DataFrame({"a": [1, 2]}), eager_only=True)
-    >>> _matched_series(df, "id", np.array([7, 8]), pa.array([1, None])).to_list()
-    [8, None]
-    """
-    if not len(values):
-        return _numpy_series(df, name, np.full(len(rows), None, dtype=object))
-    positions = pc.fill_null(rows, 0) if rows.null_count else rows
-    matched = _numpy_series(df, name, values[positions.to_numpy(zero_copy_only=False)])
-    if not rows.null_count:
-        return matched
-    found = rows.is_valid()
-    if df.implementation is nw.Implementation.PYARROW:
-        # PyArrow has no if-else for extension types (UUIDs), but it can take a null row.
-        positions = pa.array(np.arange(len(rows)), mask=~found.to_numpy(zero_copy_only=False))
-        return _arrow_series(df, name, pc.take(matched.to_native(), positions))
-    keep = _arrow_series(df, "keep", found)
-    return matched.to_frame().with_columns(keep).select(nw.when(nw.col("keep")).then(nw.col(name))).get_column(name)
 
 
 def _distance_series(df: nw.DataFrame, name: str, distances_m: pa.Array, missing: np.ndarray) -> nw.Series:
@@ -161,8 +116,8 @@ def join_with_pois(
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
-    poi_ids = pois.get_column(poi_id_col).to_numpy()
-    poi_names = pois.get_column(poi_name_col).to_numpy()
+    poi_ids = pois.get_column(poi_id_col)
+    poi_names = pois.get_column(poi_name_col)
 
     rows, distances_m = nearest_candidate(query_lat, query_lng, poi_lat, poi_lng)
     missing = _missing_points(query_lat, query_lng)
@@ -235,7 +190,7 @@ def join_with_pois_by_category(
     pois = nw.from_native(pois_df, eager_only=True)
     poi_lat = _coordinate_arrow(pois, poi_lat_col)
     poi_lng = _coordinate_arrow(pois, poi_lng_col)
-    poi_ids = pois.get_column(poi_id_col).to_numpy()
+    poi_ids = pois.get_column(poi_id_col)
     categories = pois.get_column(category_col).to_numpy()
 
     missing = _missing_points(query_lat, query_lng)

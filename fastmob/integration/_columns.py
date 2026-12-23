@@ -7,7 +7,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._common import _arrow_series, _as_arrow
 
 
 def _coordinate_arrow(df: nw.DataFrame, column: str) -> pa.Array:
@@ -71,3 +71,57 @@ def _numpy_series(df: nw.DataFrame, name: str, values: pa.Array | np.ndarray) ->
     if isinstance(values, pa.Array):
         values = values.to_numpy(zero_copy_only=False, writable=True)
     return nw.new_series(name, values, backend=df.implementation)
+
+
+def _matched_series(df: nw.DataFrame, name: str, source: nw.Series, rows: pa.Array) -> nw.Series:
+    """Return the ``source`` value of each point's matched row, as a series of ``df``'s backend.
+
+    1. Between two Polars or two PyArrow inputs, takes the rows in the backend, so the values keep the column's type
+       even when the first row, or every row, has no match.
+    2. Otherwise picks the values with NumPy, which keeps their type (see `_numpy_series`), and nulls the unmatched
+       rows in the backend, so that no other value changes type.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe the series will be added to.
+    name : str
+        Name of the new column.
+    source : narwhals.Series
+        One value per row that can be matched.
+    rows : pyarrow.Array
+        ``int64`` row of ``source`` matched to each point, null where there is none.
+
+    Returns
+    -------
+    narwhals.Series
+        One value per point.
+
+    Examples
+    --------
+    >>> import narwhals as nw, polars as pl, pyarrow as pa
+    >>> df = nw.from_native(pl.DataFrame({"a": [1, 2]}), eager_only=True)
+    >>> source = nw.from_native(pl.Series("id", ["x", "y"]), series_only=True)
+    >>> _matched_series(df, "event_id", source, pa.array([None, 1])).to_list()
+    [None, 'y']
+    """
+    if source.implementation is df.implementation and df.implementation is nw.Implementation.POLARS:
+        taken = source.to_native().gather(_arrow_series(df, name, rows).to_native())
+        return nw.from_native(taken, series_only=True).alias(name)
+    if source.implementation is df.implementation and df.implementation is nw.Implementation.PYARROW:
+        return nw.from_native(pc.take(source.to_native(), rows), series_only=True).alias(name)
+
+    values = source.to_numpy()
+    if not len(values):
+        return _numpy_series(df, name, np.full(len(rows), None, dtype=object))
+    positions = pc.fill_null(rows, 0) if rows.null_count else rows
+    matched = _numpy_series(df, name, values[positions.to_numpy(zero_copy_only=False)])
+    if not rows.null_count:
+        return matched
+    found = rows.is_valid()
+    if df.implementation is nw.Implementation.PYARROW:
+        # PyArrow has no if-else for extension types (UUIDs), but it can take a null row.
+        positions = pa.array(np.arange(len(rows)), mask=~found.to_numpy(zero_copy_only=False))
+        return _arrow_series(df, name, pc.take(matched.to_native(), positions))
+    keep = _arrow_series(df, "keep", found)
+    return matched.to_frame().with_columns(keep).select(nw.when(nw.col("keep")).then(nw.col(name))).get_column(name)

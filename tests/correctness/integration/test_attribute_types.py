@@ -109,3 +109,34 @@ def test_list_categories_match_nothing_on_pandas():
 
     assert result["id_[1]"].to_list() == [None, None]
     assert result["dist_[2, 3]"].to_list() == [np.inf, np.inf]
+
+
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+@pytest.mark.parametrize(
+    "event_hours", [[0, 5], [1, 5], [30, 31], []], ids=["first-matches", "first-misses", "none-match", "no-events"]
+)
+@pytest.mark.parametrize("values", [["e0", "e1"], [7, 8], [None, "e1"]], ids=["str", "int", "null-first"])
+def test_event_columns_have_the_type_of_the_events(backend, event_hours, values):
+    hour = dt.timedelta(hours=1)
+    traj = _frame(backend, {"datetime": [_T, _T + 5 * hour], "lat": [0.0, 0.0], "lng": [0.0, 0.0]})
+    events = _frame(
+        backend,
+        {"lat": [0.0, 0.0], "lng": [0.0, 0.0], "datetime": [_T, _T], "event_id": values, "event_type": values},
+    )
+    hours = [_T + offset * hour for offset in event_hours]
+    if backend == "polars":
+        pl = pytest.importorskip("polars", reason="Polars not installed")
+        expected_type = events.schema["event_id"]
+        events = events.head(len(hours)).with_columns(pl.Series("datetime", hours, dtype=events.schema["datetime"]))
+    else:
+        pa = pytest.importorskip("pyarrow")
+        expected_type = events.schema.field("event_id").type
+        events = events.slice(0, len(hours)).set_column(2, "datetime", pa.array(hours, events.schema.field(2).type))
+
+    result = join_with_events(traj, events, time_window_s=60)
+
+    for column in ("event_id", "event_type"):
+        found = result.schema[column] if backend == "polars" else result.schema.field(column).type
+        assert found == expected_type
+    matched = {hour_: value for hour_, value in zip(event_hours, values)}
+    assert _column(result, "event_id") == [matched.get(0), matched.get(5)]

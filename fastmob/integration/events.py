@@ -17,7 +17,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core.base import unwrap_native
-from fastmob.integration._columns import _coordinate_arrow, _numpy_series
+from fastmob.integration._columns import _coordinate_arrow, _matched_series, _numpy_series
 from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _timestamp_arrow
 
 if TYPE_CHECKING:
@@ -105,13 +105,13 @@ def join_with_events(
     events = nw.from_native(events_df, eager_only=True)
     event_lat = _coordinate_arrow(events, event_lat_col)
     event_lng = _coordinate_arrow(events, event_lng_col)
-    event_ids = events.get_column(event_id_col).to_numpy()
-    event_types = events.get_column(event_type_col).to_numpy()
+    event_ids = events.get_column(event_id_col)
+    event_types = events.get_column(event_type_col)
 
     n_points = len(df)
     if len(events) == 0:
         distances_m = pa.repeat(pa.scalar(float("inf")), n_points)
-        matched_ids = matched_types = np.full(n_points, None, dtype=object)
+        rows = np.full(n_points, -1)
     else:
         event_time_ms = _timestamp_arrow(events, event_datetime_col, as_ms=True)
         order = pc.sort_indices(event_time_ms)
@@ -125,16 +125,23 @@ def join_with_events(
             order,
             round(time_window_s * 1000.0),
         )
-        # The kernel marks a point without a match with -1.
         rows = _as_arrow(rows).to_numpy(zero_copy_only=False)
-        matched = rows >= 0
-        rows = np.where(matched, rows, 0)
-        matched_ids = np.where(matched, event_ids[rows], None)
-        matched_types = np.where(matched, event_types[rows], None)
+
+    # The kernel marks a point without a match with -1.
+    matched = rows >= 0
+    rows = np.where(matched, rows, 0)
+
+    def event_column(name: str, source: nw.Series) -> nw.Series:
+        if not df.implementation.is_pandas_like():
+            return _matched_series(df, name, source, pa.array(rows, mask=~matched, type=pa.int64()))
+        # pandas holds ids of any type in an object column, where an unmatched point is None.
+        values = source.to_numpy()
+        picked = np.where(matched, values[rows], None) if len(values) else np.full(n_points, None, dtype=object)
+        return _numpy_series(df, name, picked)
 
     result = df.with_columns(
-        _numpy_series(df, "event_id", matched_ids),
-        _numpy_series(df, "event_type", matched_types),
+        event_column("event_id", event_ids),
+        event_column("event_type", event_types),
         _numpy_series(df, "dist_event", _as_arrow(distances_m)),
     )
     return result.to_native()
