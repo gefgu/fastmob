@@ -21,6 +21,7 @@ from fastmob.utils._common import (
     _as_local_time,
     _drop_null_datetimes,
     _from_native,
+    _own_data,
     _present_mask,
 )
 
@@ -169,6 +170,7 @@ def predict_transport_mode(
     else:
         result_native = nw_df.with_columns(mode_expr.alias("mode")).to_native()
 
+    result_native = _own_data(result_native, "mode")
     if wrapper is not None:
         from fastmob.core.triplegs_dataframe import Triplegs
 

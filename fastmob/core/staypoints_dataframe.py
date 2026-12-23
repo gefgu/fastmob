@@ -19,6 +19,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_required_column,
     _from_native,
+    _own_data,
     _parsed_datetimes,
     _pick_existing_column,
     _uint64_series,
@@ -419,7 +420,7 @@ class Staypoints(BaseDataFrame):
             raise ValueError("Staypoints contains location IDs absent from the global Locations catalogue")
         if location_id_col != "location_id":
             df = df.rename({location_id_col: "location_id"})
-        return self._with_frame(df.to_native())
+        return self._with_frame(_own_data(df.to_native()))
 
     def _with_frame(self, df: IntoDataFrame) -> Staypoints:
         """Return a `Staypoints` over ``df`` with this object's column names and parameters."""

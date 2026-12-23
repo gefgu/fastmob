@@ -25,6 +25,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _from_native,
+    _own_data,
     _timestamp_arrow,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
@@ -171,7 +172,7 @@ def smooth(
         nw.new_series(lng_col, _to_new_series_values(out_lngs), backend=df.implementation),
     )
 
-    return result.to_native()
+    return _own_data(result.to_native(), lat_col, lng_col)
 
 
 smooth.__module__ = "fastmob.trajectory"

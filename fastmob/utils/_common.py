@@ -14,6 +14,7 @@ import re
 import sys
 import warnings
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
 
@@ -315,6 +316,53 @@ def _in_backend_of(frame: nw.DataFrame, like: nw.DataFrame) -> nw.DataFrame:
                     position, field.name, table.column(position).cast(types.field(field.name).type)
                 )
     return nw.from_arrow(table, backend=like.implementation)
+
+
+def _own_data(result: IntoDataFrame, *computed: str) -> IntoDataFrame:
+    """Give a pandas result its own values, so that writing into it cannot change the caller's input.
+
+    Narwhals adds columns to a pandas frame without copying the others. Unless pandas copies on write (always from
+    pandas 3), a write into such a result would go into the input too. The columns the function did not compute are
+    copied, on several threads; other backends never share mutable values and are returned as they are.
+
+    Parameters
+    ----------
+    result : dataframe
+        A native dataframe about to be returned to the caller.
+    *computed : str
+        Columns of ``result`` that the caller of this helper made itself, which nothing else holds.
+
+    Returns
+    -------
+    dataframe
+        ``result``, or a copy of it.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> frame = pd.DataFrame({"a": [1.0]})
+    >>> owned = _own_data(frame)
+    >>> owned.loc[0, "a"] = 2.0
+    >>> frame.loc[0, "a"]
+    1.0
+    """
+    if not nw.dependencies.is_pandas_dataframe(result):
+        return result
+    pandas = sys.modules["pandas"]
+    if int(pandas.__version__.split(".")[0]) >= 3 or pandas.options.mode.copy_on_write is True:
+        return result
+    with ThreadPoolExecutor() as pool:
+        columns = list(
+            pool.map(
+                lambda name, values: values if name in computed else values.copy(),
+                result.columns,
+                [result.iloc[:, position].array for position in range(result.shape[1])],
+            )
+        )
+    owned = pandas.DataFrame(dict(enumerate(columns)), index=result.index, copy=False)
+    owned.columns = result.columns
+    owned.attrs = dict(result.attrs)
+    return owned
 
 
 def _empty_like(nw_df: nw.DataFrame, columns: list[str]) -> IntoDataFrame:

@@ -19,7 +19,7 @@ import pyarrow.compute as pc
 from fastmob._core import coordinates_all_finite
 from fastmob.core.base import unwrap_native
 from fastmob.integration._columns import _matched_series
-from fastmob.utils._common import _arrow_series, _coordinate_arrow, _detect_trajectory_columns, _from_native
+from fastmob.utils._common import _arrow_series, _coordinate_arrow, _detect_trajectory_columns, _from_native, _own_data
 
 from ..network._nearest import nearest_candidate
 
@@ -126,7 +126,7 @@ def join_with_pois(
         _distance_series(df, "dist_poi", distances_m, missing),
         _matched_series(df, "name_poi", poi_names, rows),
     )
-    return result.to_native()
+    return _own_data(result.to_native(), "id_poi", "dist_poi", "name_poi")
 
 
 def join_with_pois_by_category(
@@ -205,7 +205,7 @@ def join_with_pois_by_category(
         columns.append(_distance_series(df, f"dist_{category}", distances_m, missing))
 
     result = df.with_columns(*columns)
-    return result.to_native()
+    return _own_data(result.to_native(), *(column.name for column in columns))
 
 
 join_with_pois.__module__ = "fastmob.integration"

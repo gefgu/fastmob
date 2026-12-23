@@ -25,6 +25,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _factorize_arrow_values,
     _from_native,
+    _own_data,
     _parsed_datetimes,
     _timestamp_arrow,
     _timestamps_and_ms,
@@ -508,7 +509,7 @@ def _segment_dataframe(
     else:
         raw_ids = segment_trajectory_indexed(lats_data, lngs_data, times_ms, indices, ends, config, bucket_ids)
 
-    return df.with_columns(_uint32_series(df, raw_ids, "segment_id")).to_native()
+    return _own_data(df.with_columns(_uint32_series(df, raw_ids, "segment_id")).to_native(), "segment_id")
 
 
 def segment(

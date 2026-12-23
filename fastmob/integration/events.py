@@ -23,6 +23,7 @@ from fastmob.utils._common import (
     _coordinate_arrow,
     _detect_trajectory_columns,
     _from_native,
+    _own_data,
     _timestamp_arrow,
 )
 
@@ -150,7 +151,7 @@ def join_with_events(
         event_column("event_type", event_types),
         _numpy_series(df, "dist_event", _as_arrow(distances_m)),
     )
-    return result.to_native()
+    return _own_data(result.to_native(), "event_id", "event_type", "dist_event")
 
 
 join_with_events.__module__ = "fastmob.integration"

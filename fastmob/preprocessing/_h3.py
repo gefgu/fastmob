@@ -19,6 +19,7 @@ from fastmob.utils._common import (
     _column_attribute,
     _from_native,
     _is_arrow_backed,
+    _own_data,
     _pick_existing_column,
     _uint64_series,
 )
@@ -99,7 +100,7 @@ def latlng_to_h3(
     else:
         new_col = nw.new_series(output_col, cells, backend=df.implementation).alias(output_col)
     result = df.with_columns(new_col)
-    return result.to_native()
+    return _own_data(result.to_native(), output_col)
 
 
 latlng_to_h3.__module__ = "fastmob.preprocessing"
@@ -161,10 +162,11 @@ def h3_to_latlng(
         pa.table({lat_col: center_lats, lng_col: center_lngs}),
         backend=df.implementation,
     )
-    return df.with_columns(
+    result = df.with_columns(
         arrow.get_column(lat_col).alias(lat_col),
         arrow.get_column(lng_col).alias(lng_col),
-    ).to_native()
+    )
+    return _own_data(result.to_native(), lat_col, lng_col)
 
 
 h3_to_latlng.__module__ = "fastmob.preprocessing"

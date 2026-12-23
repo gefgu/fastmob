@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, overload
 import narwhals as nw
 
 from fastmob.preprocessing._transport_mode import _as_native_and_wrapper
-from fastmob.utils._common import _drop_null_datetimes, _from_native, _in_backend_of, _with_datetime_column
+from fastmob.utils._common import _drop_null_datetimes, _from_native, _in_backend_of, _own_data, _with_datetime_column
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -100,6 +100,7 @@ def create_activity_flag(
             flags = nw.from_native(flags, series_only=True)
             result_native = nw_df.with_columns(flags.alias("activity")).to_native()
 
+    result_native = _own_data(result_native, "activity")
     if wrapper is not None:
         from fastmob.core.staypoints_dataframe import Staypoints
 
