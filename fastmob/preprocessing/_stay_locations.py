@@ -15,6 +15,7 @@ from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _drop_null_datetimes,
+    _restore_ids,
     _take_uid_values,
     _timestamp_arrow,
     _timestamps_ms_to_datetime_ns,
@@ -226,7 +227,7 @@ def stay_locations(
         stops[uid_col] = _take_uid_values(detected.uid_values, detected.user_ranges)
     if leaving_time:
         stops["leaving_datetime"] = _timestamps_ms_to_datetime_ns(detected.leaving_ms)
-    return _to_native(stops, df)
+    return _restore_ids(_to_native(stops, df), df, uid_col)
 
 
 stay_locations.__module__ = "fastmob.preprocessing"

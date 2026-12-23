@@ -570,15 +570,26 @@ def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
 
 
 def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | None) -> IntoDataFrame:
-    """Dictionary-encode again the columns of a PyArrow result that `_plain_ids` decoded from ``source``.
+    """Give the id columns of a result the type they have in ``source``, where computing them lost it.
 
-    Other backends sort and group their categorical columns, so their results are returned unchanged.
+    A PyArrow dictionary column is decoded by `_plain_ids`, and a Polars enum comes back from the kernels as a
+    categorical, which Polars does not join or concatenate with the enum. Other columns are returned unchanged.
 
     >>> import narwhals as nw, pyarrow as pa
     >>> source = nw.from_native(pa.table({"uid": pa.array(["a"]).dictionary_encode()}), eager_only=True)
     >>> str(_restore_ids(pa.table({"uid": ["a"]}), source, "uid").schema.field("uid").type)
     'dictionary<values=string, indices=int32, ordered=0>'
     """
+    if source.implementation is nw.Implementation.POLARS:
+        enums = [
+            column
+            for column in dict.fromkeys(columns)
+            if column is not None and isinstance(source.schema.get(column), nw.Enum) and column in result.columns
+        ]
+        if not enums:
+            return result
+        frame = nw.from_native(result, eager_only=True)
+        return frame.with_columns(nw.col(column).cast(source.schema[column]) for column in enums).to_native()
     if source.implementation is not nw.Implementation.PYARROW:
         return result
     for column in dict.fromkeys(columns):

@@ -262,6 +262,11 @@ def compute_profiles(
 
     source = nw_visits
     nw_visits = _plain_ids(nw_visits, user_id_col, location_id_col, purpose_col)
+    # The kernels return a categorical id for an enum one, and Polars does not join the two.
+    enums = [
+        name for name in (user_id_col, location_id_col, purpose_col) if isinstance(source.schema.get(name), nw.Enum)
+    ]
+    nw_visits = nw_visits.with_columns(nw.col(name).cast(nw.String) for name in enums)
     if purpose_col is not None and purpose_col in nw_visits.columns:
         location_token_col = "__location_token__"
         df = nw_visits.with_columns(

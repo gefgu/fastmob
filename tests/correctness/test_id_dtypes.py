@@ -63,6 +63,24 @@ CONTEXT_CALLS = {
 }
 
 
+def _to_enum(df: pd.DataFrame) -> pl.DataFrame:
+    frame = pl.from_pandas(df)
+    ids = [column for column in ID_COLUMNS if column in frame.columns and frame.schema[column] == pl.String]
+    return frame.with_columns(
+        frame.get_column(column).cast(pl.Enum(sorted(frame.get_column(column).drop_nulls().unique()))) for column in ids
+    )
+
+
+class _EnumFrames(_Frames):
+    """The golden fixtures as Polars frames with `polars.Enum` ids."""
+
+    def __init__(self):
+        super().__init__("polars", categorical=False)
+
+    def _frame(self, df):
+        return _to_enum(df)
+
+
 def _values(result):
     """Column names and sorted rows of a result: the column types are expected to differ."""
 
@@ -106,6 +124,36 @@ def test_other_call_accepts_categorical_ids(name, backend):
         pytest.skip("fails with plain string ids too")
 
     assert _call(fn, _Frames(backend, categorical=True)) == expected
+
+
+@pytest.mark.parametrize("name", snapshot._traj_calls())
+def test_trajectory_call_accepts_enum_ids(name):
+    fn = snapshot._traj_calls()[name]
+    try:
+        expected = _call(fn, _Frames("polars", categorical=False).dwell)
+    except Exception:  # noqa: BLE001 - what plain strings cannot do either is not about id types
+        pytest.skip("fails with plain string ids too")
+
+    assert _call(fn, _EnumFrames().dwell) == expected
+
+
+@pytest.mark.parametrize("name", CONTEXT_CALLS)
+def test_other_call_accepts_enum_ids(name):
+    fn = CONTEXT_CALLS[name]
+    try:
+        expected = _call(fn, _Frames("polars", categorical=False))
+    except Exception:  # noqa: BLE001 - as above
+        pytest.skip("fails with plain string ids too")
+
+    assert _call(fn, _EnumFrames()) == expected
+
+
+def test_compute_profiles_keeps_an_enum_user_column():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = individual.compute_profiles(_to_enum(snapshot._visits()))
+
+    assert result.schema["uid"] == pl.Enum(sorted(snapshot._visits()["uid"].unique()))
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
