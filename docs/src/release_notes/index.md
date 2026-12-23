@@ -55,6 +55,10 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - `compute_profiles` and `generate_triplegs` accept Polars `Enum` ids.
 - Stays and a `Locations` catalogue can come from different dataframe libraries.
 - `load_dataset(..., drop_columns=True)` works for the trajectory datasets instead of raising `TypeError`.
+- `string_view` and `binary_view` columns no longer crash the process. They are read, and returned, as
+  `large_string` and `large_binary`.
+- On pandas 2 without copy-on-write, writing into a returned frame no longer changes the frame you passed in. The
+  columns a function did not compute are now copied, which makes `segment_by_speed` and similar functions slower.
 
 **Different results**
 
@@ -73,6 +77,7 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - `STS_epr` follows the `granularity_minutes` of its diary generator.
 - `interpolate` with `method="cubic_spline"` inserts different points: it applied only half of each curve's
   curvature, which left a kink at every input point.
+- Float user ids `-0.0` and `0.0` are one user everywhere.
 - The generation models read a naive `datetime` as UTC.
 - `GeoSim` draws move times and move choices separately, so a `random_state` gives a different result than before.
 
@@ -82,6 +87,13 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - Asking a wrapper to rename a column the data does not have raises `ValueError`.
 - `build_rail_graph` reuses saved files only for the request that built them; files saved by earlier versions are
   fetched again.
+
+**Faster**
+
+- Input that is already grouped by user and in time order is read in place by more functions, without sorting or
+  building an index first.
+- Faster too: the measures of places and visits, the entropy measures, `smooth`, `interpolate`, `simplify`,
+  `cluster`, map matching (it now searches road segments through a spatial index), and Gravity fitting and sampling.
 
 ## Upgrade policy
 
