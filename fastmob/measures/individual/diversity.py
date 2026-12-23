@@ -23,7 +23,6 @@ from fastmob.utils._common import (
     _require_column,
     _restore_ids,
 )
-
 from fastmob.utils._user_ranges import _already_sorted
 
 from ._shared import _location_sequences, _visit_user_frame

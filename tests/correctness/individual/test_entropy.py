@@ -204,7 +204,7 @@ def _timed_visits(uid_order):
 @pytest.mark.parametrize("measure", ["trajectory_entropy", "trajectory_predictability", "diversity"])
 def test_sorted_visits_read_in_place_match_visits_that_are_sorted_first(backend, measure):
     """Users already in ascending order skip the sort; users in another order are sorted. Both give the same table."""
-    import fastmob.measures.individual as individual
+    from fastmob.measures import individual
 
     def run(uid_order):
         frame = pd.DataFrame(_timed_visits(uid_order))

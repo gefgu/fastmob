@@ -853,8 +853,8 @@ def test_already_sorted_is_false_for_unparsed_or_missing_columns():
 @pytest.mark.parametrize("name", ["filter", "simplify", "compress", "stay_locations"])
 def test_preprocessing_in_place_matches_the_indexed_path(name):
     """Sorted rows are read in place; the same rows with the users interleaved go through row numbers."""
-    import fastmob.preprocessing as preprocessing
     import numpy as np
+    from fastmob import preprocessing
 
     rng = np.random.default_rng(4)
     n = 600
@@ -904,7 +904,12 @@ def test_preparing_ordered_pandas_rows_does_not_share_memory_with_the_input():
     from fastmob.utils._common import _prepare_trajectory
 
     rows = pd.DataFrame(
-        {"uid": [1, 1, 2], "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-01"]), "lat": 1.0, "lng": 2.0}
+        {
+            "uid": [1, 1, 2],
+            "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-01"]),
+            "lat": 1.0,
+            "lng": 2.0,
+        }
     )
     before = rows.copy()
     result = _prepare_trajectory(rows)[0].to_native()
