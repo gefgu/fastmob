@@ -46,6 +46,8 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - `trajectory_to_trips` keeps the user column, as the first one.
 - `simplify` with `chan_chin` or `imai_iri` stays within its tolerance, so it can keep more points.
 - `STS_epr` follows the `granularity_minutes` of its diary generator.
+- `interpolate` with `method="cubic_spline"` inserts different points: it applied only half of each curve's
+  curvature, which left a kink at every input point.
 - The generation models read a naive `datetime` as UTC.
 - `GeoSim` draws move times and move choices separately, so a `random_state` gives a different result than before.
 
