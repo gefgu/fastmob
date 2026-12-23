@@ -35,6 +35,8 @@ from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 # Day names, lower-cased, that each `day_filter` value keeps.
 _US_PER_DAY = 86_400_000_000
+# Temporary column that keeps the rows of a stay split at a clock change together.
+_STAY_ROW = "__stay__"
 
 _DAY_FILTERS = {
     "weekdays": {"monday", "tuesday", "wednesday", "thursday", "friday"},
@@ -344,7 +346,7 @@ def daily_activity_distribution(
     df, activity_col = _with_activity_fallback(df, activity_col, unknown_label)
     if end_time_col and end_time_col in df.columns:
         # A visit across a daylight saving change is split there: its end can read earlier than its start.
-        df = _split_at_clock_changes(df, start_time_col, end_time_col)
+        df = _split_at_clock_changes(df.with_row_index(_STAY_ROW), start_time_col, end_time_col)
 
     codes, labels = _factorize_arrow_values(df.get_column(activity_col), sort=True)
     categories = labels.to_pylist()
@@ -354,6 +356,10 @@ def daily_activity_distribution(
         end_minutes, _ = _minute_of_day_and_validity(df, end_time_col, default_minute=1439)
     else:
         end_minutes = np.full(len(df), 1439, dtype=np.int64)
+    if _STAY_ROW in df.columns:
+        stays = df.get_column(_STAY_ROW).to_numpy()
+        rows, start_minutes, end_minutes = _count_each_stay_once(stays, start_minutes, end_minutes, bin_size_minutes)
+        codes, valid_rows = codes.take(rows), valid_rows[rows]
 
     start_series = nw.new_series("start_minutes", start_minutes, dtype=nw.Int64, backend=df.implementation)
     end_series = nw.new_series("end_minutes", end_minutes, dtype=nw.Int64, backend=df.implementation)
@@ -369,6 +375,67 @@ def daily_activity_distribution(
     matrix = np.asarray(_as_arrow(flat), dtype=float).reshape(len(categories), n_bins)
 
     return DailyActivityDistribution(matrix, categories, n_bins)
+
+
+def _count_each_stay_once(
+    stays: np.ndarray, start_minutes: np.ndarray, end_minutes: np.ndarray, bin_size_minutes: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return kernel rows that put each stay in each of its time bins once.
+
+    A stay split at a clock change is several rows, which can share bins: the repeated hour after the clocks go back,
+    or wide bins that hold the time on both sides of the change. The rows of such a stay are replaced by one row per
+    run of consecutive bins that any of them covers.
+
+    Parameters
+    ----------
+    stays : numpy.ndarray
+        Stay number of each row, from 0.
+    start_minutes, end_minutes : numpy.ndarray
+        Minute of the day of each row's start and end; an end before the start wraps past midnight.
+    bin_size_minutes : int
+        Width of the time bins.
+
+    Returns
+    -------
+    rows : numpy.ndarray
+        The input row that each output row takes its activity from.
+    start_minutes, end_minutes : numpy.ndarray
+        Minutes of the output rows.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> rows, starts, ends = _count_each_stay_once(np.array([0, 0]), np.array([110, 60]), np.array([119, 70]), 10)
+    >>> rows.tolist(), starts.tolist(), ends.tolist()
+    ([0, 0], [60, 110], [79, 119])
+    """
+    split = np.bincount(stays)[stays] > 1
+    if not split.any():
+        return np.arange(len(stays)), start_minutes, end_minutes
+
+    n_bins = 1440 // bin_size_minutes
+    split_rows = np.flatnonzero(split)
+    split_rows = split_rows[np.argsort(stays[split_rows], kind="stable")]
+    rows, starts, ends = [], [], []
+    for pieces in np.split(split_rows, np.flatnonzero(np.diff(stays[split_rows])) + 1):
+        covered = np.zeros(n_bins + 2, dtype=np.int8)  # an empty bin on each side delimits the runs
+        for start, end in zip(start_minutes[pieces], end_minutes[pieces]):
+            first, after = start // bin_size_minutes + 1, end // bin_size_minutes + 2
+            if end < start:
+                covered[first:-1] = covered[1:after] = 1
+            else:
+                covered[first:after] = 1
+        edges = np.flatnonzero(np.diff(covered))
+        rows.extend([pieces[0]] * (len(edges) // 2))
+        starts.extend(edges[::2] * bin_size_minutes)
+        ends.extend(edges[1::2] * bin_size_minutes - 1)
+
+    whole = np.flatnonzero(~split)
+    return (
+        np.concatenate([whole, np.array(rows, dtype=np.int64)]),
+        np.concatenate([start_minutes[whole], np.array(starts, dtype=np.int64)]),
+        np.concatenate([end_minutes[whole], np.array(ends, dtype=np.int64)]),
+    )
 
 
 def _minute_of_day_and_validity(df: nw.DataFrame, column: str, default_minute: int) -> tuple[np.ndarray, np.ndarray]:

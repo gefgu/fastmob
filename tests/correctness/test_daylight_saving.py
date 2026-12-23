@@ -321,6 +321,60 @@ def test_daily_activity_distribution_across_a_change_stays_within_the_stay(conve
     assert busy == ["01:00", "01:10", "01:50"]
 
 
+CHANGES = ["2024-11-03 06:00", "2024-03-10 07:00"]
+
+
+@pytest.mark.parametrize(
+    ("home", "work", "bin_size_minutes", "bin_index"),
+    [
+        # Both pieces of the HOME stay, one on each side of the change, cover 01:00-01:10.
+        (("2024-11-03 04:50", "2024-11-03 06:10"), ("2024-11-03 06:00", "2024-11-03 06:05"), 10, 6),
+        # Both pieces of the HOME stay fall in the bin of the first 12 hours.
+        (("2024-03-10 06:50", "2024-03-10 07:10"), ("2024-03-10 07:00", "2024-03-10 07:05"), 720, 0),
+    ],
+    ids=["repeated hour", "one wide bin"],
+)
+def test_daily_activity_distribution_counts_a_stay_once_per_bin(
+    convert, home, work, bin_size_minutes, bin_index
+) -> None:
+    visits = pd.DataFrame(
+        {
+            "purpose": ["HOME", "WORK"],
+            "start_timestamp": _local(home[0], work[0]),
+            "end_timestamp": _local(home[1], work[1]),
+        }
+    )
+
+    matrix, activities, _ = daily_activity_distribution(convert(visits), bin_size_minutes=bin_size_minutes)
+
+    assert activities == ["HOME", "WORK"]
+    assert matrix[:, bin_index].tolist() == [50.0, 50.0]
+
+
+@pytest.mark.parametrize("centre", CHANGES, ids=["fall back", "spring forward"])
+@pytest.mark.parametrize("bin_size_minutes", [10, 60, 720])
+@pytest.mark.parametrize("seed", range(5))
+def test_daily_activity_distribution_agrees_with_a_minute_by_minute_count(
+    seed: int, bin_size_minutes: int, centre: str
+) -> None:
+    stays = _random_stays(seed, centre)
+    n_bins = 1440 // bin_size_minutes
+
+    counts = {area: np.zeros(n_bins) for area in ("bar", "gym")}
+    for stay in stays.itertuples():
+        passed = pd.date_range(stay.start_timestamp, stay.end_timestamp, freq="min")
+        bins = np.unique((passed.hour * 60 + passed.minute) // bin_size_minutes)
+        counts[stay.area][bins] += 1
+    table = np.array([counts["bar"], counts["gym"]])
+    with np.errstate(invalid="ignore"):
+        expected = table / table.sum(axis=0) * 100
+
+    matrix, activities, _ = daily_activity_distribution(stays, activity_col="area", bin_size_minutes=bin_size_minutes)
+
+    assert activities == ["bar", "gym"]
+    np.testing.assert_allclose(matrix, expected)
+
+
 def _random_stays(seed: int, centre: str, *, stays: int = 40) -> pd.DataFrame:
     """Stays of up to 5 hours in the two days around ``centre``, on whole minutes."""
     rng = np.random.default_rng(seed)
@@ -334,9 +388,6 @@ def _random_stays(seed: int, centre: str, *, stays: int = 40) -> pd.DataFrame:
             "end_timestamp": end.tz_convert(ZONE),
         }
     )
-
-
-CHANGES = ["2024-11-03 06:00", "2024-03-10 07:00"]
 
 
 @pytest.mark.parametrize("centre", CHANGES, ids=["fall back", "spring forward"])
