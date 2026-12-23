@@ -21,6 +21,7 @@ from fastmob import _core
 from fastmob.constants import FLOW, RELEVANCE, TOT_OUTFLOW
 from fastmob.core import FlowDataFrame, Locations
 from fastmob.utils._common import _poisson_deviance
+from fastmob.utils._distance import haversine
 
 from ._outputs import _flow_frame
 from ._validation import require_model_locations
@@ -35,8 +36,6 @@ _COV_TYPES = ("nonrobust", "HC0", "HC1")
 _GRAVITY_TYPES = ("singly constrained", "globally constrained")
 # Two-sided 95% quantile of the normal distribution.
 _Z_95 = 1.959964
-# Mean Earth radius in km; keep in sync with `EARTH_RADIUS_KM` in fastmob-core/src/utils/haversine.rs.
-_EARTH_RADIUS_KM = 6371.0088
 
 
 def ci(i: int, number_locs: int) -> list[float]:
@@ -888,10 +887,7 @@ class Gravity:
         if self._gravity_type == "globally constrained":
             missing &= (self.origin_weights > 0)[:, None]
         origin, destination = np.nonzero(missing)
-        lat1, lng1 = np.radians(self.lats_lngs[origin]).T
-        lat2, lng2 = np.radians(self.lats_lngs[destination]).T
-        a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lng2 - lng1) / 2) ** 2
-        distance = 2.0 * _EARTH_RADIUS_KM * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
+        distance = haversine(*self.lats_lngs[origin].T, *self.lats_lngs[destination].T, unit="km")
         keep = distance > 0
         origin, destination, distance = origin[keep], destination[keep], distance[keep]
         distance_term = self._distance_term(distance)

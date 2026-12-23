@@ -391,3 +391,22 @@ def test_cov_type_hc1_matches_statsmodels_and_only_changes_the_errors():
     overridden = Gravity()
     overridden.fit(observed, robust=False, cov_type="HC1")
     assert overridden.fit_statistics()["cov_type"] == "HC1"
+
+
+@pytest.mark.parametrize("deterrence", ["power_law", "exponential"])
+def test_leaving_a_pair_out_equals_listing_it_with_no_flow(deterrence):
+    # Observed pairs and added zeros take their distances from different code paths, which must agree.
+    locations = _locations(n=8)
+    pairs = [(i, j) for i in range(8) for j in range(8) if i != j]
+    flows = np.random.default_rng(5).integers(1, 30, len(pairs))
+    flows[::3] = 0
+    listed = pd.DataFrame({"origin": [i for i, _ in pairs], "destination": [j for _, j in pairs], "flow": flows})
+
+    explicit = Gravity(deterrence_func_type=deterrence)
+    explicit.fit(listed, locations=locations)
+    implicit = Gravity(deterrence_func_type=deterrence)
+    implicit.fit(listed[listed["flow"] > 0], locations=locations)
+
+    assert implicit.fit_statistics()["n_observations"] == explicit.fit_statistics()["n_observations"] == len(pairs)
+    assert implicit.deterrence_func_args == pytest.approx(explicit.deterrence_func_args, rel=1e-8)
+    assert implicit.destination_exp == pytest.approx(explicit.destination_exp, rel=1e-8)
