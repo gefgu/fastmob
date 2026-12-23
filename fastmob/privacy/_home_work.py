@@ -1,7 +1,7 @@
 """The home-work attack: the attacker knows where a person lives and where they work.
 
-Home and work are what `home_location` and `work_location` detect, over places (H3 cells, or the location ids of a
-catalogue) instead of raw coordinates, so this attack does not run in the kernel of the others.
+Home and work follow the rules of `home_location` and `work_location`, over places (H3 cells, or the location ids of
+a catalogue) instead of raw coordinates, so this attack does not run in the kernel of the others.
 """
 
 from __future__ import annotations
@@ -13,19 +13,17 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob._core import h3_to_latlng_arrow, latlng_to_h3_numpy
+from fastmob.constants import NULL_I64
 from fastmob.core.base import unwrap_native
-from fastmob.measures.individual.home_location import home_location
-from fastmob.measures.individual.work_location import work_location
 from fastmob.utils._common import (
-    _arrow_series,
     _as_arrow,
+    _as_local_time,
     _detect_trajectory_columns,
     _factorize_arrow_values,
-    _hour_of_day,
-    _parsed_datetimes,
     _plain_ids,
     _require_column,
     _restore_ids,
+    _timestamp_arrow,
     _warn_user,
 )
 from fastmob.utils._user_ranges import _uid_arrow
@@ -40,97 +38,122 @@ if TYPE_CHECKING:
     from fastmob.core.base import BaseDataFrame
     from fastmob.core.locations_dataframe import Locations
 
-# The windows of `home_location` and `work_location`, passed to them so both sides of the fallback rule agree.
+# The default windows of `home_location` and `work_location`.
 _NIGHT = (22, 7)
 _WORK_HOURS = (8, 18)
 
 # The H3 index of a row without a place, as the kernels mark it.
 _NO_CELL = 2**64 - 1
 
-# Columns of the frame handed to the detection functions.
-_USER, _PLACE, _ZERO = "__user__", "__place__", "__zero__"
+_MS_PER_HOUR = 3_600_000
 
 
-def _most_visited_pairs(users: np.ndarray, places: np.ndarray, n_users: int) -> np.ndarray:
-    """Return each user's two most visited places; a user with one place has it twice.
+def _dense_codes(values: np.ndarray, *, sort: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Number the distinct values, by hashing: return each row's ``int64`` code and the value of each code.
 
-    Places with equal counts are taken in the order of their codes.
+    >>> codes, distinct = _dense_codes(np.array([7, 5, 7]))
+    >>> codes.tolist(), distinct.tolist()
+    ([0, 1, 0], [7, 5])
+    >>> _dense_codes(np.array([7, 5, 7]), sort=True)[1].tolist()
+    [5, 7]
+    """
+    codes, distinct = _factorize_arrow_values(pa.array(values), sort=sort)
+    return codes.to_numpy(zero_copy_only=False).astype(np.int64), distinct.to_numpy(zero_copy_only=False)
+
+
+def _largest_per_user(pair_users: np.ndarray, counts: np.ndarray, starts: np.ndarray) -> np.ndarray:
+    """Return the position of each user's largest count, the first one among equals.
+
+    One pass over the pairs, instead of sorting them for every tally.
+
+    Parameters
+    ----------
+    pair_users : numpy.ndarray
+        User code of each (user, place) pair, ascending.
+    counts : numpy.ndarray
+        Count of each pair.
+    starts : numpy.ndarray
+        First pair of each user.
+
+    Returns
+    -------
+    numpy.ndarray
+        One position per user.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> _largest_per_user(np.array([0, 0, 0, 1]), np.array([1, 3, 3, 0]), np.array([0, 3])).tolist()
+    [1, 3]
+    """
+    largest = np.flatnonzero(counts == np.maximum.reduceat(counts, starts)[pair_users])
+    return largest[np.searchsorted(largest, starts)]
+
+
+def _home_work_pairs(users: np.ndarray, places: np.ndarray, local_ms: np.ndarray | None, n_users: int) -> np.ndarray:
+    """Return the pair of places the attacker knows of each user.
+
+    1. Take the two most visited places; a user with one place has it twice.
+    2. With datetimes, replace them by the home and work that `home_location` and `work_location` would detect, for
+       the users who have records in both windows: the most visited place at night, and on weekdays in working hours.
+
+    Counting each (user, place) once and reusing it for the three tallies is several times faster than calling the
+    two detections on a frame of places.
 
     Parameters
     ----------
     users : numpy.ndarray
         ``int64`` user code of each visit, every code below ``n_users`` present.
     places : numpy.ndarray
-        ``int64`` place code of each visit.
+        ``int64`` place code of each visit; ties go to the smallest.
+    local_ms : numpy.ndarray or None
+        Local clock time of each visit in milliseconds, ``NULL_I64`` where there is none.
     n_users : int
         Number of users.
 
     Returns
     -------
     numpy.ndarray
-        ``(n_users, 2)`` place codes: the most visited, then the second.
+        ``(n_users, 2)`` place codes.
 
     Examples
     --------
     >>> import numpy as np
-    >>> _most_visited_pairs(np.array([0, 0, 0, 1]), np.array([5, 7, 7, 5]), 2).tolist()
-    [[7, 5], [5, 5]]
+    >>> hour = 3_600_000
+    >>> users, places = np.array([0, 0, 0]), np.array([1, 1, 2])
+    >>> _home_work_pairs(users, places, np.array([23 * hour, 12 * hour, 10 * hour]), 1).tolist()
+    [[1, 1]]
+    >>> _home_work_pairs(users, places, None, 1).tolist()
+    [[1, 2]]
     """
-    visited, counts = np.unique(np.stack([users, places], axis=1), axis=0, return_counts=True)
-    order = np.lexsort((visited[:, 1], -counts, visited[:, 0]))
-    visited = visited[order]
-    first = np.searchsorted(visited[:, 0], np.arange(n_users))
-    second = first + 1
-    second = np.where(
-        (second < len(visited)) & (visited[np.minimum(second, len(visited) - 1), 0] == visited[first, 0]), second, first
-    )
-    return np.stack([visited[first, 1], visited[second, 1]], axis=1)
+    # One integer per (user, place), numbered in ascending order: sorted by user, then place.
+    n_places = int(places.max()) + 1
+    codes, keys = _dense_codes(users * n_places + places, sort=True)
+    pair_users, pair_places = np.divmod(keys, n_places)
+    starts = np.searchsorted(pair_users, np.arange(n_users))
 
+    counts = np.bincount(codes)
+    first = _largest_per_user(pair_users, counts, starts)
+    counts[first] = 0
+    second = _largest_per_user(pair_users, counts, starts)
+    second = np.where(counts[second] > 0, second, first)
+    pairs = np.stack([pair_places[first], pair_places[second]], axis=1)
+    if local_ms is None:
+        return pairs
 
-def _detected_pairs(df: nw.DataFrame, datetime_col: str, pairs: np.ndarray) -> np.ndarray:
-    """Replace the pair of every user with night and working-hours records by their detected home and work.
-
-    Parameters
-    ----------
-    df : narwhals.DataFrame
-        Visits with a datetime, holding the user code, place code and a column of zeros.
-    datetime_col : str
-        Datetime column.
-    pairs : numpy.ndarray
-        ``(n_users, 2)`` fallback pairs, indexed by user code.
-
-    Returns
-    -------
-    numpy.ndarray
-        ``pairs``, updated.
-
-    Examples
-    --------
-    >>> pairs = _detected_pairs(visits, "datetime", pairs)  # doctest: +SKIP
-    """
-    hours = _hour_of_day(df, datetime_col).to_numpy()
-    users = df.get_column(_USER).to_numpy()
-    start_night, end_night = _NIGHT
-    nocturnal = users[(hours >= start_night) | (hours < end_night)]
-
-    visits = df.to_native()
-    columns = {"datetime_col": datetime_col, "lat_col": _PLACE, "lng_col": _ZERO, "uid_col": _USER}
-    home = nw.from_native(
-        home_location(visits, start_night=start_night, end_night=end_night, **columns), eager_only=True
-    )
-    work = nw.from_native(
-        work_location(visits, start_work=_WORK_HOURS[0], end_work=_WORK_HOURS[1], **columns), eager_only=True
-    )
-
-    homes, works = (np.full(len(pairs), -1, dtype=np.int64) for _ in range(2))
-    for found, table in ((homes, home), (works, work)):
-        # A table without rows has no dtype to speak of, hence the casts.
-        rows = table.get_column(_USER).to_numpy().astype(np.int64)
-        found[rows] = table.get_column(_PLACE).to_numpy().astype(np.int64)
-    homes[np.setdiff1d(np.arange(len(pairs)), nocturnal)] = -1  # `home_location` falls back by itself
-
-    detected = (homes >= 0) & (works >= 0)
-    pairs[detected] = np.stack([homes, works], axis=1)[detected]
+    timed = local_ms != NULL_I64
+    hours = local_ms // _MS_PER_HOUR % 24
+    weekday = (local_ms // (24 * _MS_PER_HOUR) + 3) % 7  # Monday is 0: 1970-01-01 was a Thursday
+    night = timed & ((hours >= _NIGHT[0]) | (hours < _NIGHT[1]))
+    working = timed & (weekday < 5) & (hours >= _WORK_HOURS[0]) & (hours < _WORK_HOURS[1])
+    detections = []
+    for window in (night, working):
+        counts = np.bincount(codes[window], minlength=len(keys))
+        top = _largest_per_user(pair_users, counts, starts)
+        detections.append(np.where(counts[top] > 0, pair_places[top], -1))
+    home, work = detections
+    detected = (home >= 0) & (work >= 0)
+    pairs[detected] = np.stack([home, work], axis=1)[detected]
     return pairs
 
 
@@ -152,8 +175,7 @@ def home_work_table(
     1. Resolves the columns and turns each row into a place: its H3 cell, or its location id in ``locations``.
        Rows without coordinates (or without a location id) are left out.
     2. With a datetime column, drops with a warning the null-datetime rows of users who have other datetimes.
-    3. Takes each user's two most visited places, then replaces them by the detected (home, work) pair for the
-       users who have both night and working-hours records.
+    3. Takes each user's pair of places (`_home_work_pairs`): home and work, or the two most visited ones.
     4. Counts, over all users, those with the same ordered pair.
 
     Parameters
@@ -207,10 +229,11 @@ def home_work_table(
         users = codes.to_numpy(zero_copy_only=False).astype(np.int64)
 
     keep = (cells != _NO_CELL) & np.isfinite(lats) & np.isfinite(lngs)
-    timed = np.zeros(len(df), dtype=bool)
+    local_ms = None
     if datetime_col is not None:
-        df = _parsed_datetimes(df, datetime_col)
-        timed = ~df.get_column(datetime_col).is_null().to_numpy()
+        local = _as_local_time(df, datetime_col)
+        local_ms = np.asarray(_timestamp_arrow(local, datetime_col, as_ms=True), dtype=np.int64)
+        timed = local_ms != NULL_I64
         user_is_timed = np.zeros(users.max(initial=-1) + 1, dtype=bool)
         user_is_timed[users[timed]] = True
         stray = keep & ~timed & user_is_timed[users]
@@ -220,8 +243,10 @@ def home_work_table(
 
     # Users are numbered again among those with a place; places by the latitude, then longitude, of their centre,
     # which is the order both detections and the fallback use to break ties.
-    present, users_kept = np.unique(users[keep], return_inverse=True)
-    unique_cells, places = np.unique(cells[keep], return_inverse=True)
+    has_place = np.bincount(users[keep]) > 0
+    present = np.flatnonzero(has_place)
+    users_kept = (np.cumsum(has_place) - 1)[users[keep]]
+    places, unique_cells = _dense_codes(cells[keep])
     centre_lats, centre_lngs = (
         _as_arrow(values).to_numpy(zero_copy_only=False)
         for values in h3_to_latlng_arrow(pa.array(unique_cells, type=pa.uint64()))
@@ -231,19 +256,12 @@ def home_work_table(
     rank[order] = np.arange(len(order))
     places = rank[places]
 
-    pairs = _most_visited_pairs(users_kept, places, len(present)) if len(present) else np.zeros((0, 2), np.int64)
-    detect = timed[keep]
-    if detect.any():
-        visits = df.filter(_arrow_series(df, "__keep__", pa.array(keep & timed))).select(datetime_col)
-        visits = visits.with_columns(
-            _arrow_series(visits, _USER, pa.array(users_kept[detect])),
-            _arrow_series(visits, _PLACE, pa.array(places[detect], type=pa.float64())),
-            _arrow_series(visits, _ZERO, pa.array(np.zeros(detect.sum()))),
-        )
-        pairs = _detected_pairs(visits, datetime_col, pairs)
-
-    _, same, sharing = np.unique(pairs, axis=0, return_inverse=True, return_counts=True)
-    risks = 1.0 / sharing[same.reshape(-1)] if len(pairs) else np.zeros(0)
+    pairs, risks = np.zeros((0, 2), np.int64), np.zeros(0)
+    if len(present):
+        known_ms = None if local_ms is None else local_ms[keep]
+        pairs = _home_work_pairs(users_kept, places, known_ms, len(present))
+        same, _ = _dense_codes(pairs[:, 0] * (int(places.max()) + 1) + pairs[:, 1])
+        risks = 1.0 / np.bincount(same)[same]
 
     # Positions in ``labels`` of the assessed users that have a place.
     targeted = _target_indices(df, uid_col, labels, targets).to_numpy(zero_copy_only=False).astype(np.int64)

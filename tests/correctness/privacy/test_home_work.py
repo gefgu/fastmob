@@ -7,12 +7,14 @@ of users with the same ordered pair.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
 from fastmob import privacy
 from fastmob.core import Locations
+from fastmob.measures.individual import home_location, work_location
 
 # Places far enough apart to fall in different H3 cells.
 A, B, C, D = 0.0, 1.0, 2.0, 3.0
@@ -152,3 +154,43 @@ def test_without_a_user_column_the_table_is_one_user():
     traj = _trajectory({"a": _visits(night=A, work=B)}).drop(columns="uid")
 
     assert _risks(privacy.home_work_risk(traj)) == {1: 1.0}
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_the_pairs_agree_with_home_location_and_work_location(seed):
+    """The attack counts places itself; on random visits it must find the homes and works those two detect."""
+    rng = np.random.default_rng(seed)
+    n = 300
+    # Every place has its own latitude, so ties go the same way by coordinates and by cell centre.
+    places = rng.integers(0, 6, n).astype(float)
+    # Hours over two weeks, so users have weekends, ties and sometimes no night or working-hours record.
+    traj = pd.DataFrame(
+        {
+            "uid": rng.integers(0, 40, n),
+            "datetime": pd.Timestamp("2024-01-01") + pd.to_timedelta(rng.integers(0, 24 * 14, n), unit="h"),
+            "lat": places,
+            "lng": places,
+        }
+    )
+    homes = home_location(traj).set_index("uid")
+    works = work_location(traj).set_index("uid")
+    hours = traj["datetime"].dt.hour
+    night_users = set(traj["uid"][(hours >= 22) | (hours < 7)])
+
+    expected = {}
+    for uid, rows in traj.groupby("uid"):
+        counts = rows.groupby(["lat", "lng"]).size().reset_index(name="n")
+        ranked = counts.sort_values(["n", "lat", "lng"], ascending=[False, True, True])
+        most = list(zip(ranked["lat"], ranked["lng"]))
+        pair = (most[0], most[1] if len(most) > 1 else most[0])
+        if uid in night_users and uid in works.index:
+            pair = (tuple(homes.loc[uid]), tuple(works.loc[uid]))
+        expected[uid] = tuple((round(lat), round(lng)) for lat, lng in pair)
+
+    table = privacy.home_work_risk(traj, force_instances=True)
+
+    result = {
+        uid: tuple((round(lat), round(lng)) for lat, lng in zip(rows["lat"], rows["lng"]))
+        for uid, rows in table.sort_values("instance_elem").groupby("uid")
+    }
+    assert result == expected
