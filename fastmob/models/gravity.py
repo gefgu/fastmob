@@ -759,8 +759,9 @@ class Gravity:
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Build the regression arrays.
 
-        1. Turn each usable observed pair into a design row (`_observed_row`).
-        2. With ``include_zeros``, append the pairs without flow (`_zero_rows`).
+        1. Keep the observed pairs that can be used (`_observed_pair`).
+        2. Measure them all at once and leave out those whose two places have the same coordinates.
+        3. With ``include_zeros``, append the pairs without flow (`_zero_rows`).
 
         Returns
         -------
@@ -776,40 +777,37 @@ class Gravity:
         ValueError
             If no observed pair is usable.
         """
-        rows: list[list[float]] = []
-        trips: list[float] = []
-        pairs: list[tuple[int, int]] = []
+        found: list[tuple[int, int]] = []
+        observed_flows: list[float] = []
         for flow in flows.iter_rows(named=True):
-            observed = self._observed_row(flow[origin_col], flow[destination_col])
-            if observed is None:
-                continue
-            pair, row = observed
-            rows.append(row)
-            trips.append(float(flow[flow_col]))
-            pairs.append(pair)
-        if not pairs:
+            pair = self._observed_pair(flow[origin_col], flow[destination_col])
+            if pair is not None:
+                found.append(pair)
+                observed_flows.append(flow[flow_col])
+        pairs = np.asarray(found, dtype=np.int64).reshape(-1, 2)
+        origin, destination = pairs.T
+        distance = haversine(*self.lats_lngs[origin].T, *self.lats_lngs[destination].T, unit="km")
+        usable = ~(distance <= 0)  # a missing coordinate is kept, as a NaN distance
+        pairs, distance = pairs[usable], distance[usable]
+        if not len(pairs):
             raise ValueError("flow_df has no usable origin-destination pair to fit")
 
-        design = np.asarray(rows, dtype=float)
-        response = np.asarray(trips, dtype=float)
-        origin = np.asarray([pair[0] for pair in pairs])
+        origin, destination = pairs.T
+        design = self._design_rows(origin, destination, distance)
+        response = np.asarray([float(flow) for flow, kept in zip(observed_flows, usable) if kept])
         if include_zeros:
-            extra, extra_origin = self._zero_rows(np.asarray(pairs))
+            extra, extra_origin = self._zero_rows(pairs)
             if len(extra):
                 design = np.vstack([design, extra])
                 response = np.concatenate([response, np.zeros(len(extra))])
                 origin = np.concatenate([origin, extra_origin])
         return design, response, origin
 
-    def _observed_row(
-        self,
-        id_origin: Hashable,
-        id_destination: Hashable,
-    ) -> tuple[tuple[int, int], list[float]] | None:
-        """Return the positions and design row of an observed pair, or None when it cannot be used.
+    def _observed_pair(self, id_origin: Hashable, id_destination: Hashable) -> tuple[int, int] | None:
+        """Return the positions of an observed pair, or None when it cannot be used.
 
-        A pair is left out when both ends are the same place, an id is not in the catalogue, a size it needs is not
-        positive, or the two places have the same coordinates.
+        A pair is left out when both ends are the same place, an id is not in the catalogue, or a size it needs is
+        not positive.
         """
         if id_origin == id_destination:
             return None
@@ -818,18 +816,19 @@ class Gravity:
             destination = self.tileid2index[id_destination]
         except KeyError:
             return None
-        weight_origin = self.origin_weights[origin]
-        weight_destination = self.weights[destination]
-        if weight_destination <= 0 or (self._gravity_type == "globally constrained" and weight_origin <= 0):
+        if self.weights[destination] <= 0:
             return None
-        distance = float(_core.haversine_km(*self.lats_lngs[origin], *self.lats_lngs[destination]))
-        if distance <= 0:
+        if self._gravity_type == "globally constrained" and self.origin_weights[origin] <= 0:
             return None
+        return origin, destination
+
+    def _design_rows(self, origin: np.ndarray, destination: np.ndarray, distance_km: np.ndarray) -> np.ndarray:
+        """One row of regressors per pair."""
+        columns = [np.log(self.weights[destination]), self._distance_term(distance_km)]
         if self._gravity_type == "globally constrained":
-            row = [1.0, np.log(weight_origin), np.log(weight_destination), self._distance_term(distance)]
-        else:  # the origin enters through its own level, see _concentrated_poisson
-            row = [np.log(weight_destination), self._distance_term(distance)]
-        return (origin, destination), row
+            columns = [np.ones(len(origin)), np.log(self.origin_weights[origin]), *columns]
+        # The singly constrained origin enters through its own level, see _concentrated_poisson.
+        return np.column_stack(columns)
 
     def _distance_term(self, distance_km: float | np.ndarray) -> float | np.ndarray:
         """The regressor whose coefficient is the deterrence argument (``-d`` or ``log d``)."""
@@ -893,16 +892,7 @@ class Gravity:
         distance = haversine(*self.lats_lngs[origin].T, *self.lats_lngs[destination].T, unit="km")
         keep = distance > 0
         origin, destination, distance = origin[keep], destination[keep], distance[keep]
-        distance_term = self._distance_term(distance)
-        destination_term = np.log(self.weights[destination])
-        if self._gravity_type == "globally constrained":
-            return (
-                np.column_stack(
-                    [np.ones(len(origin)), np.log(self.origin_weights[origin]), destination_term, distance_term]
-                ),
-                origin,
-            )
-        return np.column_stack([destination_term, distance_term]), origin
+        return self._design_rows(origin, destination, distance), origin
 
     def _store_fit(self, results: _PoissonResults | GLMResults, cov_type: str) -> None:
         """Keep the summary table and the fit statistics of the Poisson regression."""
