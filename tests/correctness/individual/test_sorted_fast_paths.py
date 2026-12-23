@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from importlib import import_module
 
 import numpy as np
 import pytest
@@ -277,3 +278,49 @@ def test_checked_kernels_agree_with_the_indexed_ones_on_long_users(name, disorde
             atol=1e-11,
             equal_nan=True,
         )
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_mean_square_displacement_reads_sorted_rows_in_place(monkeypatch, backend, unit):
+    """In place and through an index give the same value, in every time unit and with rows without a position."""
+    pd = pytest.importorskip("pandas")
+    module = import_module("fastmob.measures.collective.mean_square_displacement")
+    function = module.mean_square_displacement
+    taken = []
+    for kernel in ("mean_square_displacement_checked", "mean_square_displacement_indexed"):
+        original = getattr(module, kernel)
+
+        def spy(*args, _kernel=kernel, _original=original):
+            result = _original(*args)
+            if result is not None:
+                taken.append(_kernel)
+            return result
+
+        monkeypatch.setattr(module, kernel, spy)
+
+    rng = np.random.default_rng(5)
+    users = np.repeat(np.arange(30), 40)
+    # Gaps of up to 20 minutes around an epoch before 1970, on fractions of a second where the unit has them.
+    seconds = np.concatenate([np.sort(rng.uniform(-20_000, 20_000, 40)) for _ in range(30)])
+    frame = pd.DataFrame(
+        {
+            "uid": users,
+            "datetime": pd.Series(pd.to_datetime(seconds, unit="s")).astype(f"datetime64[{unit}]"),
+            "lat": np.where(rng.random(len(users)) < 0.1, np.nan, rng.normal(40.0, 1.0, len(users))),
+            "lng": rng.normal(116.0, 1.0, len(users)),
+        }
+    )
+    shuffled = frame.sample(frac=1.0, random_state=1)
+    if backend == "polars":
+        pl = pytest.importorskip("polars")
+        if unit == "s":
+            pytest.skip("Polars has no second datetimes")
+        frame, shuffled = pl.from_pandas(frame, nan_to_null=False), pl.from_pandas(shuffled, nan_to_null=False)
+
+    in_place = function(frame, hours=2)
+    indexed = function(shuffled, hours=2)
+
+    assert taken == ["mean_square_displacement_checked", "mean_square_displacement_indexed"]
+    assert in_place == pytest.approx(indexed, rel=1e-9)
+    assert in_place > 0

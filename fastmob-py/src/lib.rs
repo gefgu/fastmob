@@ -76,6 +76,7 @@ fn add_individual_measures(m: &Bound<'_, PyModule>) -> PyResult<()> {
             checked::total_distance_checked,
             checked::maximum_distance_checked,
             checked::radius_of_gyration_checked,
+            checked::mean_square_displacement_checked,
             jump_lengths::jump_lengths_km,
             jump_lengths::jump_lengths_presorted,
             jump_lengths::jump_lengths_indexed,

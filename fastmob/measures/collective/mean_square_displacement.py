@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 
-from fastmob._core import mean_square_displacement_indexed
+from fastmob._core import mean_square_displacement_checked, mean_square_displacement_indexed
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -13,7 +13,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _timestamp_arrow,
 )
-from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
+from fastmob.utils._user_ranges import _run_in_place_or_indexed, _uid_arrow
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -47,7 +47,9 @@ def mean_square_displacement(
     reference position (first recorded point) of individual :math:`i`, and
     :math:`r^{(i)}(t)` is their position at time offset :math:`t`.
 
-    1. Group the row numbers by user, in time order.
+    1. Group the rows by user, in time order. Rows already stored that way are read in place
+       (``mean_square_displacement_checked``); otherwise they are read through an index
+       (``mean_square_displacement_indexed``).
     2. In Rust, take each user's first position and their last one at most ``t`` after it, skipping rows without a
        time or a finite position.
     3. Average the squared haversine distance between the two over the users that have such rows.
@@ -127,16 +129,17 @@ def mean_square_displacement(
     if len(df) == 0:
         return 0.0
 
-    # The kernel reads milliseconds; the time ordering reads the timestamps themselves.
-    timestamps_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
     timestamps = _timestamp_arrow(df, datetime_col)
-    _, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamps)
-
-    return mean_square_displacement_indexed(
-        _as_arrow(df.get_column(lat_col)),
-        _as_arrow(df.get_column(lng_col)),
-        timestamps_ms,
-        indices,
-        ends,
-        delta_s,
+    _, value = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
+        timestamps,
+        lambda ends: mean_square_displacement_checked(lats, lngs, timestamps, ends, delta_s),
+        # This kernel reads milliseconds, which the one that reads in place derives from the timestamps itself.
+        lambda indices, ends: mean_square_displacement_indexed(
+            lats, lngs, _timestamp_arrow(df, datetime_col, as_ms=True), indices, ends, delta_s
+        ),
     )
+    return value

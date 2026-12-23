@@ -2,8 +2,10 @@
 //! returns `None` when they cannot, and the caller takes the `indexed` kernel.
 
 use arrow_array::Array;
+use arrow_schema::{DataType, TimeUnit};
 use fastmob_core::measures::individual::checked::{
-    jump_lengths_checked_impl, maximum_distance_checked_impl, radius_of_gyration_checked_impl,
+    jump_lengths_checked_impl, maximum_distance_checked_impl,
+    mean_square_displacement_checked_impl, radius_of_gyration_checked_impl,
     total_distance_checked_impl,
 };
 use numpy::{IntoPyArray, PyArray1};
@@ -14,7 +16,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use super::time_ordering::timestamp_values;
 use crate::adapters::trajectory::validate_coordinate_lengths;
 use crate::utils::{
-    ArrowIndexArrayExt, arrow_values, as_nullable_f64_array, extract_arrow_array,
+    ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_nullable_f64_array, extract_arrow_array,
     f64_results_into_arrow, u64_from_usize,
 };
 
@@ -119,4 +121,49 @@ pub fn radius_of_gyration_checked<'py>(
         radius_of_gyration_checked_impl,
     )?;
     Ok(radii.map(|(values, validity)| (f64_results_into_arrow(values), validity.into_pyarray(py))))
+}
+
+/// Mean square displacement (km²) `delta_s` seconds after each user's first record, or `None` if
+/// time goes backwards within a user. Rows with a null or non-finite coordinate are skipped.
+#[pyfunction]
+pub fn mean_square_displacement_checked(
+    py: Python<'_>,
+    latitudes: ArrowPyArray,
+    longitudes: ArrowPyArray,
+    timestamps: &Bound<'_, PyAny>,
+    ends: ArrowPyArray,
+    delta_s: f64,
+) -> PyResult<Option<f64>> {
+    let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
+    let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
+    validate_coordinate_lengths(latitudes.len(), longitudes.len())?;
+    let ends = ends.as_slice()?;
+    let timestamps = extract_arrow_array(timestamps, "timestamps")?;
+    let ticks_per_second = match timestamps.field().data_type() {
+        DataType::Timestamp(TimeUnit::Second, _) => 1,
+        DataType::Timestamp(TimeUnit::Millisecond, _) => 1_000,
+        DataType::Timestamp(TimeUnit::Microsecond, _) => 1_000_000,
+        DataType::Timestamp(TimeUnit::Nanosecond, _) => 1_000_000_000,
+        _ => {
+            return Err(PyValueError::new_err(
+                "expected timestamp Arrow array for timestamps",
+            ));
+        }
+    };
+    let timestamps = timestamp_values(timestamps, "timestamps")?;
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let lats = arrow_values(&latitudes);
+    let lngs = arrow_values(&longitudes);
+    py.detach(|| {
+        mean_square_displacement_checked_impl(
+            lats,
+            lngs,
+            timestamps.values(),
+            ticks_per_second,
+            &ends,
+            delta_s,
+            valid_rows.as_deref(),
+        )
+    })
+    .map_err(PyValueError::new_err)
 }
