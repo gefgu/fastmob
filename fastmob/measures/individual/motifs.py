@@ -385,6 +385,8 @@ def _assemble_motif_result(
     [{'uid': 7, 'date': datetime.date(1970, 1, 2), 'motif_id': -1}]
     """
     user_ids = pc.take(uid_labels, pa.array(_as_arrow(raw_users)))
+    # Narwhals has no name for some types, such as PyArrow's large binary; the ids taken above already have them.
+    user_column = nw.col(uid_col) if uid_dtype == nw.Unknown else nw.col(uid_col).cast(uid_dtype)
     return (
         nw.from_arrow(
             pa.table(
@@ -397,7 +399,7 @@ def _assemble_motif_result(
             backend=backend,
         )
         .with_columns(
-            nw.col(uid_col).cast(uid_dtype),
+            user_column,
             nw.col("__date_id").cast(nw.Int32).cast(nw.Date).alias("date"),
             nw.col("motif_id").cast(nw.Int64),
         )

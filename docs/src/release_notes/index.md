@@ -65,6 +65,9 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - The `baseline` cold start of `intermittance_and_degree_of_return` and `exploration_profiling` accepts Polars
   `Categorical` and `Enum` user ids.
 - UUID user ids of PyArrow tables work, and come back as UUIDs.
+- Decimal user ids work, as do the large and fixed-size binary ids that `daily_motifs` failed on.
+- Struct and list user ids work on Polars and PyArrow, and come back as they were given. They used to fail with an
+  Arrow error. On PyArrow, results sorted by such an id are sorted by its text, as pandas sorts them.
 - `location_time_risk` parses datetime strings.
 - Stays and a `Locations` catalogue can come from different dataframe libraries.
 - `load_dataset(..., drop_columns=True)` works for the trajectory datasets instead of raising `TypeError`.

@@ -550,12 +550,11 @@ def activity_transition_matrix(
     ...     }
     ... )
     >>> result = activity_transition_matrix(visits)
-    >>> print(result.set_index("activity").round(1).to_string())
-              HOME  SHOP  WORK
-    activity
-    HOME       0.0  25.0  25.0
-    SHOP      25.0   0.0   0.0
-    WORK      25.0   0.0   0.0
+    >>> print(result.set_index("activity").rename_axis(None).round(1).to_string())
+          HOME  SHOP  WORK
+    HOME   0.0  25.0  25.0
+    SHOP  25.0   0.0   0.0
+    WORK  25.0   0.0   0.0
     """
     nw_df = _from_native(visits)
 

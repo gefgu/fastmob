@@ -8,8 +8,8 @@ import narwhals as nw
 import numpy as np
 
 from fastmob._core import od_edge_counts_presorted
-from fastmob.core.base import BaseDataFrame
-from fastmob.utils._common import _as_arrow, _from_native, _prepare_trajectory, _to_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
+from fastmob.utils._common import _as_arrow, _from_native, _prepare_trajectory, _restore_ids, _to_native
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
 from ._h3 import latlng_to_h3
@@ -323,10 +323,10 @@ def trajectory_to_trips(
         presorted=presorted,
     )
     if len(df) == 0:
-        return _empty_trajectory_trips(df, uid_col)
+        return _empty_trajectory_trips(traj, df, uid_col)
     origins, destinations, source_idx, destination_idx = _pair_locations(df, uid_col, drop_self_loops)
     if origins.size == 0:
-        return _empty_trajectory_trips(df, uid_col)
+        return _empty_trajectory_trips(traj, df, uid_col)
 
     timestamps = df.get_column(datetime_col).to_numpy()
     columns = {
@@ -336,21 +336,31 @@ def trajectory_to_trips(
         "origin_location_id": origins,
         "destination_location_id": destinations,
     }
-    return _trips_frame(df, uid_col, columns, source_idx)
+    return _trips_frame(traj, df, uid_col, columns, source_idx)
 
 
-def _trips_frame(df: nw.DataFrame, uid_col: str | None, columns: dict[str, np.ndarray], rows: np.ndarray) -> Trips:
-    """Build `Trips` from ``columns``, led by the user of each trip's first point, ``df`` row ``rows``."""
+def _trips_frame(
+    traj: IntoDataFrame | BaseDataFrame,
+    df: nw.DataFrame,
+    uid_col: str | None,
+    columns: dict[str, np.ndarray],
+    rows: np.ndarray,
+) -> Trips:
+    """Build `Trips` from ``columns``, led by the user of each trip's first point, ``df`` row ``rows``.
+
+    ``traj`` is the input the user ids get their type from.
+    """
     from fastmob.core.trips_dataframe import Trips
 
     trips = nw.from_dict(columns, backend=df.implementation)
     if uid_col is not None:
         # Taken in the backend: converting a column of strings to Arrow and back costs more than the trips.
         trips = trips.with_columns(df.get_column(uid_col)[rows].alias(uid_col)).select(uid_col, *columns)
-    return Trips(trips.to_native(), uid_col=uid_col)
+    native = _restore_ids(trips.to_native(), _from_native(unwrap_native(traj)), uid_col)
+    return Trips(native, uid_col=uid_col)
 
 
-def _empty_trajectory_trips(df: nw.DataFrame, uid_col: str | None) -> Trips:
+def _empty_trajectory_trips(traj: IntoDataFrame | BaseDataFrame, df: nw.DataFrame, uid_col: str | None) -> Trips:
     """Return `Trips` with the columns of `trajectory_to_trips` and no row, in the backend of ``df``."""
     columns = {
         "trip_id": np.array([], dtype=np.int64),
@@ -359,7 +369,7 @@ def _empty_trajectory_trips(df: nw.DataFrame, uid_col: str | None) -> Trips:
         "origin_location_id": np.array([], dtype=np.uint64),
         "destination_location_id": np.array([], dtype=np.uint64),
     }
-    return _trips_frame(df, uid_col, columns, np.array([], dtype=np.int64))
+    return _trips_frame(traj, df, uid_col, columns, np.array([], dtype=np.int64))
 
 
 trajectory_to_od.__module__ = "fastmob.preprocessing"

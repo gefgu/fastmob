@@ -22,7 +22,10 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_dict,
     _from_native,
+    _hashable,
+    _nested_keys,
     _parsed_datetimes,
     _plain_ids,
     _restore_ids,
@@ -60,18 +63,27 @@ def _target_indices(
     uid_col: str | None,
     uid_values: pa.Array | pa.ChunkedArray | None,
     targets: list[Hashable] | IntoDataFrame | None,
+    source: nw.DataFrame,
 ) -> pa.Array:
-    """Turn the requested users into their positions in ``uid_values``; unknown ids are dropped."""
+    """Turn the requested users into their positions in ``uid_values``; unknown ids are dropped.
+
+    ``source`` is the input before `_plain_ids`: the requested ids are written the way that function wrote its ids.
+    """
     if uid_col is None:
         return pa.array([0] if len(df) else [], type=pa.uint64())
     if targets is None:
         target_uids = df.select(uid_col).unique().sort(uid_col).get_column(uid_col).to_list()
     elif isinstance(targets, list):
         target_uids = targets
+        if source.implementation is nw.Implementation.PYARROW:
+            kind = source.to_native().schema.field(uid_col).type
+            if pa.types.is_nested(kind):
+                target_uids = _nested_keys(pa.array(targets, kind)).to_pylist()
     else:
-        target_uids = _from_native(targets).get_column(uid_col).unique().sort().to_list()
-    positions = {value: index for index, value in enumerate(uid_values.to_pylist())}
-    return pa.array([positions[value] for value in target_uids if value in positions], type=pa.uint64())
+        target_uids = _plain_ids(_from_native(targets), uid_col).get_column(uid_col).unique().sort().to_list()
+    positions = {_hashable(value): index for index, value in enumerate(uid_values.to_pylist())}
+    found = [positions[key] for key in map(_hashable, target_uids) if key in positions]
+    return pa.array(found, type=pa.uint64())
 
 
 def _time_keys(df: nw.DataFrame, datetime_col: str, precision: str) -> pa.Array:
@@ -173,7 +185,7 @@ def _risk_table(
     """Build the one-row-per-user result (``force_instances=False``), sorted by user."""
     output_uid = uid_col or "uid"
     columns = {output_uid: _uids(uid_values, result.user_indices), "risk": result.risks}
-    return nw.from_dict(columns, backend=df.implementation).sort(output_uid).to_native()
+    return _from_dict(columns, df.implementation).sort(output_uid).to_native()
 
 
 def _instance_table(
@@ -206,7 +218,7 @@ def _instance_table(
             "prob": result.probs,
         }
     )
-    return nw.from_dict(columns, backend=df.implementation).sort([output_uid, "instance", "instance_elem"]).to_native()
+    return _from_dict(columns, df.implementation).sort([output_uid, "instance", "instance_elem"]).to_native()
 
 
 def assess_risk(
@@ -320,7 +332,7 @@ def assess_risk(
         _as_arrow(df.get_column(lat_col)),
         _as_arrow(df.get_column(lng_col)),
         ends,
-        _target_indices(df, uid_col, uid_values, targets),
+        _target_indices(df, uid_col, uid_values, targets, source),
         attack,
         knowledge_length,
         time_keys=time_keys,

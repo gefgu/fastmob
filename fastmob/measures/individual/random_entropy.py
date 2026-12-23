@@ -10,6 +10,7 @@ from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
+    _from_dict,
     _from_native,
     _narwhals_safe_value,
     _skip_missing_coordinates,
@@ -113,7 +114,7 @@ def random_entropy(
         columns[uid_col] = uid_values
 
     result = (
-        nw.from_dict(columns, backend=df.implementation)
+        _from_dict(columns, df.implementation)
         .filter(nw.col("__n_locations__") > 0)
         .with_columns(
             nw.when(nw.col("__n_locations__") <= 1)

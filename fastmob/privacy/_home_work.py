@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
@@ -20,6 +19,7 @@ from fastmob.utils._common import (
     _as_local_time,
     _detect_trajectory_columns,
     _factorize_arrow_values,
+    _from_dict,
     _from_native,
     _plain_ids,
     _require_column,
@@ -260,7 +260,7 @@ def home_work_table(
         risks = 1.0 / np.bincount(same)[same]
 
     # Positions in ``labels`` of the assessed users that have a place.
-    targeted = _target_indices(df, uid_col, labels, targets).to_numpy(zero_copy_only=False).astype(np.int64)
+    targeted = _target_indices(df, uid_col, labels, targets, source).to_numpy(zero_copy_only=False).astype(np.int64)
     targeted = targeted[np.isin(targeted, present)]
     ranks_of_targets = np.searchsorted(present, targeted)
     output_uid = uid_col or "uid"
@@ -280,5 +280,5 @@ def home_work_table(
     else:
         columns = {output_uid: _uids(labels, targeted), "risk": risks[ranks_of_targets]}
         sort_by = [output_uid]
-    table = nw.from_dict(columns, backend=df.implementation).sort(sort_by).to_native()
+    table = _from_dict(columns, df.implementation).sort(sort_by).to_native()
     return _restore_ids(table, source, uid_col)

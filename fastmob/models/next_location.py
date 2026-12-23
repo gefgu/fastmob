@@ -24,6 +24,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _factorize_arrow_values,
     _from_native,
+    _hashable,
     _pick_existing_column,
     _timestamp_arrow,
 )
@@ -238,7 +239,7 @@ class NextLocationPredictor:
             end_values = self._ends.to_pylist()
             starts = [0, *end_values[:-1]]
             cache = self._sequences_cache = {
-                uid: pc.take(self._codes, self._indices.slice(start, end - start)).to_pylist()
+                _hashable(uid): pc.take(self._codes, self._indices.slice(start, end - start)).to_pylist()
                 for uid, start, end in zip(self._uid_values, starts, end_values, strict=True)
             }
         return cache
@@ -399,10 +400,10 @@ class NextLocationPredictor:
         if n_holdout < 1:
             raise ValueError("n_holdout must be >= 1")
 
-        eligible = [uid for uid in self._uid_values if len(self._sequences[uid]) > n_holdout]
+        eligible = [uid for uid in self._uid_values if len(self._sequences[_hashable(uid)]) > n_holdout]
         if not eligible:
             return float("nan")
-        sequences = [self._sequences[uid] for uid in eligible]
+        sequences = [self._sequences[_hashable(uid)] for uid in eligible]
         hits = sum(self._count_hits(sequences, n_holdout - step, top_k) for step in range(n_holdout))
         return hits / (len(eligible) * n_holdout)
 

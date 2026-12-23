@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import narwhals as nw
 import numpy as np
+import pyarrow as pa
 from narwhals.typing import IntoDataFrame
 
 from fastmob._core import haversine_m_batch
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
+    _as_arrow,
     _detect_trajectory_columns,
     _from_native,
+    _grouping_array,
     _merge_signed_zeros,
     _plain_ids,
     _prepare_trajectory,
@@ -170,7 +173,15 @@ def jump_lengths_road(
 
     nodes = _snap_to_nodes(network, df, lat_col, lng_col, snap_max_distance_m)
 
-    uids = df.get_column(uid_col).to_numpy() if uid_col is not None else None
+    uids = None
+    if uid_col is not None:
+        column = _as_arrow(df.get_column(uid_col))
+        if pa.types.is_nested(column.type):
+            # NumPy would spread structs and lists over two dimensions. Their codes compare one per row, with a missing
+            # id made equal to another missing one, as it is among strings.
+            uids = _grouping_array(column).fill_null(len(column)).to_numpy(zero_copy_only=False)
+        else:
+            uids = df.get_column(uid_col).to_numpy()
     lats = df.get_column(lat_col).to_numpy().astype(np.float64)
     lngs = df.get_column(lng_col).to_numpy().astype(np.float64)
 
@@ -248,8 +259,8 @@ def radius_of_gyration_road(
     >>> from fastmob.measures.individual import radius_of_gyration_road
     >>> from fastmob.network import RoadNetwork
     >>> nodes = pa.table({"node_idx": [0, 1, 2], "lat": [0.0, 0.0, 0.0], "lng": [0.0, 0.001, 0.002]})
-    >>> edges = pa.table(
-    ...     {"from_node": [0, 1], "to_node": [1, 2], "weight_ds": [100, 100], "length_m": [500.0, 500.0]}
+    >>> edges = pa.table(  # two road segments, each in both directions
+    ...     {"from_node": [0, 1, 2, 1], "to_node": [1, 2, 1, 0], "weight_ds": [100] * 4, "length_m": [500.0] * 4}
     ... )
     >>> traj = pd.DataFrame({"uid": [1, 1], "lat": [0.0, 0.0], "lng": [0.0, 0.002]})
     >>> print(radius_of_gyration_road(traj, network=RoadNetwork.build(edges, nodes)).to_string(index=False))

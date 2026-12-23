@@ -16,6 +16,7 @@ from fastmob.utils._common import (
     _as_naive_microseconds,
     _detect_required_column,
     _drop_null_datetimes,
+    _grouping_array,
     _present_mask,
     _values_to_list,
     _with_datetime_column,
@@ -106,6 +107,8 @@ def fit_daily_location_lognormal(
         # The kernel skips null rows only, and would count a NaN id as one more user or location.
         keep = pc.and_(_present_mask(users), _present_mask(places))
         users, places, starts = (pc.filter(array, keep) for array in (users, places, starts))
+    # The kernel groups flat columns: struct and list ids are replaced by codes.
+    users, places = _grouping_array(users), _grouping_array(places)
     counts_raw, frequencies_raw = daily_unique_location_histogram_arrow(users, places, starts)
     counts = [float(value) for value in _values_to_list(counts_raw)]
     frequencies = [int(value) for value in _values_to_list(frequencies_raw)]

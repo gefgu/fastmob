@@ -19,6 +19,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _empty_like,
     _from_native,
+    _hashable,
     _parsed_datetimes,
     _plain_ids,
     _require_columns,
@@ -415,10 +416,11 @@ def cdr_to_trips_df(
         departure_dt = _ts_to_dt(departure_s)
         local_departure = _ts_to_dt(departure_s + offset_s)
         user_id = users[origin_idx]
-        trip_counts[user_id] = trip_counts.get(user_id, 0) + 1
+        user_key = _hashable(user_id)
+        trip_counts[user_key] = trip_counts.get(user_key, 0) + 1
 
         out["user_id"].append(user_id)
-        out["trip_number"].append(trip_counts[user_id])
+        out["trip_number"].append(trip_counts[user_key])
         out["origin_lat"].append(lats[origin_idx])
         out["origin_lon"].append(lons[origin_idx])
         out["origin_area"].append(areas[origin_idx])

@@ -32,6 +32,7 @@ from fastmob.utils._common import (
     _from_native,
     _in_backend_of,
     _plain_ids,
+    _restore_ids,
     _strip_time_zone,
     _timestamp_arrow,
 )
@@ -312,7 +313,8 @@ def _prepare_visitation_law_data(
         lng_col=lng_col,
         require_coordinates=True,
     )
-    df = _plain_ids(_strip_time_zone(_drop_null_datetimes(df, timestamp_col), timestamp_col), user_id_col)
+    source = _strip_time_zone(_drop_null_datetimes(df, timestamp_col), timestamp_col)
+    df = _plain_ids(source, user_id_col)
     df = df.with_columns(nw.col(lat_col, lng_col).cast(nw.Float64))  # the kernels read float64
     if locations is None:
         placed = _h3_centered_staypoints(df, lat_col=lat_col, lng_col=lng_col, h3_resolution=h3_resolution)
@@ -357,13 +359,14 @@ def _prepare_visitation_law_data(
         _as_arrow(merged.get_column("loc_lat")),
         _as_arrow(merged.get_column("loc_lng")),
     )
-    return (
+    table = (
         merged.with_columns(nw.new_series("r_km", r_km, backend=df.implementation))
         .with_columns((nw.col("r_km") * nw.col("f")).alias("rf"))
         .select([user_id_col, _USER_CODE_COL, *_DATA_COLUMNS])
         .sort([user_id_col, _H3_CELL_COL])
         .to_native()
     )
+    return _restore_ids(table, source, user_id_col)
 
 
 def _bin_visitation_law(

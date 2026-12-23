@@ -5,6 +5,8 @@ Every public call must give the same values for such ids as for plain strings, o
 
 from __future__ import annotations
 
+import dataclasses
+import sys
 import uuid
 import warnings
 from functools import cached_property, partial
@@ -15,10 +17,14 @@ import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-from fastmob import preprocessing
+from fastmob import preprocessing, privacy, social
 from fastmob.core import Staypoints, TrajDataFrame
+from fastmob.core.base import BaseDataFrame
 from fastmob.measures import individual
 from fastmob.measures.individual.mobility_profiling import COLD_START_STRATEGIES
+from fastmob.models import NextLocationPredictor
+from fastmob.network import RoadNetwork
+from fastmob.utils._common import _grouping_array, _nested_keys
 
 from tests.golden import snapshot
 
@@ -83,6 +89,26 @@ class _EnumFrames(_Frames):
         return _to_enum(df)
 
 
+def _map_tables(result: object, change) -> object:
+    """Return a result with ``change`` applied to every table and Arrow array it holds.
+
+    Looks inside tuples, lists, dicts, dataclasses and dataframe wrappers, which `_values` reads poorly or not at all.
+    """
+    if isinstance(result, (tuple, list)):
+        items = [_map_tables(item, change) for item in result]
+        return type(result)(*items) if hasattr(result, "_fields") else type(result)(items)
+    if isinstance(result, dict):
+        return {key: _map_tables(value, change) for key, value in result.items()}
+    if dataclasses.is_dataclass(result):
+        fields = {f.name: _map_tables(getattr(result, f.name), change) for f in dataclasses.fields(result)}
+        return dataclasses.replace(result, **fields)
+    if isinstance(result, BaseDataFrame):
+        return change(result.df)
+    if isinstance(result, pa.Array):
+        return change(pa.table({"ids": result})).column("ids")
+    return change(result) if isinstance(result, (pl.DataFrame, pa.Table)) else result
+
+
 def _values(result):
     """Column names and sorted rows of a result: the column types are expected to differ."""
 
@@ -101,7 +127,7 @@ def _values(result):
 def _call(fn, data):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return _values(fn(data))
+        return _values(_map_tables(fn(data), lambda table: table))
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -246,18 +272,18 @@ def test_cold_start_strategies_accept_categorical_ids(measure, strategy, backend
 
 
 class _UuidFrames(_Frames):
-    """The golden fixtures as PyArrow tables whose user ids are UUIDs, or with ``raw`` their 16 bytes."""
+    """The golden fixtures as PyArrow tables whose user ids are UUIDs, or their 16 bytes."""
 
-    def __init__(self, *, raw: bool):
+    def __init__(self, ids: str):
         super().__init__("pyarrow", categorical=False)
-        self.raw = raw
+        self.ids = ids
 
     def _frame(self, df):
         table = pa.Table.from_pandas(df, preserve_index=False)
         for column in {"uid", "user_id"} & set(table.column_names):
             values = [uuid.uuid5(uuid.NAMESPACE_OID, str(value)).bytes for value in table.column(column).to_pylist()]
-            ids = pa.array(values, pa.binary(16))
-            ids = ids if self.raw else pa.ExtensionArray.from_storage(pa.uuid(), ids)
+            ids = pa.array(values, pa.binary() if self.ids == "binary" else pa.binary(16))
+            ids = pa.ExtensionArray.from_storage(pa.uuid(), ids) if self.ids == "uuid" else ids
             table = table.set_column(table.column_names.index(column), column, ids)
         return table
 
@@ -267,30 +293,36 @@ def _hex_ids(result: object, ids_type: pa.DataType) -> object:
 
     Fails on an id column of the other type: a result has to give the ids back as it got them.
     """
-    if isinstance(result, (tuple, list)):
-        return type(result)(_hex_ids(item, ids_type) for item in result)
-    if not isinstance(result, pa.Table):
-        return result
-    for position, field in enumerate(result.schema):
+    return _map_tables(result, partial(_hex_table, ids_type=ids_type))
+
+
+def _hex_table(table: object, ids_type: pa.DataType) -> object:
+    if not isinstance(table, pa.Table):
+        return table
+    for position, field in enumerate(table.schema):
         if field.type == pa.uuid() or pa.types.is_fixed_size_binary(field.type) or pa.types.is_binary(field.type):
             # The bytes reference may come back as variable-length binary; a UUID result has to stay a UUID.
             assert ids_type != pa.uuid() or field.type == ids_type, field.name
-            values = result.column(position).combine_chunks()
+            values = table.column(position).combine_chunks()
             values = values.storage if field.type == pa.uuid() else values
             text = [None if value is None else value.hex() for value in values.to_pylist()]
-            result = result.set_column(position, field.name, pa.array(text, pa.string()))
-    return result
+            table = table.set_column(position, field.name, pa.array(text, pa.string()))
+    return table
 
 
 def _check_uuid_call(fn, dwell: bool) -> None:
-    """Compare ``fn`` on UUID ids with ``fn`` on the same ids as bytes, which every backend can group."""
-    raw, typed = _UuidFrames(raw=True), _UuidFrames(raw=False)
-    try:
-        expected = _call(lambda data: _hex_ids(fn(data), pa.binary(16)), raw.dwell if dwell else raw)
-    except Exception:  # noqa: BLE001 - what the bytes cannot do either is not about the UUID type
-        pytest.skip("fails with binary ids too")
+    """Compare ``fn`` on UUID ids, and on their 16 bytes, with ``fn`` on the same bytes as variable-length binary.
 
-    assert _call(lambda data: _hex_ids(fn(data), pa.uuid()), typed.dwell if dwell else typed) == expected
+    The three sort alike, and every call reads variable-length binary.
+    """
+    reference = _UuidFrames("binary")
+    expected = _call(lambda data: _hex_ids(fn(data), pa.binary()), reference.dwell if dwell else reference)
+
+    for kind, ids_type in (("fixed", pa.binary(16)), ("uuid", pa.uuid())):
+        typed = _UuidFrames(kind)
+        actual = _call(lambda data, kept=ids_type: _hex_ids(fn(data), kept), typed.dwell if dwell else typed)
+
+        assert _without_types(actual) == _without_types(expected), kind
 
 
 @pytest.mark.parametrize("name", snapshot._traj_calls())
@@ -308,6 +340,289 @@ def test_other_call_accepts_uuid_ids(name):
     [individual.jump_lengths, individual.radius_of_gyration, individual.home_location, preprocessing.stay_locations],
 )
 def test_output_uid_stays_a_uuid(call):
-    result = call(_UuidFrames(raw=False).dwell)
+    result = call(_UuidFrames("uuid").dwell)
 
     assert result.schema.field("uid").type == pa.uuid()
+
+
+NESTED = ["struct", "list"]
+
+
+class _NestedFrames(_Frames):
+    """The golden fixtures whose user ids are one-field structs or one-element lists."""
+
+    def __init__(self, backend: str, kind: str):
+        super().__init__(backend, categorical=False)
+        self.kind_of_id = kind
+
+    def _frame(self, df):
+        names = sorted({"uid", "user_id"} & set(df.columns))
+        table = pa.Table.from_pandas(df, preserve_index=False)
+        for name in names:
+            values = table.column(name).combine_chunks()
+            if self.kind_of_id == "struct":
+                ids = pa.StructArray.from_arrays([values], ["a"])
+            else:
+                ids = pa.ListArray.from_arrays(pa.array(range(len(values) + 1), pa.int32()), values)
+            table = table.set_column(table.column_names.index(name), name, ids)
+        return pl.from_arrow(table) if self.backend == "polars" else table
+
+
+def _unnested(result: object) -> object:
+    """Return a result with its struct and list id columns reduced to the value inside.
+
+    Fails on a user column that lost its type: a result has to give the ids back as it got them.
+    """
+    return _map_tables(result, _unnested_table)
+
+
+def _unnested_table(table: object) -> object:
+    if isinstance(table, pl.DataFrame):
+        for name, dtype in table.schema.items():
+            # An empty result has no id to give back.
+            assert name not in ("uid", "user_id") or dtype in (pl.Struct, pl.List) or table.is_empty(), (name, dtype)
+            if dtype == pl.Struct and [field.name for field in dtype.fields] == ["a"]:
+                table = table.with_columns(pl.col(name).struct.field("a").alias(name))
+            elif dtype == pl.List(pl.String):
+                table = table.with_columns(pl.col(name).list.first())
+        return table
+    for position, field in enumerate(table.schema):
+        nested = pa.types.is_struct(field.type) or pa.types.is_list(field.type) or pa.types.is_large_list(field.type)
+        assert field.name not in ("uid", "user_id") or nested or len(table) == 0, (field.name, field.type)
+        if not nested or len(table) == 0:
+            continue
+        values = table.column(position).to_pylist()
+        if pa.types.is_struct(field.type) and [child.name for child in field.type] == ["a"]:
+            values = [None if value is None else value["a"] for value in values]
+        elif pa.types.is_string(field.type.value_type) or pa.types.is_large_string(field.type.value_type):
+            values = [None if value is None else value[0] for value in values]
+        else:
+            continue
+        table = table.set_column(position, field.name, pa.array(values, pa.string()))
+    return table
+
+
+def _check_nested_call(fn, dwell: bool, backend: str, kind: str) -> None:
+    """Compare ``fn`` on struct or list ids with ``fn`` on the plain ids they hold."""
+    plain, nested = _Frames(backend, categorical=False), _NestedFrames(backend, kind)
+    expected = _call(fn, plain.dwell if dwell else plain)
+    actual = _call(lambda data: _unnested(fn(data)), nested.dwell if dwell else nested)
+
+    assert _without_types(actual) == _without_types(expected)
+
+
+def _without_types(result):
+    """`_values` output without column types: the string columns of the two sides differ in width."""
+    if isinstance(result, dict):
+        return {key: _without_types(value) for key, value in result.items() if key != "dtypes"}
+    if isinstance(result, list):
+        return [_without_types(value) for value in result]
+    return result
+
+
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+@pytest.mark.parametrize("name", snapshot._traj_calls())
+def test_trajectory_call_accepts_nested_ids(name, backend, kind):
+    _check_nested_call(snapshot._traj_calls()[name], True, backend, kind)
+
+
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+@pytest.mark.parametrize("name", CONTEXT_CALLS)
+def test_other_call_accepts_nested_ids(name, backend, kind):
+    _check_nested_call(CONTEXT_CALLS[name], False, backend, kind)
+
+
+@pytest.mark.parametrize("kind", NESTED)
+def test_nested_ids_stay_with_their_rows_when_earlier_users_are_dropped(kind):
+    """The first user has no usable row: the others have to keep their own ids, not move up by one."""
+    ids = [{"a": value} for value in "abc"] if kind == "struct" else [[value] for value in "abc"]
+    visits = pa.table(
+        {
+            "user_id": ids,
+            "venueId": [1, 2, 3],
+            "timestamp": pd.to_datetime([None, "2020-01-01 09:00", "2020-01-01 10:00"]),
+            "lat": [0.0, 1.0, 2.0],
+            "long": [0.0, 1.0, 2.0],
+        }
+    )
+
+    result = preprocessing.cdr_to_visitation_df(visits)
+
+    assert result.column("user_id").to_pylist() == ids[1:]
+
+
+@pytest.mark.parametrize("given", ["list", "frame"])
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_privacy_targets_can_be_nested_ids(backend, kind, given):
+    data = _NestedFrames(backend, kind).dwell
+    wanted = data["uid"].unique().to_list()[:2] if backend == "polars" else data.column("uid").to_pylist()[:1]
+    if given == "frame":
+        targets = data.filter(pl.col("uid").is_in(pl.Series(wanted))) if backend == "polars" else data.slice(0, 1)
+    else:
+        targets = wanted
+
+    result = _unnested(privacy.location_risk(data, knowledge_length=2, targets=targets))
+
+    expected = sorted({value["a"] if kind == "struct" else value[0] for value in wanted})
+    assert sorted(_values(result)["columns"]) == ["risk", "uid"]
+    assert sorted(row[_values(result)["columns"].index("uid")] for row in _values(result)["rows"]) == expected
+
+
+@pytest.mark.parametrize("uid", [[None, None], [{"a": None}, {"a": None}], [{"a": 1}, {"a": 1}], [[1], [1]]])
+def test_road_jumps_join_rows_of_the_same_nested_or_missing_user(uid):
+    nodes = pa.table({"node_idx": [0, 1], "lat": [0.0, 0.0], "lng": [0.0, 0.001]})
+    edges = pa.table({"from_node": [0], "to_node": [1], "weight_ds": [100], "length_m": [500.0]})
+    kind = pl.Struct({"a": pl.Int64}) if uid[0] is None else None
+    traj = pl.DataFrame(
+        {
+            "uid": pl.Series(uid, dtype=kind),
+            "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00"]),
+            "lat": [0.0, 0.0],
+            "lng": [0.0, 0.001],
+        }
+    )
+
+    jumps = individual.jump_lengths_road(traj, network=RoadNetwork.build(edges, nodes))
+
+    assert jumps.tolist() == [0.5]
+
+
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_next_location_predictor_accepts_nested_ids(backend, kind):
+    ids = [{"a": name} for name in "aaaabbbb"] if kind == "struct" else [[name] for name in "aaaabbbb"]
+    table = pa.table({"uid": ids, "location_id": [1, 2, 1, 2, 7, 8, 7, 8]})
+    plain = pa.table({"uid": list("aaaabbbb"), "location_id": table.column("location_id")})
+    frames = [pl.from_arrow(data) if backend == "polars" else data for data in (table, plain)]
+
+    fitted, expected = (NextLocationPredictor(order=1).fit(frame) for frame in frames)
+
+    assert fitted.evaluate() == expected.evaluate() == 1.0
+    assert _values(_unnested(fitted.predict_proba(top_k=2))) == _values(expected.predict_proba(top_k=2))
+
+
+@pytest.mark.parametrize("with_polars", [True, False])
+@pytest.mark.parametrize(
+    "ids",
+    [
+        [{"a": "b", "n": 2}, {"a": "a", "n": 9}, None, {"a": "a", "n": None}, {"a": "b", "n": 2}],
+        [["b"], ["a", "z"], None, [], ["b"]],
+        [[{"a": 1}], [{"a": 0}], None, [], [{"a": 1}]],
+    ],
+)
+def test_nested_ids_are_coded_with_and_without_polars(ids, with_polars, monkeypatch):
+    """Polars codes the ids when it is installed; the fallback without it has to tell the same users apart."""
+    if not with_polars:
+        monkeypatch.setitem(sys.modules, "polars", None)
+
+    codes = _grouping_array(pa.array(ids)).to_pylist()
+    keys = _nested_keys(pa.array(ids)).to_pylist()
+
+    for values in (codes, keys):
+        assert [value is None for value in values] == [value is None for value in ids]
+        assert values[0] == values[4]
+        assert len({values[0], values[1], values[3]}) == 3
+    assert _grouping_array(pa.array(ids).slice(0, 0)).to_pylist() == []
+    assert _nested_keys(pa.array(ids).slice(0, 0)).to_pylist() == []
+
+
+# Public functions taking user ids that the golden calls leave out.
+PRIVACY_CALLS = {
+    "home_work_risk": privacy.home_work_risk,
+    "home_work_risk_instances": partial(privacy.home_work_risk, force_instances=True),
+    **{
+        name: partial(getattr(privacy, name), knowledge_length=2)
+        for name in (
+            "location_frequency_risk",
+            "location_probability_risk",
+            "location_proportion_risk",
+            "location_time_risk",
+            "unique_location_risk",
+        )
+    },
+}
+SOCIAL_CALLS = {
+    name: lambda c, name=name: getattr(social, name)(c.global_locations[1], c.global_locations[0])
+    for name in (
+        "co_presence_graph_from_staypoints",
+        "temporal_graph_from_staypoints",
+        "validate_recast_from_staypoints",
+    )
+}
+
+
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+@pytest.mark.parametrize("name", PRIVACY_CALLS)
+def test_privacy_call_accepts_nested_ids(name, backend, kind):
+    _check_nested_call(PRIVACY_CALLS[name], True, backend, kind)
+
+
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+@pytest.mark.parametrize("name", SOCIAL_CALLS)
+def test_social_call_accepts_nested_ids(name, backend, kind):
+    _check_nested_call(SOCIAL_CALLS[name], False, backend, kind)
+
+
+@pytest.mark.parametrize("name", PRIVACY_CALLS)
+def test_privacy_call_accepts_uuid_ids(name):
+    _check_uuid_call(PRIVACY_CALLS[name], dwell=True)
+
+
+@pytest.mark.parametrize("name", SOCIAL_CALLS)
+def test_social_call_accepts_uuid_ids(name):
+    _check_uuid_call(SOCIAL_CALLS[name], dwell=False)
+
+
+class _NumberedFrames(_Frames):
+    """The golden fixtures whose user ids are numbers, held as ``int64`` or as decimals."""
+
+    def __init__(self, backend: str, type_: pa.DataType):
+        super().__init__(backend, categorical=False)
+        self.type = type_
+
+    def _frame(self, df):
+        table = pa.Table.from_pandas(df, preserve_index=False)
+        for name in {"uid", "user_id"} & set(table.column_names):
+            numbers = [int.from_bytes(value.encode(), "big") for value in table.column(name).to_pylist()]
+            table = table.set_column(table.column_names.index(name), name, pa.array(numbers).cast(self.type))
+        return pl.from_arrow(table) if self.backend == "polars" else table
+
+
+def _as_integers(table: object) -> object:
+    """Cast the decimal user column of a result to ``int64``, failing if it lost its type."""
+    if isinstance(table, pl.DataFrame):
+        for name in {"uid", "user_id"} & set(table.columns):
+            assert isinstance(table.schema[name], pl.Decimal) or table.is_empty(), (name, table.schema[name])
+        return table.with_columns(pl.col(pl.Decimal).cast(pl.Int64))
+    if not isinstance(table, pa.Table):
+        return table
+    for position, field in enumerate(table.schema):
+        assert field.name not in ("uid", "user_id") or pa.types.is_decimal(field.type) or len(table) == 0, field
+        if pa.types.is_decimal(field.type):
+            table = table.set_column(position, field.name, table.column(position).cast(pa.int64()))
+    return table
+
+
+ALL_CALLS = {
+    **{name: (call, True) for name, call in snapshot._traj_calls().items()},
+    **{name: (call, False) for name, call in CONTEXT_CALLS.items()},
+    **{name: (call, True) for name, call in PRIVACY_CALLS.items()},
+    **{name: (call, False) for name, call in SOCIAL_CALLS.items()},
+}
+
+
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+@pytest.mark.parametrize("name", ALL_CALLS)
+def test_call_accepts_decimal_ids(name, backend):
+    fn, dwell = ALL_CALLS[name]
+    plain, decimal = _NumberedFrames(backend, pa.int64()), _NumberedFrames(backend, pa.decimal128(20, 0))
+    expected = _call(fn, plain.dwell if dwell else plain)
+
+    actual = _call(lambda data: _map_tables(fn(data), _as_integers), decimal.dwell if dwell else decimal)
+
+    assert _without_types(actual) == _without_types(expected)

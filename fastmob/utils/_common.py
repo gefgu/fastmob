@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import warnings
-from collections.abc import Iterable, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
@@ -553,7 +553,12 @@ def _sort_keeping_ties(df: nw.DataFrame, columns: list[str]) -> nw.DataFrame:
     if df.implementation is nw.Implementation.PANDAS:
         return _from_native(df.to_native().sort_values(columns, kind="stable", na_position="first"))
     if df.implementation is nw.Implementation.PYARROW:
-        return df.sort(columns)
+        encoded = _encode_nested(df, *columns)
+        if encoded is df:
+            return df.sort(columns)
+        # PyArrow cannot sort structs or lists: find the order with their codes, then take the rows themselves.
+        order = encoded.with_row_index(ROW_ORDER_COL).sort([*columns, ROW_ORDER_COL]).get_column(ROW_ORDER_COL)
+        return _from_native(df.to_native().take(order.to_arrow()))
     return df.with_row_index(ROW_ORDER_COL).sort([*columns, ROW_ORDER_COL]).drop(ROW_ORDER_COL)
 
 
@@ -791,6 +796,8 @@ def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
        Polars and fastmob's kernels take them for one id.
     4. An extension column of a PyArrow table, such as a UUID one, becomes its storage array: PyArrow cannot group
        or join it. `_restore_ids` gives the type back.
+    5. A struct or list column of a PyArrow table, which PyArrow cannot sort, group or join, becomes the text of each
+       value (see `_nested_keys`), and sorts by that text, as pandas sorts them. `_restore_ids` gives the values back.
 
     Columns that are fine already are not touched.
 
@@ -821,7 +828,8 @@ def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
     df = df.with_columns(*objects) if objects else df
     if df.implementation is not nw.Implementation.PYARROW:
         return df
-    return _decode_categoricals(_merge_signed_zeros(_unwrap_extensions(df, *columns), *columns), *columns)
+    df = _encode_nested(_unwrap_extensions(df, *columns), *columns)
+    return _decode_categoricals(_merge_signed_zeros(df, *columns), *columns)
 
 
 def _unwrap_extensions(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
@@ -839,6 +847,60 @@ def _unwrap_extensions(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
         if isinstance(table.schema.field(column).type, pa.BaseExtensionType):
             table = table.set_column(table.column_names.index(column), column, _storage_array(table.column(column)))
     return df if table is df.to_native() else _from_native(table)
+
+
+def _nested_keys(values: pa.Array | pa.ChunkedArray) -> pa.Array:
+    """Write each struct or list as text, so that equal values give equal text; a null stays null.
+
+    The text of a value depends on that value only, so it names the same user after rows are filtered out.
+
+    1. Codes the rows with `_grouping_array`.
+    2. Writes the text of one row per code, so the cost in Python grows with the users and not with the rows.
+    3. Gives every row the text of its code.
+
+    >>> import pyarrow as pa
+    >>> _nested_keys(pa.array([["b"], None, ["a"]])).to_pylist()
+    ["['b']", None, "['a']"]
+    """
+    values = _storage_array(values)
+    if isinstance(values, pa.ChunkedArray):
+        values = values.combine_chunks()
+    codes = _grouping_array(values)
+    if isinstance(codes, pa.ChunkedArray):
+        codes = codes.combine_chunks()
+    present = codes.is_valid().to_numpy(zero_copy_only=False)
+    rows = np.flatnonzero(present)
+    _, first, inverse = np.unique(codes.drop_null().to_numpy(), return_index=True, return_inverse=True)
+    texts = [repr(value) for value in values.take(pa.array(rows[first], pa.int64())).to_pylist()]
+    of_row = np.zeros(len(values), dtype=np.int64)
+    of_row[rows] = inverse
+    return pa.array(texts, pa.large_string()).take(pa.array(of_row, mask=~present))
+
+
+def _encode_nested(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
+    """Replace each of the ``columns`` of a PyArrow table that holds structs or lists by its `_nested_keys`.
+
+    >>> import narwhals as nw, pyarrow as pa
+    >>> frame = nw.from_native(pa.table({"uid": [["b"], ["a"]]}), eager_only=True)
+    >>> _encode_nested(frame, "uid").to_native().column("uid").to_pylist()
+    ["['b']", "['a']"]
+    """
+    table = df.to_native()
+    for column in dict.fromkeys(columns):
+        if column in df.columns and pa.types.is_nested(_storage_array(table.column(column)).type):
+            table = table.set_column(table.column_names.index(column), column, _nested_keys(table.column(column)))
+    return df if table is df.to_native() else _from_native(table)
+
+
+def _decode_nested(keys: pa.ChunkedArray, values: pa.ChunkedArray) -> pa.Array:
+    """Return the struct or list of ``values`` that each of the ``keys`` of `_nested_keys` was written from.
+
+    >>> import pyarrow as pa
+    >>> _decode_nested(pa.chunked_array([["['b']", "['a']"]]), pa.chunked_array([[["a"], ["b"]]])).to_pylist()
+    [['b'], ['a']]
+    """
+    values = values.combine_chunks()
+    return values.take(pc.index_in(keys.combine_chunks(), value_set=_nested_keys(values)))
 
 
 def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | None) -> IntoDataFrame:
@@ -869,7 +931,11 @@ def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | No
             continue
         kind = source.to_native().schema.field(column).type
         position = result.column_names.index(column)
-        if isinstance(source.schema[column], (nw.Categorical, nw.Enum)):
+        out = result.schema.field(column).type
+        if pa.types.is_nested(kind) and (pa.types.is_string(out) or pa.types.is_large_string(out)):
+            values = _decode_nested(result.column(column), source.to_native().column(column))
+            result = result.set_column(position, column, values)
+        elif isinstance(source.schema[column], (nw.Categorical, nw.Enum)):
             result = result.set_column(position, column, result.column(column).combine_chunks().dictionary_encode())
         elif isinstance(kind, pa.BaseExtensionType) and result.schema.field(column).type != kind:
             storage = result.column(column).combine_chunks().cast(kind.storage_type)
@@ -923,6 +989,60 @@ def _storage_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedA
     if isinstance(values, pa.ChunkedArray):
         return pa.chunked_array([chunk.storage for chunk in values.chunks], values.type.storage_type)
     return values.storage
+
+
+def _grouping_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
+    """Return an array the kernels can group and sort that tells apart the same values as ``values``.
+
+    An extension array gives its storage (see `_storage_array`), and the kernels read the fixed-size binary storage of
+    a UUID as variable-length binary. They cannot read decimals, and neither they nor PyArrow can group structs or
+    lists: these give one integer code per row, so that equal values share a code, codes follow the values' order and
+    a null stays null. Polars computes the codes of structs and lists when it is installed; without it they are
+    computed in Python, about ten times slower.
+
+    >>> import pyarrow as pa
+    >>> codes = _grouping_array(pa.array([[2], [1], None, [2]])).to_pylist()
+    >>> codes[1] < codes[0] == codes[3], codes[2]
+    (True, None)
+    """
+    values = _storage_array(values)
+    if pa.types.is_fixed_size_binary(values.type):
+        return values.cast(pa.binary())
+    if pa.types.is_decimal(values.type):
+        ranks = pc.rank(values, sort_keys="ascending", null_placement="at_end", tiebreaker="dense")
+        return pc.if_else(values.is_valid(), ranks, None)
+    if not pa.types.is_nested(values.type):
+        return values
+    try:
+        import polars as pl
+    except ImportError:
+        return _nested_codes(values)
+    # Through a table: given the array itself, Polars corrupts a list of strings (see `_from_dict`).
+    ids = pl.from_arrow(pa.table({"ids": values})).get_column("ids")
+    return ids.rank("dense").cast(pl.UInt32).to_arrow()
+
+
+def _nested_codes(values: pa.Array | pa.ChunkedArray) -> pa.Array:
+    """`_grouping_array` of structs or lists without Polars.
+
+    >>> import pyarrow as pa
+    >>> _nested_codes(pa.array([[2], [1], None, [2]])).to_pylist()
+    [1, 0, None, 1]
+    """
+
+    def key(value):
+        # Every level says first whether it is missing, so that None compares with anything.
+        if value is None:
+            return (True,)
+        if isinstance(value, dict):
+            return (False, tuple(key(item) for item in value.values()))
+        if isinstance(value, (list, tuple)):
+            return (False, tuple(key(item) for item in value))
+        return (False, value)
+
+    keys = [None if value is None else key(value) for value in values.to_pylist()]
+    codes = {value: code for code, value in enumerate(sorted(set(keys) - {None}))}
+    return pa.array([None if value is None else codes[value] for value in keys], pa.uint32())
 
 
 def _decoded_arrow(values: ColumnLike) -> pa.Array:
@@ -1077,6 +1197,42 @@ def _to_native(values_dict: dict[str, ColumnLike], df: nw.DataFrame) -> IntoData
     return nw.from_arrow(pa.table(arrays), backend=df.implementation).to_native()
 
 
+def _from_dict(columns: Mapping[str, Any], backend: nw.Implementation) -> nw.DataFrame:
+    """`narwhals.from_dict` for columns that may hold ids which are structs or lists.
+
+    Polars builds a corrupted column from a PyArrow list-of-strings array given to its constructor or to
+    ``polars.from_arrow`` (seen with 1.39.3: reading it panics). Inside a table the same array converts correctly.
+
+    >>> import pyarrow as pa
+    >>> ids = pa.array([["a"]], pa.large_list(pa.large_string()))
+    >>> _from_dict({"uid": ids}, nw.Implementation.POLARS).get_column("uid").to_list()
+    [['a']]
+    """
+    if backend is nw.Implementation.POLARS:
+        import polars as pl
+
+        columns = {
+            name: pl.from_arrow(pa.table({name: values})).get_column(name)
+            if isinstance(values, (pa.Array, pa.ChunkedArray)) and pa.types.is_nested(values.type)
+            else values
+            for name, values in columns.items()
+        }
+    return nw.from_dict(columns, backend=backend)
+
+
+def _hashable(value: Any) -> Hashable:
+    """A dictionary key for a user id, which for a struct or list column is a dict or a list.
+
+    >>> _hashable({"a": [1, 2]}), _hashable("u1")
+    ((('a', (1, 2)),), 'u1')
+    """
+    if isinstance(value, dict):
+        return tuple((name, _hashable(item)) for name, item in value.items())
+    if isinstance(value, list):
+        return tuple(map(_hashable, value))
+    return value
+
+
 def _take_uid_values(uid_values: ColumnLike | None, user_indices: ColumnLike) -> pa.Array | pa.ChunkedArray | None:
     """Return the uid of each flat output row (``uid_values[user_indices]``), or None for a single user."""
     if uid_values is None:
@@ -1192,7 +1348,7 @@ def _factorize_arrow_values(values: ColumnLike, *, sort: bool, labels: bool = Tr
         values = values.combine_chunks()
     # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it keeps its
     # meaning (zero rows, or one missing group).
-    encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else _storage_array(values)
+    encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else _grouping_array(values)
     # The kernel reads string dictionaries; other categorical values are factorized decoded. Labels come from
     # ``values``, so they keep the dictionary or extension type.
     if pa.types.is_dictionary(values.type) and values.type.value_type not in (pa.string(), pa.large_string()):

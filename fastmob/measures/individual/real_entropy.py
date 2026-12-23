@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import narwhals as nw
 import pyarrow.compute as pc
 from narwhals.typing import IntoDataFrame
 
@@ -14,6 +13,7 @@ from fastmob.utils._common import (
     _column_attribute,
     _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_dict,
     _from_native,
     _pick_existing_column,
     _timestamp_arrow,
@@ -110,4 +110,4 @@ def real_entropy(
     if uid_col is not None:
         columns[uid_col] = uid_values
 
-    return nw.from_dict(columns, backend=df.implementation).to_native()
+    return _from_dict(columns, df.implementation).to_native()
