@@ -874,3 +874,26 @@ def test_preprocessing_in_place_matches_the_indexed_path(name):
 
     assert len(expected) > 0
     pd.testing.assert_frame_equal(result, expected)
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+@pytest.mark.parametrize("time_zone", [None, "America/Sao_Paulo"])
+def test_timestamps_in_milliseconds_round_down_and_keep_nulls(unit, time_zone):
+    """Ticks before 1970 round down to the millisecond, a null becomes the sentinel, a time zone keeps the instant."""
+    import narwhals as nw
+    import numpy as np
+    import polars as pl
+    import pyarrow as pa
+    from fastmob.utils._common import _timestamp_arrow
+
+    ticks = np.array([-1500, -1000, -1, 0, 1, 1500], dtype="int64")
+    per_second = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}[unit]
+    expected = [int(tick) * 1000 // per_second for tick in ticks] + [np.iinfo("int64").min]
+    values = pa.array([*ticks.tolist(), None], pa.timestamp(unit, time_zone))
+    frames = [pd.DataFrame({"t": values.to_pandas()}), pa.table({"t": values})]
+    if unit != "s":
+        frames.append(pl.DataFrame({"t": pl.from_arrow(values)}))
+
+    for frame in frames:
+        df = nw.from_native(frame, eager_only=True)
+        assert _timestamp_arrow(df, "t", as_ms=True).to_pylist() == expected

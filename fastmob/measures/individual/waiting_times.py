@@ -18,7 +18,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _grouped_arrow_values,
     _is_arrow_backed,
-    _timestamp_arrow,
+    _timestamps_and_ms,
 )
 from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
@@ -103,10 +103,9 @@ def waiting_times(
     )
     df = _drop_null_datetimes(df, datetime_col)
 
-    timestamps_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
-    uid_values, indices, ends = _build_user_ranges_auto(
-        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col)
-    )
+    timestamps, timestamps_ms = _timestamps_and_ms(df, datetime_col)
+    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), timestamps)
+    del timestamps
 
     if merge:
         if indices is None:

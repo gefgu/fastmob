@@ -26,6 +26,7 @@ from fastmob.utils._common import (
     _factorize_arrow_values,
     _parsed_datetimes,
     _timestamp_arrow,
+    _timestamps_and_ms,
     _uint32_series,
 )
 from fastmob.utils._local_time import _truncate_to_period
@@ -478,12 +479,7 @@ def _segment_dataframe(
     df = _drop_null_datetimes(df, datetime_col)
     lats_data = _as_arrow(df.get_column(lat_col))
     lngs_data = _as_arrow(df.get_column(lng_col))
-    timestamps = _timestamp_arrow(df, datetime_col)
-    if isinstance(timestamps, pa.TimestampArray) and timestamps.type.unit == "ms":
-        # Arrow timestamps store epoch ticks in an Int64 buffer.
-        times_ms = timestamps.view(pa.int64())
-    else:
-        times_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
+    timestamps, times_ms = _timestamps_and_ms(df, datetime_col)
 
     bucket_ids = None
     if bucket_col is not None:

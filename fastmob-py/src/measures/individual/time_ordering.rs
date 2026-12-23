@@ -23,7 +23,8 @@ use rustc_hash::FxHashSet;
 
 use crate::utils::{
     NULL_TIMESTAMP_SENTINEL_MS, arrow_values, as_nullable_f64_array, as_nullable_i64_array,
-    as_u32_array, as_u64_array, extract_arrow_array, u64_results_into_arrow,
+    as_u32_array, as_u64_array, extract_arrow_array, i64_results_into_arrow,
+    u64_results_into_arrow,
 };
 
 /// The `i64` values of a timestamp column of any unit, with nulls written as
@@ -327,4 +328,32 @@ pub fn time_ordered_user_indices(
         u64_results_into_arrow(indices),
         u64_results_into_arrow(ends),
     ))
+}
+
+/// Unix milliseconds from Arrow timestamp ticks, `per_ms` of them in a millisecond.
+///
+/// Rounds down, as the dataframe libraries do. A null becomes [`NULL_TIMESTAMP_SENTINEL_MS`].
+#[pyfunction]
+pub fn epoch_ms(py: Python<'_>, ticks: ArrowPyArray, per_ms: i64) -> PyResult<ArrowPyArray> {
+    let ticks = as_nullable_i64_array(ticks, "ticks")?;
+    fn divide<const PER_MS: i64>(ticks: &[i64]) -> Vec<i64> {
+        ticks.par_iter().map(|t| t.div_euclid(PER_MS)).collect()
+    }
+    let divide = match per_ms {
+        1 => divide::<1>,
+        1_000 => divide::<1_000>,
+        1_000_000 => divide::<1_000_000>,
+        _ => return Err(PyValueError::new_err("per_ms must be 1, 1000 or 1000000")),
+    };
+    Ok(i64_results_into_arrow(py.detach(|| {
+        let mut milliseconds = divide(ticks.values());
+        if let Some(nulls) = ticks.nulls() {
+            for (row, value) in milliseconds.iter_mut().enumerate() {
+                if nulls.is_null(row) {
+                    *value = NULL_TIMESTAMP_SENTINEL_MS;
+                }
+            }
+        }
+        milliseconds
+    })))
 }

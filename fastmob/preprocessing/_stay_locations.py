@@ -17,7 +17,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _restore_ids,
     _take_uid_values,
-    _timestamp_arrow,
+    _timestamps_and_ms,
     _timestamps_ms_to_datetime_ns,
     _to_native,
     _with_datetime_column,
@@ -98,13 +98,15 @@ def _detect_stays(
     """
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
+    timestamps, times_ms = _timestamps_and_ms(df, datetime_col)
     uid_values, indices, ends = _build_user_ranges_auto(
-        len(df), _uid_arrow(df, uid_col), _as_arrow(df.get_column(datetime_col)), coordinates=(lats, lngs)
+        len(df), _uid_arrow(df, uid_col), timestamps, coordinates=(lats, lngs)
     )
+    del timestamps
     stays = detect_stay_locations_batch_indexed(
         lats,
         lngs,
-        _timestamp_arrow(df, datetime_col, as_ms=True),
+        times_ms,
         indices,
         ends,
         spatial_radius_km,

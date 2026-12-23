@@ -1008,6 +1008,74 @@ def _all_unsigned_integer_arrow(*values: ColumnLike) -> bool:
     return all(pa.types.is_unsigned_integer(_as_arrow(value).type) for value in values)
 
 
+_TICKS_PER_MS = {"ms": 1, "us": 1_000, "ns": 1_000_000}
+
+
+def _epoch_ms(timestamps: pa.Array | pa.ChunkedArray) -> pa.Array | None:
+    """Return an Arrow timestamp array as ``Int64`` Unix milliseconds, as ``_timestamp_arrow`` does with ``as_ms``.
+
+    Dividing the ticks on the thread pool is several times faster than the backends' own conversion.
+
+    Parameters
+    ----------
+    timestamps : pyarrow.Array or pyarrow.ChunkedArray
+        A ``timestamp`` array.
+
+    Returns
+    -------
+    pyarrow.Array or None
+        None for what is not one array of millisecond, microsecond or nanosecond timestamps.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> _epoch_ms(pa.array([-1, 1500, None], pa.timestamp("us"))).to_pylist()
+    [-1, 1, -9223372036854775808]
+    """
+    if not (isinstance(timestamps, pa.Array) and pa.types.is_timestamp(timestamps.type)):
+        return None
+    per_ms = _TICKS_PER_MS.get(timestamps.type.unit)
+    if per_ms is None:
+        return None
+    ticks = timestamps.view(pa.int64())
+    if per_ms == 1 and ticks.null_count == 0:
+        return ticks
+    from fastmob._core import epoch_ms
+
+    return pa.array(epoch_ms(ticks, per_ms))
+
+
+def _timestamps_and_ms(df: nw.DataFrame, datetime_col: str) -> tuple[pa.Array | pa.ChunkedArray, pa.Array]:
+    """Return a datetime column both as Arrow timestamps and as ``Int64`` Unix milliseconds.
+
+    The column is exported from the dataframe once: for pandas that alone costs about 30 ms on 25M rows.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe holding the column.
+    datetime_col : str
+        Name of the datetime column.
+
+    Returns
+    -------
+    tuple of pyarrow arrays
+        The results of ``_timestamp_arrow`` without and with ``as_ms``.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"datetime": ["1970-01-01 00:00:01"]}), eager_only=True)
+    >>> _timestamps_and_ms(df, "datetime")[1].to_pylist()
+    [1000]
+    """
+    timestamps = _timestamp_arrow(df, datetime_col)
+    times_ms = _epoch_ms(timestamps)
+    if times_ms is None:
+        times_ms = _timestamp_arrow(df, datetime_col, as_ms=True)
+    return timestamps, times_ms
+
+
 def _timestamp_arrow(df: nw.DataFrame, datetime_col: str, *, as_ms: bool = False) -> pa.Array | pa.ChunkedArray:
     """Return a datetime column as an Arrow array, ready for a Rust kernel.
 
@@ -1045,6 +1113,10 @@ def _timestamp_arrow(df: nw.DataFrame, datetime_col: str, *, as_ms: bool = False
         df = _with_datetime_column(df, datetime_col)
     if not as_ms:
         return _as_arrow(df.get_column(datetime_col))
+    if df.schema[datetime_col].time_unit in _TICKS_PER_MS:
+        converted = _epoch_ms(_as_arrow(df.get_column(datetime_col)))
+        if converted is not None:
+            return converted
     milliseconds = nw.col(datetime_col).dt.timestamp("ms").fill_null(NULL_I64).cast(nw.Int64)
     return _as_arrow(df.select(milliseconds).get_column(datetime_col))
 

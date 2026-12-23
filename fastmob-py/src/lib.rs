@@ -71,6 +71,7 @@ fn add_individual_measures(m: &Bound<'_, PyModule>) -> PyResult<()> {
             time_ordering::validate_timestamps_within_ends,
             time_ordering::coordinates_all_finite,
             time_ordering::timestamps_ms_all_valid,
+            time_ordering::epoch_ms,
             time_ordering::value_run_boundaries,
             time_ordering::value_run_boundaries_checked,
             checked::jump_lengths_checked,
