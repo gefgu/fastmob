@@ -11,6 +11,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _hour_of_day,
+    _iso_weekday,
     _skip_missing_coordinates,
     _with_datetime_column,
 )
@@ -20,6 +21,7 @@ from ._shared import _to_user_frame
 from .home_location import _modal_coordinates_in_hours
 
 _HOUR_COL = "__hour__"
+_WEEKDAY_COL = "__fastmob_weekday"
 
 
 def work_location(
@@ -100,9 +102,11 @@ def work_location(
     df = _drop_null_datetimes(df, datetime_col)
     df = _skip_missing_coordinates(df, lat_col, lng_col)
     df = _with_datetime_column(df, datetime_col)
-    df = df.with_columns(_hour_of_day(df, datetime_col).alias(_HOUR_COL))
-    hours, weekday = nw.col(_HOUR_COL), nw.col(datetime_col).dt.weekday()
-    # Monday to Friday: Narwhals numbers Monday as 1.
+    df = df.with_columns(
+        _hour_of_day(df, datetime_col).alias(_HOUR_COL), _iso_weekday(df, datetime_col).alias(_WEEKDAY_COL)
+    )
+    hours, weekday = nw.col(_HOUR_COL), nw.col(_WEEKDAY_COL)
+    # Monday to Friday, with Monday as 1.
     work = df.filter((weekday <= 5) & (hours >= start_work) & (hours < end_work))
     if len(work) == 0:
         empty = {lat_col: _as_arrow([]), lng_col: _as_arrow([])}

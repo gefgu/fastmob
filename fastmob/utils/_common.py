@@ -1135,6 +1135,70 @@ def _timestamps_ms_to_datetime_ns(values: ColumnLike) -> np.ndarray:
     return (np.asarray(values, dtype="int64") * 1_000_000).astype("int64").view("datetime64[ns]")
 
 
+def _clock_field(
+    local: nw.DataFrame, datetime_col: str, period_ms: int, offset: int, cycle: int, name: str
+) -> nw.Series | None:
+    """Return where each local time falls in a repeating cycle, computed on the thread pool.
+
+    Parameters
+    ----------
+    local : narwhals.DataFrame
+        Dataframe whose datetime column has no time zone.
+    datetime_col : str
+        Name of the datetime column.
+    period_ms : int
+        Length of one step of the cycle, in milliseconds.
+    offset : int
+        Steps of the cycle already past at the start of 1970.
+    cycle : int
+        Steps in the cycle.
+    name : str
+        Name of the result.
+
+    Returns
+    -------
+    narwhals.Series or None
+        ``Float64`` steps from 0, null where the datetime is null; None when the column cannot be read as ticks.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"t": pd.to_datetime(["1969-12-31 23:00"])}), eager_only=True)
+    >>> _clock_field(df, "t", 3_600_000, 0, 24, "hour").to_list()
+    [23.0]
+    """
+    dtype = local.schema[datetime_col]
+    if not isinstance(dtype, nw.Datetime) or dtype.time_unit not in _TICKS_PER_MS:
+        return None
+    timestamps = _as_arrow(local.get_column(datetime_col))
+    if not (isinstance(timestamps, pa.Array) and pa.types.is_timestamp(timestamps.type)):
+        return None
+    from fastmob._core import clock_field
+
+    period = period_ms * _TICKS_PER_MS[timestamps.type.unit]
+    steps = pa.array(clock_field(timestamps.view(pa.int64()), period, offset, cycle))
+    if local.implementation.is_pandas_like():
+        steps = steps.to_numpy(zero_copy_only=False)
+    return nw.new_series(name, steps, nw.Float64, backend=local.implementation)
+
+
+def _iso_weekday(df: nw.DataFrame, datetime_col: str) -> nw.Series:
+    """Return the local weekday of each datetime, from Monday as 1.
+
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"t": ["1970-01-01", "1969-12-29"]}), eager_only=True)
+    >>> _iso_weekday(df, "t").to_list()
+    [4.0, 1.0]
+    """
+    local = _strip_time_zone(_with_datetime_column(df, datetime_col), datetime_col)
+    # 1970-01-01 was a Thursday, the fourth day of its week.
+    fast = _clock_field(local, datetime_col, 86_400_000, 3, 7, "__weekday__")
+    if fast is not None:
+        return local.select((fast + 1).alias("__weekday__")).get_column("__weekday__")
+    weekday = nw.col(datetime_col).dt.weekday().cast(nw.Float64)
+    return local.select(weekday.alias("__weekday__")).get_column("__weekday__")
+
+
 def _hour_of_day(df: nw.DataFrame, datetime_col: str) -> nw.Series:
     """Return the local clock hour (0-23) of each datetime, for time-of-day filters.
 
@@ -1165,6 +1229,9 @@ def _hour_of_day(df: nw.DataFrame, datetime_col: str) -> nw.Series:
     [23.0]
     """
     local = _strip_time_zone(_with_datetime_column(df, datetime_col), datetime_col)
+    fast = _clock_field(local, datetime_col, 3_600_000, 0, 24, "__hour__")
+    if fast is not None:
+        return fast
     hours = nw.col(datetime_col).dt.timestamp("ms") // 3_600_000
     # pandas has no modulo for its pyarrow-backed integers, where `%` is written out (1.5x slower elsewhere).
     arrow_backed = df.implementation.is_pandas_like() and hasattr(

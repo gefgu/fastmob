@@ -912,3 +912,23 @@ def test_preparing_ordered_pandas_rows_does_not_share_memory_with_the_input():
 
     pd.testing.assert_frame_equal(rows, before)
     assert result["uid"].tolist() == [1, 1, 2]
+
+
+@pytest.mark.parametrize("time_zone", [None, "Asia/Kathmandu"])
+def test_local_hours_and_weekdays_match_pandas(time_zone):
+    """Hours and weekdays follow the local clock, before 1970 too, on every backend."""
+    import narwhals as nw
+    import polars as pl
+    import pyarrow as pa
+    from fastmob.utils._common import _hour_of_day, _iso_weekday
+
+    times = pd.Series(pd.to_datetime([-400_000, -1, 0, 86_399, 90_061, 1_700_000_000], unit="s"))
+    if time_zone:
+        times = times.dt.tz_localize("UTC").dt.tz_convert(time_zone)
+    local = times.dt.tz_localize(None) if time_zone else times
+    frame = pd.DataFrame({"t": times})
+
+    for native in (frame, pl.from_pandas(frame), pa.Table.from_pandas(frame)):
+        df = nw.from_native(native, eager_only=True)
+        assert _hour_of_day(df, "t").to_list() == local.dt.hour.tolist()
+        assert _iso_weekday(df, "t").to_list() == (local.dt.weekday + 1).tolist()

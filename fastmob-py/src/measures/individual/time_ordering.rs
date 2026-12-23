@@ -4,7 +4,7 @@ use arrow_array::types::{
     UInt32Type, UInt64Type,
 };
 use arrow_array::{
-    Array, LargeStringArray, PrimitiveArray, StringArray, TimestampMicrosecondArray,
+    Array, Float64Array, LargeStringArray, PrimitiveArray, StringArray, TimestampMicrosecondArray,
     TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray,
 };
 use arrow_schema::{DataType, TimeUnit};
@@ -23,7 +23,7 @@ use rustc_hash::FxHashSet;
 
 use crate::utils::{
     NULL_TIMESTAMP_SENTINEL_MS, arrow_values, as_nullable_f64_array, as_nullable_i64_array,
-    as_u32_array, as_u64_array, extract_arrow_array, i64_results_into_arrow,
+    as_u32_array, as_u64_array, extract_arrow_array, i64_results_into_arrow, into_arrow,
     u64_results_into_arrow,
 };
 
@@ -356,4 +356,31 @@ pub fn epoch_ms(py: Python<'_>, ticks: ArrowPyArray, per_ms: i64) -> PyResult<Ar
         }
         milliseconds
     })))
+}
+
+/// Where each timestamp falls in a repeating cycle, such as the hour of the day: of the periods
+/// of `period` ticks counted from `offset` periods before 1970, modulo `cycle`. Nulls stay null.
+#[pyfunction]
+pub fn clock_field(
+    py: Python<'_>,
+    ticks: ArrowPyArray,
+    period: i64,
+    offset: i64,
+    cycle: i64,
+) -> PyResult<ArrowPyArray> {
+    if period <= 0 || cycle <= 0 {
+        return Err(PyValueError::new_err("period and cycle must be positive"));
+    }
+    let ticks = as_nullable_i64_array(ticks, "ticks")?;
+    let values: Vec<f64> = py.detach(|| {
+        ticks
+            .values()
+            .par_iter()
+            .map(|t| (t.div_euclid(period) + offset).rem_euclid(cycle) as f64)
+            .collect()
+    });
+    Ok(into_arrow(Float64Array::new(
+        values.into(),
+        ticks.nulls().cloned(),
+    )))
 }
