@@ -551,12 +551,15 @@ class Gravity:
         probability_values = np.asarray(probabilities, dtype=float)
         quantities = np.zeros_like(probability_values)
         outflow_values = np.asarray(tot_outflows, dtype=np.int64)
-        for origin in np.unique(origin_values):
-            mask = origin_values == origin
-            quantities[mask] = rng.multinomial(
-                int(outflow_values[origin]),
-                probability_values[mask] / probability_values[mask].sum(),
-            )
+        # The pairs of each origin, in row order, origins in increasing order.
+        order = np.argsort(origin_values, kind="stable")
+        unique, counts = np.unique(origin_values, return_counts=True)
+        start = 0
+        for origin, count in zip(unique.tolist(), counts.tolist()):
+            rows = order[start : start + count]
+            start += count
+            p = probability_values[rows]
+            quantities[rows] = rng.multinomial(int(outflow_values[origin]), p / p.sum())
         return quantities
 
     def fit(

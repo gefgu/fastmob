@@ -93,3 +93,19 @@ def test_fit_accepts_duck_typed_flow_wrapper_and_dataframe_with_df_column():
     native.fit(table, locations=locations)
     assert wrapped.deterrence_func_args == pytest.approx(expected.deterrence_func_args)
     assert native.deterrence_func_args == pytest.approx(expected.deterrence_func_args)
+
+
+def test_sampled_flows_draw_origin_by_origin_in_increasing_order_whatever_the_row_order():
+    rng = np.random.default_rng(1)
+    origins = rng.permutation(np.repeat(np.arange(6), 5))
+    probabilities = rng.random(len(origins))
+    outflows = np.array([10, 0, 200, 3000, 5, 70])
+    expected, draws = np.zeros(len(origins)), np.random.default_rng(7)
+    for origin in range(6):
+        rows = origins == origin
+        expected[rows] = draws.multinomial(outflows[origin], probabilities[rows] / probabilities[rows].sum())
+
+    sampled = Gravity._sample_flows(origins, probabilities, outflows, 7)
+
+    np.testing.assert_array_equal(sampled, expected)
+    assert Gravity._sample_flows(origins[:0], probabilities[:0], outflows, 7).shape == (0,)
