@@ -818,3 +818,59 @@ def test_unsorted_dictionary_ids(values):
 
     assert result.column("uid").to_pylist() == values.to_pylist()
     assert result.column("number_of_visits").to_pylist() == [2, 2]
+
+
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_fixed_size_lists_of_structs_name_one_user_each(backend):
+    """Polars ranks equal fixed-size lists of structs differently."""
+    kind = pa.list_(pa.struct([("q", pa.string())]), 2)
+    ids = pa.array([[{"q": name}, {"q": None}] for name in "aabbab"], kind)
+    data = _frame_of(pa.table({"uid": ids, "lat": [0.0] * 6, "lng": [0.0] * 6, "datetime": _hours(0)}), backend)
+
+    result = individual.number_of_visits(data)
+
+    assert _column_list(result, "number_of_visits") == [3, 3]
+
+
+def test_shape_clusters_of_segments_accept_fixed_size_list_ids():
+    ids = [[{"a": "a"}], [{"a": "b"}]]
+    traj = pl.DataFrame(
+        {
+            "uid": pl.Series([ids[0]] * 3 + [ids[1]] * 3, dtype=pl.Array(pl.Struct({"a": pl.String}), 1)),
+            "segment_id": [0, 0, 0, 1, 1, 1],
+            "lat": [0.0, 1.0, 2.0, 10.0, 11.0, 12.0],
+            "lng": [0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+            "datetime": pd.date_range("2020-01-01", periods=6, freq="h"),
+        }
+    )
+
+    result = cluster_trajectory_shapes_from_segments(traj, uid_col="uid", segment_col="segment_id", depth=2, epsilon=0.1)
+
+    assert result["uid"].to_list() == ids
+
+
+@pytest.mark.parametrize("with_polars", [True, False])
+def test_a_null_map_id_is_not_an_empty_map(with_polars, monkeypatch):
+    ids = pa.array([None, [], [("k", "a")], None, []], pa.map_(pa.string(), pa.string()))
+    if not with_polars:
+        monkeypatch.setitem(sys.modules, "polars", None)
+
+    codes = _grouping_array(ids).to_pylist()
+
+    assert codes[0] is None and codes[3] is None
+    assert codes[1] == codes[4] != codes[2]
+
+
+@pytest.mark.parametrize(
+    "kind", [pa.list_(pa.string(), 1), pa.list_(pa.string()), pa.map_(pa.string(), pa.string())], ids=str
+)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_compare_to_groups_by_any_nested_type(backend, kind):
+    values = [[("k", name)] if pa.types.is_map(kind) else [name] for name in "aabb"]
+    ids = pa.array(values, kind)
+    left = _frame_of(pa.table({"uid": ids, "minutes": [1.0, 2.0, 3.0, 4.0]}), backend)
+    right = _frame_of(pa.table({"uid": ids, "minutes": [2.0, 3.0, 3.0, 4.0]}), backend)
+
+    result = compare_to(left, right, "minutes", group_col="uid")
+
+    assert [value for _, value in result.groups] == [1.0, 0.0]

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import narwhals as nw
+import pyarrow as pa
 
 from fastmob.utils._common import (
     _arrow_series,
@@ -25,7 +26,6 @@ from fastmob.utils._common import (
 from .metrics import wasserstein_distance
 
 if TYPE_CHECKING:
-    import pyarrow as pa
     from narwhals.typing import IntoDataFrame
 
 
@@ -129,7 +129,11 @@ def compare_to(
         _detect_required_column(frame, group_col, [])
     # Structs and lists cannot be collected into a set or compared with a column: group by their text.
     originals: dict[str, Hashable] = {}
-    if isinstance(n1.schema[group_col], (nw.Struct, nw.List)):
+    dtype = n1.schema[group_col]
+    # A map has no Narwhals type of its own on PyArrow.
+    if isinstance(dtype, (nw.Struct, nw.List, nw.Array)) or (
+        dtype == nw.Unknown and pa.types.is_nested(_as_arrow(n1.get_column(group_col)).type)
+    ):
         n1, n2 = (_text_groups(frame, group_col, originals) for frame in (n1, n2))
     labels1 = set(n1.get_column(group_col).unique().to_list())
     labels2 = set(n2.get_column(group_col).unique().to_list())

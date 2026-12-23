@@ -182,7 +182,7 @@ def cluster_trajectory_shapes_from_segments(
     nw_df = _plain_ids(nw_df, *group_cols)
     # Polars compares a column with few list or struct values: match those users by code instead.
     match_col = uid_col
-    if uid_col and isinstance(nw_df.schema[uid_col], (nw.Struct, nw.List)):
+    if uid_col and isinstance(nw_df.schema[uid_col], (nw.Struct, nw.List, nw.Array)):
         match_col = "__uid_code__"
         codes = _grouping_array(_as_arrow(nw_df.get_column(uid_col)))
         nw_df = nw_df.with_columns(_arrow_series(nw_df, match_col, codes))

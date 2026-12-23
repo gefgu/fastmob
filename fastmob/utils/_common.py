@@ -14,7 +14,7 @@ import os
 import re
 import sys
 import warnings
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, overload
@@ -992,6 +992,24 @@ def _storage_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedA
     return values.storage
 
 
+def _holds(kind: pa.DataType, test: Callable[[pa.DataType], bool]) -> bool:
+    """Whether ``kind``, or a type nested in it, passes ``test``."""
+    return test(kind) or any(_holds(kind.field(index).type, test) for index in range(kind.num_fields))
+
+
+def _polars_miscodes(kind: pa.DataType) -> bool:
+    """Whether Polars codes values of ``kind`` wrongly.
+
+    Polars reads a null map as an empty one, and ranks equal fixed-size lists that hold structs differently.
+
+    >>> _polars_miscodes(pa.list_(pa.struct([("a", pa.int8())]), 2)), _polars_miscodes(pa.list_(pa.int8(), 2))
+    (True, False)
+    """
+    return _holds(kind, pa.types.is_map) or _holds(
+        kind, lambda part: pa.types.is_fixed_size_list(part) and _holds(part.value_type, pa.types.is_struct)
+    )
+
+
 def _grouping_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
     """Return an array the kernels can group and sort that tells apart the same values as ``values``.
 
@@ -1019,7 +1037,7 @@ def _grouping_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.Chunked
     except ImportError:
         return _nested_codes(values)
     # Before 1.17 Polars panics when it ranks lists, and 1.0 gives a null struct a code.
-    if tuple(int(part) for part in pl.__version__.split(".")[:2]) < (1, 17):
+    if tuple(int(part) for part in pl.__version__.split(".")[:2]) < (1, 17) or _polars_miscodes(values.type):
         return _nested_codes(values)
     # Through a table: given the array itself, Polars corrupts a list of strings (see `_from_dict`).
     ids = pl.from_arrow(pa.table({"ids": values})).get_column("ids")
