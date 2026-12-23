@@ -177,3 +177,89 @@ def test_bbox_from_points_reads_the_crs_of_the_points():
 
     assert box.crs.to_epsg() == 4326
     assert box.total_bounds[2] == pytest.approx(0.008983, abs=1e-6)
+
+
+def test_voronoi_rejects_polygons(bbox):
+    with pytest.raises(ValueError, match="Point geometries"):
+        tilers.tiler.create("voronoi", points=bbox)
+
+
+def test_a_registered_tiler_is_created_by_its_key():
+    registry = tilers.TessellationTilers()
+    registry.register_tiler("echo", lambda **kwargs: kwargs)
+
+    assert registry.get("echo", meters=5) == {"meters": 5}
+
+
+@pytest.mark.parametrize("key", ["squared", "h3_tessellation"])
+def test_area_tilers_reject_other_types(key):
+    with pytest.raises(ValueError, match="Accepted types"):
+        tilers.tiler.create(key, base_shape=[(0, 0), (1, 1)])
+
+
+def test_squared_tiler_rejects_lines():
+    lines = gpd.GeoDataFrame(geometry=[shapely_geometry.LineString([(0, 0), (1, 1)])], crs="EPSG:4326")
+
+    with pytest.raises(ValueError, match="points or polygons"):
+        tilers.tiler.create("squared", base_shape=lines)
+
+
+def _centres_inside(cells, west, south, east, north):
+    import h3
+
+    centres = [h3.cell_to_latlng(h3.int_to_str(int(cell))) for cell in cells["H3_INDEX"]]
+    return all(south <= lat <= north and west <= lng <= east for lat, lng in centres)
+
+
+def test_h3_tiler_covers_the_box_of_points():
+    points = gpd.GeoDataFrame(
+        geometry=[shapely_geometry.Point(0.0, 0.0), shapely_geometry.Point(0.05, 0.03)], crs="EPSG:4326"
+    )
+
+    cells = tilers.tiler.create("h3_tessellation", base_shape=points, meters=500)
+
+    assert len(cells) > 10
+    assert cells["H3_INDEX"].is_unique
+    assert cells["tile_id"].tolist() == [str(i) for i in range(len(cells))]
+    assert _centres_inside(cells, 0.0, 0.0, 0.05, 0.03)
+
+
+def test_h3_tiler_fills_every_part_of_a_multipolygon():
+    parts = [shapely_geometry.box(0.0, 0.0, 0.02, 0.02), shapely_geometry.box(1.0, 1.0, 1.02, 1.02)]
+    shape = gpd.GeoDataFrame(geometry=[shapely_geometry.MultiPolygon(parts)], crs="EPSG:4326")
+
+    cells = tilers.tiler.create("h3_tessellation", base_shape=shape, meters=500)
+
+    centroids = cells.geometry.to_crs("EPSG:3857").centroid.to_crs("EPSG:4326")
+    assert (centroids.x < 0.5).any() and (centroids.x > 0.5).any()
+    assert cells["H3_INDEX"].is_unique
+
+
+def test_h3_tiler_reads_a_shape_in_another_crs():
+    shape = gpd.GeoDataFrame(geometry=[shapely_geometry.box(0.0, 0.0, 0.02, 0.02)], crs="EPSG:4326")
+
+    projected = tilers.tiler.create("h3_tessellation", base_shape=shape.to_crs("EPSG:3857"), meters=500)
+
+    plain = tilers.tiler.create("h3_tessellation", base_shape=shape, meters=500)
+    assert sorted(projected["H3_INDEX"]) == sorted(plain["H3_INDEX"])
+
+
+def test_h3_tiler_takes_the_first_polygon_of_a_place(monkeypatch):
+    _nominatim(monkeypatch, _POINT, _SQUARE)
+
+    cells = tilers.tiler.create("h3_tessellation", base_shape="somewhere", meters=200)
+
+    assert len(cells) > 0
+    assert _centres_inside(cells, 0.0, 0.0, 0.01, 0.01)
+
+
+def test_h3_tiler_reports_a_place_nobody_knows(monkeypatch):
+    _nominatim(monkeypatch)
+
+    with pytest.raises(ValueError, match="No search result"):
+        tilers.tiler.create("h3_tessellation", base_shape="nowhere")
+
+
+def test_h3_kernel_only_fills_polygons():
+    with pytest.raises(TypeError, match="Polygon or MultiPolygon"):
+        tilers.H3TessellationTiler()._get_hexagons(shapely_geometry.Point(0, 0), 8)

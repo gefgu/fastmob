@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -11,9 +13,12 @@ from fastmob.social import (
     clustering_coefficients,
     co_presence_graph_from_staypoints,
     degree_preserving_random_graph,
+    distribution_summary,
     graph_from_edges,
+    random_persistence,
     recast_from_staypoints,
     rnd,
+    safe_wasserstein,
     t_rnd,
     temporal_graph_from_staypoints,
     topological_overlap,
@@ -161,3 +166,78 @@ def test_raw_contact_diagnostics_use_seeded_recast_graph_kernels():
     second = degree_preserving_random_graph(graph.degrees(), seed=13)
     assert first.edges == second.edges
     assert all(source < target for source, target in first.edges)
+
+
+def test_graph_without_edges_has_zero_degrees_and_no_persistence() -> None:
+    graph = graph_from_edges(3, [(1, 1), (0, 3), (-1, 2)])  # a self-loop and nodes outside 0..2
+
+    assert graph.edge_count == 0
+    assert graph.degrees().tolist() == [0, 0, 0]
+    assert random_persistence(graph, np.array([1, 1, 1]), time_steps=5, seed=0).tolist() == []
+
+
+def test_contact_network_degrees_and_days() -> None:
+    network = co_presence_graph_from_staypoints(_staypoints(), _locations())
+
+    # Only alice and bob are ever at the same place, on the one day of the data.
+    assert network.time_steps == 1
+    assert network.graph.degrees().tolist() == [1, 1, 0]
+
+
+@pytest.mark.parametrize(
+    ("degrees", "message"),
+    [
+        ([[1, 1]], "one-dimensional"),
+        (["1", "1"], "numeric"),
+        ([1.0, np.nan], "finite, non-negative integers"),
+        ([1, -1], "finite, non-negative integers"),
+        ([1.5, 1.0], "finite, non-negative integers"),
+        ([2, 1], "smaller than the node count"),
+    ],
+)
+def test_random_graph_rejects_impossible_degrees(degrees, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        degree_preserving_random_graph(np.array(degrees))
+
+
+def test_random_graph_joins_only_nodes_with_a_degree() -> None:
+    degrees = np.array([3, 3, 0, 3, 3, 0])
+
+    graphs = [degree_preserving_random_graph(degrees, seed=seed) for seed in range(200)]
+
+    assert all(set(graph.degrees()[[2, 5]].tolist()) == {0} for graph in graphs)
+    # Chung-Lu: each of the 6 pairs of nodes with degree 3 is joined with probability 3 * 3 / 12.
+    assert np.mean([graph.edge_count for graph in graphs]) == pytest.approx(6 * 0.75, abs=0.25)
+    assert degree_preserving_random_graph(degrees, seed=7).edges == graphs[7].edges
+
+
+def test_random_persistence_is_the_share_of_days_drawn() -> None:
+    graph = graph_from_edges(3, [(0, 1), (1, 2)])
+
+    # Probabilities 4*4/10 (capped at 1) and 4*2/10.
+    values = random_persistence(graph, np.array([4, 4, 2]), time_steps=10_000, seed=3)
+
+    assert values[0] == 1.0
+    assert values[1] == pytest.approx(0.8, abs=0.02)
+    assert random_persistence(graph, np.array([4, 4, 2]), time_steps=0, seed=3).tolist() == []
+
+
+def test_distribution_summary_statistics() -> None:
+    summary = distribution_summary(np.array([4.0, np.inf, 1.0, 2.0, 3.0]))
+
+    assert summary == pytest.approx(
+        {"count": 4, "mean": 2.5, "median": 2.5, "std": math.sqrt(1.25), "p10": 1.3, "p90": 3.7}
+    )
+    assert distribution_summary(np.array([np.nan])) == {
+        "count": 0,
+        "mean": None,
+        "median": None,
+        "std": None,
+        "p10": None,
+        "p90": None,
+    }
+
+
+def test_safe_wasserstein_is_none_without_data() -> None:
+    assert safe_wasserstein(np.array([0.0, 2.0]), np.array([3.0, 5.0])) == pytest.approx(3.0)
+    assert safe_wasserstein(np.array([]), np.array([1.0])) is None

@@ -378,7 +378,7 @@ class H3TessellationTiler(TessellationTiler):
         Returns
         -------
         geopandas.GeoDataFrame
-            ``geometry``, ``H3_INDEX`` and ``tile_id_col``.
+            ``geometry``, ``H3_INDEX`` (the cells as integers) and ``tile_id_col``.
 
         Raises
         ------
@@ -474,7 +474,7 @@ class H3TessellationTiler(TessellationTiler):
             stacklevel=2,
         )
 
-    def _handle_polyfill(self, base_shape: geopandas.GeoSeries, resolution: int) -> list[str]:
+    def _handle_polyfill(self, base_shape: geopandas.GeoSeries, resolution: int) -> list[int]:
         """Return the cells of a (multi)polygon, each once."""
         geometry, _ops = utils._require_shapely()
         geom = base_shape.geometry.iloc[0] if hasattr(base_shape, "geometry") else base_shape
@@ -485,7 +485,7 @@ class H3TessellationTiler(TessellationTiler):
             return list(dict.fromkeys(hexagons))
         return list(self._get_hexagons(geom, resolution))
 
-    def _get_hexagons(self, x: shapely.Polygon | shapely.MultiPolygon, resolution: int) -> list[str]:
+    def _get_hexagons(self, x: shapely.Polygon | shapely.MultiPolygon, resolution: int) -> list[int]:
         """Ask the Rust kernel for the cells whose centre lies inside ``x``."""
         from fastmob._core import h3_polygons_to_cells
 
@@ -500,7 +500,7 @@ class H3TessellationTiler(TessellationTiler):
             raise TypeError(f"H3 tessellation requires a Polygon or MultiPolygon, got {geometry_type}")
         return h3_polygons_to_cells(polygons, resolution)
 
-    def _create_hexagon_polygons(self, hexagon_ids: list[str]) -> geopandas.GeoDataFrame:
+    def _create_hexagon_polygons(self, hexagon_ids: list[int]) -> geopandas.GeoDataFrame:
         """Return the boundary polygon and ``H3_INDEX`` of each cell, in EPSG:4326."""
         gpd = utils._require_geopandas()
         geometry, _ops = utils._require_shapely()
