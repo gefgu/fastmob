@@ -30,6 +30,25 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - `join_with_pois` and `join_with_pois_by_category` give a point without coordinates a null POI and distance.
 - `mean_area_volume` and `build_stvd` leave out visits without an area.
 - `predict_transport_mode` gives a tripleg without a speed a null `mode`.
+- `cdr_to_visitation_df` and `cdr_to_trips_df` skip rows without a coordinate, with a warning.
+- `latlng_to_h3` gives such a row a null cell on pandas too, not `2**64 - 1`. A pandas column of H3 cells that
+  holds a null, from it or from `generate_global_locations`, has the nullable `UInt64` type: the float column it
+  used to become rounded every cell to another one.
+- `snap_locations_to_graph` gives a point without coordinates node `-1` on every backend.
+- A stay without an end is dropped, with a warning, when `intermittance_and_degree_of_return` expands stays, and
+  `create_activity_flag` flags a stay without a start or an end as null on every backend.
+
+**Time zones**
+
+- Time-zone-aware pandas datetimes are read in every zone, including those such as `America/New_York`.
+- Elapsed times, gaps and the order of rows are computed on instants, so a daylight saving change no longer alters
+  them; days and hours are still those of the local clock.
+
+**Column types**
+
+- On Polars and PyArrow, the columns added by `join_with_events`, `join_with_pois` and
+  `join_with_pois_by_category` have the type of the POI or event column, even when nothing matches.
+- `compute_profiles` and `generate_triplegs` accept Polars `Enum` ids.
 
 **Different results**
 
