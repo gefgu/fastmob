@@ -3,14 +3,14 @@ from __future__ import annotations
 import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
-from fastmob._core import uncorrelated_entropy_indexed
+from fastmob._core import uncorrelated_entropy_indexed, uncorrelated_entropy_presorted
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _skip_missing_coordinates,
 )
-from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
+from fastmob.utils._user_ranges import _run_in_place_or_indexed, _uid_arrow
 
 from ._shared import _to_user_frame
 
@@ -36,11 +36,12 @@ def uncorrelated_entropy(
     where \\(p_i\\) is the fraction of visits to location \\(i\\) out of the
     user's total visits.  A location is a unique exact ``(lat, lng)`` pair.
 
-    1. Resolves the column names, casts the coordinates to ``Float64`` and indexes the rows by
+    1. Resolves the column names, casts the coordinates to ``Float64`` and groups the rows by
        user. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
-    2. In Rust (``uncorrelated_entropy_indexed``), counts the visits to each location, skipping
-       rows without a valid coordinate, and takes the entropy of their shares. A user with one
-       location, or none, gets 0.
+    2. In Rust, counts the visits to each location, skipping rows without a valid coordinate,
+       and takes the entropy of their shares. Rows already grouped are read in place
+       (``uncorrelated_entropy_presorted``), others through an index
+       (``uncorrelated_entropy_indexed``). A user with one location, or none, gets 0.
 
     Parameters
     ----------
@@ -102,9 +103,16 @@ def uncorrelated_entropy(
     )
     df = _skip_missing_coordinates(df, lat_col, lng_col)
 
-    uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col))
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
-    entropies = _as_arrow(uncorrelated_entropy_indexed(lats, lngs, indices, ends, normalize))
+    # Order-independent, and both kernels skip invalid points, so grouping is all the in-place one asks for.
+    uid_values, entropies = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
+        None,
+        lambda ends: uncorrelated_entropy_presorted(lats, lngs, ends, normalize),
+        lambda indices, ends: uncorrelated_entropy_indexed(lats, lngs, indices, ends, normalize),
+    )
+    entropies = _as_arrow(entropies)
 
     return _to_user_frame(df, uid_col, uid_values, {"uncorrelated_entropy": entropies})

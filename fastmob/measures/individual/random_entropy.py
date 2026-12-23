@@ -5,7 +5,7 @@ import math
 import narwhals as nw
 from narwhals.typing import IntoDataFrame
 
-from fastmob._core import number_of_locations_indexed
+from fastmob._core import number_of_locations_indexed, number_of_locations_presorted
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -13,7 +13,7 @@ from fastmob.utils._common import (
     _narwhals_safe_value,
     _skip_missing_coordinates,
 )
-from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 
 def random_entropy(
@@ -34,9 +34,11 @@ def random_entropy(
     This is the maximum possible entropy for a user who visits \\(n\\)
     distinct places, assuming all locations are equally likely.
 
-    1. Resolves the column names, casts the coordinates to ``Float64`` and indexes the rows by
+    1. Resolves the column names, casts the coordinates to ``Float64`` and groups the rows by
        user. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
-    2. Counts each user's distinct locations in Rust (``number_of_locations_indexed``).
+    2. Counts each user's distinct locations in Rust, reading rows already grouped in place
+       (``number_of_locations_presorted``) and others through an index
+       (``number_of_locations_indexed``).
     3. Drops users without a valid coordinate and takes ``log2`` of the count.
 
     Parameters
@@ -95,13 +97,13 @@ def random_entropy(
     )
     df = _skip_missing_coordinates(df, lat_col, lng_col)
 
-    uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col))
-    counts = number_of_locations_indexed(
-        _as_arrow(df.get_column(lat_col)),
-        _as_arrow(df.get_column(lng_col)),
-        indices,
-        ends,
-    )
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
+    if indices is None:
+        counts = number_of_locations_presorted(lats, lngs, ends)
+    else:
+        counts = number_of_locations_indexed(lats, lngs, indices, ends)
 
     columns = {"__n_locations__": _narwhals_safe_value(_as_arrow(counts))}
     if uid_col is not None:

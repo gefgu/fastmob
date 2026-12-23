@@ -324,3 +324,37 @@ def test_mean_square_displacement_reads_sorted_rows_in_place(monkeypatch, backen
     assert taken == ["mean_square_displacement_checked", "mean_square_displacement_indexed"]
     assert in_place == pytest.approx(indexed, rel=1e-9)
     assert in_place > 0
+
+
+@pytest.mark.parametrize("name", ["random_entropy", "uncorrelated_entropy"])
+def test_entropies_read_grouped_rows_in_place(monkeypatch, name):
+    """In place and through an index give the same value, with repeated places and rows without a position."""
+    pd = pytest.importorskip("pandas")
+    module = import_module(f"fastmob.measures.individual.{name}")
+    prefix = "number_of_locations" if name == "random_entropy" else name
+    taken = []
+    for kernel in (f"{prefix}_presorted", f"{prefix}_indexed"):
+        original = getattr(module, kernel)
+
+        def spy(*args, _kernel=kernel, _original=original):
+            taken.append(_kernel)
+            return _original(*args)
+
+        monkeypatch.setattr(module, kernel, spy)
+
+    rng = np.random.default_rng(7)
+    frame = pd.DataFrame(
+        {
+            "uid": np.repeat(["a", "b", "c"], [1, 50, 400]),
+            "datetime": pd.Timestamp("2020-01-01") + pd.to_timedelta(np.arange(451), unit="s"),
+            "lat": rng.integers(0, 4, 451).astype(float),
+            "lng": rng.integers(0, 3, 451).astype(float),
+        }
+    )
+    metric = getattr(module, name)
+
+    grouped = metric(frame)
+    interleaved = metric(frame.iloc[np.argsort(frame.groupby("uid").cumcount().to_numpy(), kind="stable")])
+
+    assert taken == [f"{prefix}_presorted", f"{prefix}_indexed"]
+    _assert_frames_equivalent(grouped, interleaved)

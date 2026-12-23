@@ -61,6 +61,7 @@ fn add_individual_measures(m: &Bound<'_, PyModule>) -> PyResult<()> {
             entropy::real_entropy_users,
             entropy::trajectory_predictability_batch,
             uncorrelated_entropy::uncorrelated_entropy_indexed,
+            uncorrelated_entropy::uncorrelated_entropy_presorted,
             factorization::factorize_arrow,
             indexed_user_indices::indexed_user_indices,
             indexed_user_indices::single_user_indices,
