@@ -8,14 +8,16 @@ from __future__ import annotations
 
 from datetime import timedelta, timezone
 from functools import partial
-from zoneinfo import available_timezones
+from zoneinfo import ZoneInfoNotFoundError, available_timezones
 
 import narwhals as nw
 import pandas as pd
 import polars as pl
+import pyarrow as pa
 import pytest
 from fastmob import preprocessing, trajectory
 from fastmob.measures import individual
+from fastmob.utils import _local_time
 from fastmob.utils._common import (
     _as_local_time,
     _as_naive_utc,
@@ -126,3 +128,25 @@ def test_public_functions_accept_zones_with_underscores_digits_and_signs(zone: s
     expected = _clock(call(build(SAME_CLOCK[zone])))
 
     pd.testing.assert_frame_equal(result, expected, check_dtype=False)
+
+
+def _without_a_zone_database(name):
+    raise ZoneInfoNotFoundError(name)
+
+
+def test_a_named_zone_that_cannot_be_loaded_warns(monkeypatch) -> None:
+    monkeypatch.setattr(_local_time, "ZoneInfo", _without_a_zone_database)
+    df = nw.from_native(pl.DataFrame({"t": [INSTANT]}).with_columns(pl.col("t").dt.convert_time_zone("Europe/Paris")))
+
+    with pytest.warns(UserWarning, match="'Europe/Paris' cannot be loaded"):
+        assert _local_time._zone_of(df, "t") is None
+
+
+@pytest.mark.parametrize("name", ["+03:00", "-03:30", "UTC"])
+def test_a_fixed_offset_needs_no_zone_database(monkeypatch, recwarn, name) -> None:
+    monkeypatch.setattr(_local_time, "ZoneInfo", _without_a_zone_database)
+    times = pa.array([0], pa.timestamp("us", tz=name))
+    df = nw.from_native(pa.table({"t": times}), eager_only=True)
+
+    assert _local_time._zone_of(df, "t") is None
+    assert not recwarn

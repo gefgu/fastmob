@@ -7,6 +7,7 @@ does not change, arithmetic on the clock readings is the same as on instants, so
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, tzinfo
 from typing import Literal, NamedTuple
 from zoneinfo import ZoneInfo
@@ -16,9 +17,11 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob.constants import NULL_I64, SECONDS_PER_DAY
-from fastmob.utils._common import _arrow_series, _as_arrow, _as_local_time, _parsed_datetimes
+from fastmob.utils._common import _arrow_series, _as_arrow, _as_local_time, _parsed_datetimes, _warn_user
 
 _US_PER_SECOND = 1_000_000
+# Zone names that hold their whole offset: "+03:00", "-0330", "UTC", "UTC+03:00".
+_FIXED_OFFSET = re.compile(r"(?:UTC|GMT|Z)?(?:[+-]\d{1,2}(?::?\d{2}){0,2})?")
 # Endings of the truncation units that last a day or longer ("1d", "1w", "1mo", "1q", "1y").
 _CALENDAR_UNITS = ("d", "w", "mo", "q", "y")
 
@@ -56,7 +59,10 @@ def _epoch_us(df: nw.DataFrame, column: str, unit: Literal["us", "ns"] = "us") -
 
 
 def _zone_of(df: nw.DataFrame, column: str) -> tzinfo | None:
-    """Return the time zone object of an aware column; None for a naive one or a zone without a name we know."""
+    """Return the time zone object of an aware column; None for a naive one or a fixed offset.
+
+    Warns when a named zone cannot be loaded, and returns None for it too.
+    """
     name = getattr(df.schema[column], "time_zone", None)
     if name is None:
         return None
@@ -67,7 +73,13 @@ def _zone_of(df: nw.DataFrame, column: str) -> tzinfo | None:
             return zone
     try:
         return ZoneInfo(name)
-    except (KeyError, ValueError):  # a fixed offset such as "+03:00", which never changes
+    except (KeyError, ValueError):
+        # A fixed offset such as "+03:00" never changes, so it needs no zone. A name that should load is different.
+        if _FIXED_OFFSET.fullmatch(name) is None:
+            _warn_user(
+                f"The time zone {name!r} cannot be loaded, so its offset is taken as constant and daylight saving "
+                "changes are ignored. Install a time zone database (for example the tzdata package)."
+            )
         return None
 
 
