@@ -186,7 +186,7 @@ What a tick means:
 | `fastmob/fastmob-py/src/measures/fitting/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/fitting/truncated_powerlaw.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/activity.rs` | x | x | x | x | x | x | x |
-| `fastmob/fastmob-py/src/measures/individual/checked.rs` | x | x | x | x | x | x | x |
+| `fastmob/fastmob-py/src/measures/individual/try_presorted.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/diversity.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/entropy.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/factorization.rs` | x | x | x | x | x | x | x |
@@ -272,7 +272,7 @@ What a tick means:
 | `fastmob-core/src/measures/fitting/truncated_powerlaw.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/fitting/visitation_law.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/activity.rs` | x | x | x | x | x | x | x |
-| `fastmob-core/src/measures/individual/checked.rs` | x | x | x | x | x | x | x |
+| `fastmob-core/src/measures/individual/try_presorted.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/diversity.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/entropy.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/home_location.rs` | x | x | x | x | x | x | x |

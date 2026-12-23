@@ -228,7 +228,7 @@ pub fn value_run_boundaries(
 /// [`value_run_boundaries`] plus whether the column is grouped (no value starts two
 /// runs). The offsets are empty when it is not.
 #[pyfunction]
-pub fn value_run_boundaries_checked(
+pub fn value_run_boundaries_try_presorted(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
 ) -> PyResult<Option<(ArrowPyArray, ArrowPyArray, bool)>> {

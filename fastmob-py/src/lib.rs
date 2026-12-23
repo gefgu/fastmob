@@ -26,10 +26,11 @@ use measures::evaluation::stvd_emd;
 use measures::evaluation::{cpc, jsd, kl_divergence, wasserstein};
 use measures::fitting::{daily_location_lognormal, distance_distribution, truncated_powerlaw};
 use measures::individual::{
-    activity, checked, diversity, entropy, factorization, home_location, indexed_user_indices,
+    activity, diversity, entropy, factorization, home_location, indexed_user_indices,
     individual_mobility_network, jump_lengths, k_radius_of_gyration, location_frequency,
     max_distance_from_point, maximum_distance, motifs, radius_of_gyration, recency_rank,
-    spatial_counts, time_ordering, total_distance, uncorrelated_entropy, waiting_times,
+    spatial_counts, time_ordering, total_distance, try_presorted, uncorrelated_entropy,
+    waiting_times,
 };
 use models::{
     ditras, epr, geosim, markov_diary, next_location_py, od, radiation, social_graph, sts_epr,
@@ -74,12 +75,12 @@ fn add_individual_measures(m: &Bound<'_, PyModule>) -> PyResult<()> {
             time_ordering::epoch_ms,
             time_ordering::clock_field,
             time_ordering::value_run_boundaries,
-            time_ordering::value_run_boundaries_checked,
-            checked::jump_lengths_checked,
-            checked::total_distance_checked,
-            checked::maximum_distance_checked,
-            checked::radius_of_gyration_checked,
-            checked::mean_square_displacement_checked,
+            time_ordering::value_run_boundaries_try_presorted,
+            try_presorted::jump_lengths_try_presorted,
+            try_presorted::total_distance_try_presorted,
+            try_presorted::maximum_distance_try_presorted,
+            try_presorted::radius_of_gyration_try_presorted,
+            try_presorted::mean_square_displacement_try_presorted,
             jump_lengths::jump_lengths_km,
             jump_lengths::jump_lengths_presorted,
             jump_lengths::jump_lengths_indexed,

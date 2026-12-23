@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 
-from fastmob._core import mean_square_displacement_checked, mean_square_displacement_indexed
+from fastmob._core import mean_square_displacement_indexed, mean_square_displacement_try_presorted
 from fastmob.core.base import unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -49,7 +49,7 @@ def mean_square_displacement(
     :math:`r^{(i)}(t)` is their position at time offset :math:`t`.
 
     1. Group the rows by user, in time order. Rows already stored that way are read in place
-       (``mean_square_displacement_checked``); otherwise they are read through an index
+       (``mean_square_displacement_try_presorted``); otherwise they are read through an index
        (``mean_square_displacement_indexed``).
     2. In Rust, take each user's first position and their last one at most ``t`` after it, skipping rows without a
        time or a finite position.
@@ -137,7 +137,7 @@ def mean_square_displacement(
         len(df),
         _uid_arrow(df, uid_col),
         timestamps,
-        lambda ends: mean_square_displacement_checked(lats, lngs, timestamps, ends, delta_s),
+        lambda ends: mean_square_displacement_try_presorted(lats, lngs, timestamps, ends, delta_s),
         # This kernel reads milliseconds, which the one that reads in place derives from the timestamps itself.
         lambda indices, ends: mean_square_displacement_indexed(
             lats, lngs, _timestamp_arrow(df, datetime_col, as_ms=True), indices, ends, delta_s

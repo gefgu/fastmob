@@ -69,7 +69,7 @@ def _to_user_frame(
 def _per_user_distance(
     traj: IntoDataFrame | BaseDataFrame,
     name: str,
-    checked: Callable[..., ColumnLike | None],
+    try_presorted: Callable[..., ColumnLike | None],
     indexed: Callable[..., ColumnLike],
     *,
     datetime_col: str | None,
@@ -81,7 +81,7 @@ def _per_user_distance(
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user in time order. Rows already stored that way, with finite coordinates, are read in
-       place (``checked``, which looks at the time order and the coordinates as it goes); otherwise they are read
+       place (``try_presorted``, which looks at the time order and the coordinates as it goes); otherwise they are read
        through an index (``indexed``).
 
     Parameters
@@ -90,7 +90,7 @@ def _per_user_distance(
         Trajectory in any eager Narwhals backend.
     name : str
         Name of the result column.
-    checked : callable
+    try_presorted : callable
         Kernel taking ``(lats, lngs, timestamps, ends)``; None when the rows do not qualify.
     indexed : callable
         Kernel taking ``(lats, lngs, indices, ends)``.
@@ -111,10 +111,10 @@ def _per_user_distance(
     Examples
     --------
     >>> import pandas as pd
-    >>> from fastmob._core import total_distance_checked, total_distance_indexed
+    >>> from fastmob._core import total_distance_try_presorted, total_distance_indexed
     >>> traj = pd.DataFrame({"datetime": pd.to_datetime(["2020-01-01", "2020-01-02"]), "lat": [0, 0], "lng": [0, 1]})
     >>> result = _per_user_distance(
-    ...     traj, "km", total_distance_checked, total_distance_indexed,
+    ...     traj, "km", total_distance_try_presorted, total_distance_indexed,
     ...     datetime_col=None, lat_col=None, lng_col=None, uid_col=None,
     ... )
     >>> result["km"].round().tolist()
@@ -139,7 +139,7 @@ def _per_user_distance(
         len(df),
         _uid_arrow(df, uid_col),
         timestamps,
-        lambda ends: checked(lats, lngs, timestamps, ends),
+        lambda ends: try_presorted(lats, lngs, timestamps, ends),
         lambda indices, ends: indexed(lats, lngs, indices, ends),
     )
 

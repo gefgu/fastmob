@@ -140,12 +140,12 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
     taken = []
     # Jump lengths fall back to an index; the radius ignores time order and falls back to a code per row.
     fallback = f"{name}_indexed" if name == "jump_lengths" else f"{name}_grouped"
-    for kernel in (f"{name}_checked", fallback):
+    for kernel in (f"{name}_try_presorted", fallback):
         original = getattr(module, kernel)
 
         def spy(*args, _kernel=kernel, _original=original, **kw):
             result = _original(*args, **kw)
-            if result is not None:  # a ``*_checked`` kernel returns None for rows it cannot read in place
+            if result is not None:  # a ``*_try_presorted`` kernel returns None for rows it cannot read in place
                 taken.append(_kernel)
             return result
 
@@ -159,7 +159,7 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
 
     taken.clear()
     metric(sorted_input, **kwargs)
-    assert taken == [f"{name}_checked"]
+    assert taken == [f"{name}_try_presorted"]
 
     # A NaN coordinate must fall back: the contiguous kernels have no per-row
     # validity test, so they would fold the NaN into a whole user's result.
@@ -172,7 +172,7 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
     # Grouped by user but not in time order, which only matters to jump lengths.
     taken.clear()
     metric(sorted_input.iloc[[1, 0, 2, 3, 4, 5]], **kwargs)
-    assert taken == ([fallback] if name == "jump_lengths" else [f"{name}_checked"])
+    assert taken == ([fallback] if name == "jump_lengths" else [f"{name}_try_presorted"])
 
     # Grouped by user but with one user's rows split in two runs.
     taken.clear()
@@ -249,7 +249,7 @@ def test_sorted_spatial_fast_path_polars_smoke():
 
 @pytest.mark.parametrize("name", ["distance_straight_line", "jump_lengths", "maximum_distance", "radius_of_gyration"])
 @pytest.mark.parametrize("disorder", ["none", "time", "coordinate"])
-def test_checked_kernels_agree_with_the_indexed_ones_on_long_users(name, disorder):
+def test_try_presorted_kernels_agree_with_the_indexed_ones_on_long_users(name, disorder):
     """Users longer than a kernel's block and piece sizes give the same values read in place or through an index."""
     pd = pytest.importorskip("pandas")
     metric = getattr(__import__(f"fastmob.measures.individual.{name}", fromlist=[name]), name)
@@ -292,7 +292,7 @@ def test_mean_square_displacement_reads_sorted_rows_in_place(monkeypatch, backen
     module = import_module("fastmob.measures.collective.mean_square_displacement")
     function = module.mean_square_displacement
     taken = []
-    for kernel in ("mean_square_displacement_checked", "mean_square_displacement_indexed"):
+    for kernel in ("mean_square_displacement_try_presorted", "mean_square_displacement_indexed"):
         original = getattr(module, kernel)
 
         def spy(*args, _kernel=kernel, _original=original):
@@ -325,7 +325,7 @@ def test_mean_square_displacement_reads_sorted_rows_in_place(monkeypatch, backen
     in_place = function(frame, hours=2)
     indexed = function(shuffled, hours=2)
 
-    assert taken == ["mean_square_displacement_checked", "mean_square_displacement_indexed"]
+    assert taken == ["mean_square_displacement_try_presorted", "mean_square_displacement_indexed"]
     assert in_place == pytest.approx(indexed, rel=1e-9)
     assert in_place > 0
 
@@ -370,12 +370,12 @@ def test_string_uid_runs_match_arrow(kind, values):
     """The Rust scan of a string column finds the runs Arrow finds, also in a slice of one."""
     pa = pytest.importorskip("pyarrow")
     pc = pytest.importorskip("pyarrow.compute")
-    from fastmob._core import value_run_boundaries, value_run_boundaries_checked
+    from fastmob._core import value_run_boundaries, value_run_boundaries_try_presorted
 
     for array in (pa.array(values, type=kind), pa.array(["z", *values, "z"], type=kind).slice(1, len(values))):
         encoded = pc.run_end_encode(array)
         starts, ends = value_run_boundaries(array)
-        grouped = value_run_boundaries_checked(array)[2]
+        grouped = value_run_boundaries_try_presorted(array)[2]
 
         assert pa.array(ends).to_pylist() == encoded.run_ends.to_pylist()
         assert array.take(pa.array(starts)).to_pylist() == encoded.values.to_pylist()

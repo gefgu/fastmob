@@ -5,7 +5,7 @@ import numpy as np
 import pyarrow as pa
 from narwhals.typing import IntoDataFrame, IntoFrame
 
-from fastmob._core import jump_lengths_checked, jump_lengths_indexed
+from fastmob._core import jump_lengths_indexed, jump_lengths_try_presorted
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -37,7 +37,7 @@ def jump_lengths(
 
     1. Collects a lazy input, resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user in time order. Rows already stored that way, with finite
-       coordinates, are read in place (``jump_lengths_checked``); otherwise they are read
+       coordinates, are read in place (``jump_lengths_try_presorted``); otherwise they are read
        through an index that skips rows without a valid coordinate (``jump_lengths_indexed``).
     3. Returns the flat distances (``merge=True``) or one list of them per user.
 
@@ -114,7 +114,7 @@ def jump_lengths(
         len(df),
         _uid_arrow(df, uid_col),
         timestamps,
-        lambda ends: jump_lengths_checked(lats, lngs, timestamps, ends),
+        lambda ends: jump_lengths_try_presorted(lats, lngs, timestamps, ends),
         lambda indices, ends: jump_lengths_indexed(lats, lngs, indices, ends),
     )
     flat_values = _as_arrow(flat_values)

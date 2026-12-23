@@ -3,10 +3,10 @@
 
 use arrow_array::Array;
 use arrow_schema::{DataType, TimeUnit};
-use fastmob_core::measures::individual::checked::{
-    jump_lengths_checked_impl, maximum_distance_checked_impl,
-    mean_square_displacement_checked_impl, radius_of_gyration_checked_impl,
-    total_distance_checked_impl,
+use fastmob_core::measures::individual::try_presorted::{
+    jump_lengths_try_presorted_impl, maximum_distance_try_presorted_impl,
+    mean_square_displacement_try_presorted_impl, radius_of_gyration_try_presorted_impl,
+    total_distance_try_presorted_impl,
 };
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::PyValueError;
@@ -50,7 +50,7 @@ type PyJumpLengths<'py> = Option<(
 )>;
 
 #[pyfunction]
-pub fn jump_lengths_checked<'py>(
+pub fn jump_lengths_try_presorted<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
@@ -60,7 +60,7 @@ pub fn jump_lengths_checked<'py>(
     let timestamps =
         timestamp_values(extract_arrow_array(timestamps, "timestamps")?, "timestamps")?;
     let jumps = on_coordinates(py, latitudes, longitudes, ends, |lats, lngs, ends| {
-        jump_lengths_checked_impl(lats, lngs, timestamps.values(), ends)
+        jump_lengths_try_presorted_impl(lats, lngs, timestamps.values(), ends)
     })?;
     Ok(jumps.map(|(starts, ends, values)| {
         (
@@ -73,7 +73,7 @@ pub fn jump_lengths_checked<'py>(
 
 /// Distance travelled per user (km), or `None` if the rows do not qualify.
 #[pyfunction]
-pub fn total_distance_checked(
+pub fn total_distance_try_presorted(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
@@ -83,14 +83,14 @@ pub fn total_distance_checked(
     let timestamps =
         timestamp_values(extract_arrow_array(timestamps, "timestamps")?, "timestamps")?;
     let totals = on_coordinates(py, latitudes, longitudes, ends, |lats, lngs, ends| {
-        total_distance_checked_impl(lats, lngs, timestamps.values(), ends)
+        total_distance_try_presorted_impl(lats, lngs, timestamps.values(), ends)
     })?;
     Ok(totals.map(f64_results_into_arrow))
 }
 
 /// Longest jump per user (km), or `None` if the rows do not qualify.
 #[pyfunction]
-pub fn maximum_distance_checked(
+pub fn maximum_distance_try_presorted(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
@@ -100,14 +100,14 @@ pub fn maximum_distance_checked(
     let timestamps =
         timestamp_values(extract_arrow_array(timestamps, "timestamps")?, "timestamps")?;
     let longest = on_coordinates(py, latitudes, longitudes, ends, |lats, lngs, ends| {
-        maximum_distance_checked_impl(lats, lngs, timestamps.values(), ends)
+        maximum_distance_try_presorted_impl(lats, lngs, timestamps.values(), ends)
     })?;
     Ok(longest.map(f64_results_into_arrow))
 }
 
 /// `(radius_km, is_valid)` per user, or `None` if a coordinate is not finite.
 #[pyfunction]
-pub fn radius_of_gyration_checked<'py>(
+pub fn radius_of_gyration_try_presorted<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
@@ -118,7 +118,7 @@ pub fn radius_of_gyration_checked<'py>(
         latitudes,
         longitudes,
         ends,
-        radius_of_gyration_checked_impl,
+        radius_of_gyration_try_presorted_impl,
     )?;
     Ok(radii.map(|(values, validity)| (f64_results_into_arrow(values), validity.into_pyarray(py))))
 }
@@ -126,7 +126,7 @@ pub fn radius_of_gyration_checked<'py>(
 /// Mean square displacement (km²) `delta_s` seconds after each user's first record, or `None` if
 /// time goes backwards within a user. Rows with a null or non-finite coordinate are skipped.
 #[pyfunction]
-pub fn mean_square_displacement_checked(
+pub fn mean_square_displacement_try_presorted(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
@@ -155,7 +155,7 @@ pub fn mean_square_displacement_checked(
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     py.detach(|| {
-        mean_square_displacement_checked_impl(
+        mean_square_displacement_try_presorted_impl(
             lats,
             lngs,
             timestamps.values(),

@@ -280,7 +280,7 @@ def _build_presorted_user_ends(
         validate_timestamps_sorted,
         validate_timestamps_within_ends,
         value_run_boundaries,
-        value_run_boundaries_checked,
+        value_run_boundaries_try_presorted,
     )
 
     if uid_values is None:
@@ -291,7 +291,7 @@ def _build_presorted_user_ends(
         # Comparing adjacent elements of the column's buffers in Rust measured ~15x cheaper than `run_end_encode`
         # at 4M rows. The scan returns None for types it does not read and for nulls, which then take the Arrow
         # route. Floats are compared as the integers of `_float_keys`.
-        scan = value_run_boundaries_checked if check_grouped else value_run_boundaries
+        scan = value_run_boundaries_try_presorted if check_grouped else value_run_boundaries
         # A dictionary (categorical) column is scanned by its codes, which Arrow has no run kernel for otherwise, and
         # the labels are taken from the column itself so they keep its type.
         keys = uid_values
@@ -317,7 +317,7 @@ def _build_presorted_user_ends(
                 starts = pa.concat_arrays([pa.array([0], type=pa.uint64()), ends.slice(0, len(ends) - 1)])
                 labels = pc.take(uid_values, starts)
         else:
-            # The checked scan stops at the first repeated uid and adds that verdict as a third element.
+            # The `_try_presorted` scan stops at the first repeated uid and adds that verdict as a third element.
             if check_grouped and not scanned[2]:
                 return None
             labels, ends = pc.take(uid_values, pa.array(scanned[0])), pa.array(scanned[1])
@@ -441,7 +441,7 @@ def _run_in_place_or_indexed(
     """Run a kernel that checks the rows itself, falling back to the indexed one.
 
     Like `_build_user_ranges_auto` followed by the kernel, but the time order and the coordinates are checked by the
-    ``*_checked`` kernel as it reads them, so qualifying input is read once.
+    ``*_try_presorted`` kernel as it reads them, so qualifying input is read once.
 
     1. If each uid has a single run, call ``in_place`` with where the runs end.
     2. If it returns None, or a uid has two runs, call ``indexed`` with the `_build_indexed_user_ranges` result.
@@ -455,7 +455,7 @@ def _run_in_place_or_indexed(
     timestamps : pyarrow.Array, pyarrow.ChunkedArray or None
         Arrow timestamps that order each user's rows for ``indexed``; None when the measure ignores order.
     in_place : callable
-        ``in_place(ends)``: a ``*_checked`` kernel, which returns None when the rows do not qualify.
+        ``in_place(ends)``: a ``*_try_presorted`` kernel, which returns None when the rows do not qualify.
     indexed : callable
         ``indexed(indices, ends)``: the matching ``*_indexed`` kernel.
     keep_dictionary : bool, optional

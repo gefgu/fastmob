@@ -1,5 +1,4 @@
 pub mod activity;
-pub mod checked;
 pub mod diversity;
 pub mod entropy;
 pub mod factorization;
@@ -17,5 +16,6 @@ pub mod recency_rank;
 pub mod spatial_counts;
 pub mod time_ordering;
 pub mod total_distance;
+pub mod try_presorted;
 pub mod uncorrelated_entropy;
 pub mod waiting_times;

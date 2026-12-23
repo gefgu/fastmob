@@ -7,7 +7,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from narwhals.typing import IntoDataFrame
 
-from fastmob._core import radius_of_gyration_checked, radius_of_gyration_grouped
+from fastmob._core import radius_of_gyration_grouped, radius_of_gyration_try_presorted
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _filter_result_values, _from_native, _to_native
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_codes, _uid_arrow
@@ -38,7 +38,7 @@ def radius_of_gyration(
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user; time order does not matter. Rows already grouped, with finite
-       coordinates, are read in place (``radius_of_gyration_checked``); otherwise each row gets
+       coordinates, are read in place (``radius_of_gyration_try_presorted``); otherwise each row gets
        its user's code and is read once per pass, skipping rows without a valid coordinate
        (``radius_of_gyration_grouped``).
     3. Drops users with no valid row and warns about them. A single individual with no valid row
@@ -112,7 +112,7 @@ def radius_of_gyration(
     result = None
     if grouped is not None:
         uid_values, ends = grouped
-        result = radius_of_gyration_checked(lats, lngs, ends)
+        result = radius_of_gyration_try_presorted(lats, lngs, ends)
     if result is None:
         uid_values, codes, num_groups = _build_user_codes(len(df), uid_arrow)
         result = radius_of_gyration_grouped(lats, lngs, codes, num_groups)
