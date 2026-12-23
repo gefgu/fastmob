@@ -41,6 +41,13 @@ def _shuffled():
     )
 
 
+def _in_place():
+    """The grouped columns with timestamps in milliseconds, no ``sorted_indices``, then ``ends``."""
+    latitudes, longitudes, _ = _grouped()
+    times_ms = pa.array([int(time * 1000) for time in TIMES_S], pa.int64())
+    return latitudes, longitudes, times_ms, None, pa.array([3, 6], pa.uint64())
+
+
 def _values(result) -> list:
     return pa.array(result).to_pylist()
 
@@ -57,6 +64,7 @@ def test_speed_filter() -> None:
     assert _core.filter_trajectory(LATS, LNGS, TIMES_S, RANGES, config) == kept
     assert _values(_core.filter_trajectory_presorted(*_grouped(), RANGES, config)) == kept
     assert _values(_core.filter_trajectory_indexed(*_shuffled(), config)) == _as_shuffled(kept)
+    assert _values(_core.filter_trajectory_indexed(*_in_place(), config)) == kept
 
 
 def test_speed_filter_settings_can_be_read_and_changed() -> None:
@@ -96,6 +104,7 @@ def test_outliers(method, kept) -> None:
 
     assert _values(_core.outlier_trajectory_presorted(*_grouped(), RANGES, config)) == kept
     assert _values(_core.outlier_trajectory_indexed(*_shuffled(), config)) == _as_shuffled(kept)
+    assert _values(_core.outlier_trajectory_indexed(*_in_place(), config)) == kept
 
     config.max_speed_kmh = 1e9
     assert _values(_core.outlier_trajectory_presorted(*_grouped(), RANGES, config)) == [True] * 6
@@ -119,6 +128,7 @@ def test_simplification() -> None:
 
     assert _values(_core.simplify_trajectory_presorted(*_grouped(), RANGES, config)) == kept
     assert _values(_core.simplify_trajectory_indexed(*_shuffled(), config)) == _as_shuffled(kept)
+    assert _values(_core.simplify_trajectory_indexed(*_in_place(), config)) == kept
 
 
 def test_simplification_settings_can_be_read_and_changed() -> None:
@@ -143,7 +153,9 @@ def test_compression() -> None:
 
     assert _values(grouped[0]) == [0, 1, 2, 3]
     assert _values(indexed[0]) == [ORDER.index(row) for row in [0, 1, 2, 3]]
-    for result in (grouped, indexed):
+    in_place = _core.compress_trajectory_representatives_indexed(*_grouped()[:2], None, _in_place()[4], 1.0)
+    assert _values(in_place[0]) == [0, 1, 2, 3]
+    for result in (grouped, indexed, in_place):
         assert _values(result[1]) == [0.0, 10.0, 0.001, 5.0]
         assert _values(result[2]) == [0.0] * 4
 
@@ -154,8 +166,10 @@ def test_stay_locations() -> None:
     grouped = _core.detect_stay_locations_batch_presorted(*_grouped(), RANGES, *settings)
     indexed = _core.detect_stay_locations_batch_indexed(*_shuffled(), *settings)
 
+    in_place = _core.detect_stay_locations_batch_indexed(*_in_place(), *settings)
+
     # Only the second user stays: 20 minutes at latitude 5.
-    for result, seconds in ((grouped, 1), (indexed, 1000)):
+    for result, seconds in ((grouped, 1), (indexed, 1000), (in_place, 1000)):
         assert _values(result[0]) == [5.0]
         assert _values(result[1]) == [0.0]
         assert [_stamp(result[2]), _stamp(result[3])] == [0.0, 1200.0 * seconds]

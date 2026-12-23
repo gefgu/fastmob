@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::adapters::trajectory::{
-    run_indexed_timed_coordinate_arrow_ms, run_ranges_timed_coordinate_arrow,
+    TimedRows, run_ranges_timed_coordinate_arrow, run_timed_coordinate_rows_arrow_ms,
 };
 use crate::utils::{f64_results_into_arrow, seconds_into_ms_arrow, u64_from_usize};
 
@@ -66,13 +66,16 @@ pub fn detect_stay_locations_batch_presorted<'py>(
 
 /// [`detect_stay_locations_batch_presorted`] for rows reached through `sorted_indices`, with
 /// input, entry and leaving times in milliseconds.
+///
+/// Without `sorted_indices`, rows are grouped by user with no null and no non-finite value (and,
+/// for the timed kernels, in time order unless stored order is wanted): they are read in place.
 #[pyfunction]
 pub fn detect_stay_locations_batch_indexed<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: ArrowPyArray,
+    sorted_indices: Option<ArrowPyArray>,
     ends: ArrowPyArray,
     stop_radius_km: f64,
     minutes_for_a_stop: f64,
@@ -81,15 +84,15 @@ pub fn detect_stay_locations_batch_indexed<'py>(
     include_last: bool,
 ) -> PyResult<StayLocationsBatchResult<'py>> {
     let (out_lats, out_lngs, entry_times, leaving_times, user_range_idx) =
-        run_indexed_timed_coordinate_arrow_ms(
+        run_timed_coordinate_rows_arrow_ms(
             py,
             latitudes,
             longitudes,
             timestamps_ms,
             sorted_indices,
             ends,
-            |view| {
-                detect_stay_locations_batch_indexed_impl(
+            |rows| match rows {
+                TimedRows::Indexed(view) => detect_stay_locations_batch_indexed_impl(
                     view.coordinates.latitudes,
                     view.coordinates.longitudes,
                     view.coordinates.times,
@@ -101,7 +104,18 @@ pub fn detect_stay_locations_batch_indexed<'py>(
                     no_data_for_minutes,
                     min_speed_kmh,
                     include_last,
-                )
+                ),
+                TimedRows::InPlace(view, ranges) => detect_stay_locations_batch_impl(
+                    view.latitudes,
+                    view.longitudes,
+                    view.times,
+                    ranges,
+                    stop_radius_km,
+                    minutes_for_a_stop,
+                    no_data_for_minutes,
+                    min_speed_kmh,
+                    include_last,
+                ),
             },
         )?;
     Ok((

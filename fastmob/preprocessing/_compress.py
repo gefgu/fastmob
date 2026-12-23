@@ -15,7 +15,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _with_datetime_column,
 )
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _indices_or_identity, _uid_arrow
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -133,7 +133,6 @@ def compress(
         coordinates=(lats_data, lngs_data),
     )
     del timestamp_arrow, uid_values
-    indices = _indices_or_identity(indices, len(df))
     result_raw = compress_trajectory_representatives_indexed(lats_data, lngs_data, indices, ends, spatial_radius_km)
     del lats_data, lngs_data, indices, ends
 

@@ -425,6 +425,55 @@ where
     )
 }
 
+/// The rows a timed kernel reads: each user's `(start, end)` slice where it is stored, or rows
+/// listed by indices.
+pub enum TimedRows<'v, 'r> {
+    InPlace(TimedCoordinateView<'v>, &'r [(usize, usize)]),
+    Indexed(IndexedTimedCoordinateView<'v>),
+}
+
+/// [`run_indexed_timed_coordinate_arrow_ms`] when `indices` is given, else
+/// [`run_presorted_timed_coordinate_arrow_ms`] with `ends` turned into ranges.
+pub fn run_timed_coordinate_rows_arrow_ms<T, F>(
+    py: Python<'_>,
+    latitudes: ArrowPyArray,
+    longitudes: ArrowPyArray,
+    timestamps_ms: ArrowPyArray,
+    indices: Option<ArrowPyArray>,
+    ends: ArrowPyArray,
+    operation: F,
+) -> PyResult<T>
+where
+    F: FnOnce(TimedRows<'_, '_>) -> T + Send,
+    T: Send,
+{
+    match indices {
+        Some(indices) => run_indexed_timed_coordinate_arrow_ms(
+            py,
+            latitudes,
+            longitudes,
+            timestamps_ms,
+            indices,
+            ends,
+            |view| operation(TimedRows::Indexed(view)),
+        ),
+        None => run_presorted_timed_coordinate_arrow_ms(
+            py,
+            latitudes,
+            longitudes,
+            timestamps_ms,
+            ends,
+            |view, ends| operation(TimedRows::InPlace(view, &ranges_of(ends))),
+        ),
+    }
+}
+
+/// Each user's `(start, end)` from the exclusive `ends`.
+pub fn ranges_of(ends: &[usize]) -> Vec<(usize, usize)> {
+    let starts = std::iter::once(0).chain(ends.iter().copied());
+    starts.zip(ends.iter().copied()).collect()
+}
+
 // ---------------------------------------------------------------------------
 // One point per user plus that user's rows
 // ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ import narwhals as nw
 from fastmob._core import (
     FilterConfig,
     OutlierConfig,
+    coordinates_all_finite,
     filter_trajectory_indexed,
     outlier_trajectory_indexed,
 )
@@ -28,8 +29,8 @@ from fastmob.utils._common import (
     _with_datetime_column,
 )
 from fastmob.utils._user_ranges import (
-    _build_indexed_user_ranges,
     _build_presorted_user_ends,
+    _build_user_ranges_auto,
     _indices_or_identity,
     _uid_arrow,
 )
@@ -51,7 +52,8 @@ def _filter_rows(
 ) -> IntoDataFrame:
     """Run a keep-or-drop kernel over every user and return the rows it keeps.
 
-    1. Group row numbers by user, ordered by time unless ``is_sorted`` says the rows already are.
+    1. Group row numbers by user, ordered by time unless ``is_sorted`` says the rows already are. Rows already grouped
+       and ordered, with finite coordinates, need no row numbers: the kernel reads them in place.
     2. Call ``kernel``, which flags each row. Rows with a missing coordinate or time are flagged False.
     3. Filter the dataframe with the flags, which preserves row order.
 
@@ -96,11 +98,11 @@ def _filter_rows(
 
     if is_sorted:
         _, ends = _build_presorted_user_ends(len(df), uid_values)
-        # The kernels only take indexed input; rows already in order make the indices 0..n-1.
-        indices = _indices_or_identity(None, len(df))
+        # The kernels read rows in place without indices, but only finite ones: the others need the indexed path.
+        indices = None if coordinates_all_finite(lats, lngs) else _indices_or_identity(None, len(df))
     else:
-        _, indices, ends = _build_indexed_user_ranges(
-            len(df), uid_values, timestamps=_as_arrow(df.get_column(datetime_col))
+        _, indices, ends = _build_user_ranges_auto(
+            len(df), uid_values, _as_arrow(df.get_column(datetime_col)), coordinates=(lats, lngs)
         )
     del uid_values
     raw_mask = kernel(lats, lngs, times_ms, indices, ends, config)

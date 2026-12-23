@@ -22,7 +22,7 @@ from fastmob.utils._common import (
     _to_native,
     _with_datetime_column,
 )
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _indices_or_identity, _uid_arrow
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -105,7 +105,7 @@ def _detect_stays(
         lats,
         lngs,
         _timestamp_arrow(df, datetime_col, as_ms=True),
-        _indices_or_identity(indices, len(df)),
+        indices,
         ends,
         spatial_radius_km,
         minutes_for_a_stop,

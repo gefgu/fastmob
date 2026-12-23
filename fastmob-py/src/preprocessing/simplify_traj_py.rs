@@ -9,7 +9,7 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::adapters::trajectory::{
-    run_indexed_timed_coordinate_arrow_ms, run_ranges_timed_coordinate_arrow,
+    TimedRows, run_ranges_timed_coordinate_arrow, run_timed_coordinate_rows_arrow_ms,
 };
 use crate::utils::bool_results_into_arrow;
 
@@ -95,25 +95,28 @@ pub fn simplify_trajectory_presorted(
 
 /// [`simplify_trajectory_presorted`] for rows reached through `sorted_indices`, with timestamps in
 /// milliseconds.
+///
+/// Without `sorted_indices`, rows are grouped by user with no null and no non-finite value (and,
+/// for the timed kernels, in time order unless stored order is wanted): they are read in place.
 #[pyfunction]
 pub fn simplify_trajectory_indexed(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: ArrowPyArray,
+    sorted_indices: Option<ArrowPyArray>,
     ends: ArrowPyArray,
     config: PySimplifyConfig,
 ) -> PyResult<ArrowPyArray> {
-    let keep_mask = run_indexed_timed_coordinate_arrow_ms(
+    let keep_mask = run_timed_coordinate_rows_arrow_ms(
         py,
         latitudes,
         longitudes,
         timestamps_ms,
         sorted_indices,
         ends,
-        |view| {
-            simplify_trajectory_indexed_impl(
+        |rows| match rows {
+            TimedRows::Indexed(view) => simplify_trajectory_indexed_impl(
                 view.coordinates.latitudes,
                 view.coordinates.longitudes,
                 view.coordinates.times,
@@ -121,7 +124,14 @@ pub fn simplify_trajectory_indexed(
                 view.ends,
                 view.valid_rows,
                 &config.0,
-            )
+            ),
+            TimedRows::InPlace(view, ranges) => simplify_trajectory_impl(
+                view.latitudes,
+                view.longitudes,
+                view.times,
+                ranges,
+                &config.0,
+            ),
         },
     )?;
     Ok(bool_results_into_arrow(keep_mask))

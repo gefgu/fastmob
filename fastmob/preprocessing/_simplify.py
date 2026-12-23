@@ -24,7 +24,7 @@ from fastmob.utils._common import (
     _timestamp_arrow,
     _to_arrow_columns,
 )
-from fastmob.utils._user_ranges import _build_indexed_user_ranges
+from fastmob.utils._user_ranges import _build_user_ranges_auto
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -200,11 +200,12 @@ def simplify(
 
     config = SimplifyConfig(method=method_name, **params)
 
-    _, sorted_indices, ends = _build_indexed_user_ranges(
+    _, sorted_indices, ends = _build_user_ranges_auto(
         len(df),
         uid_values,
         # With is_sorted no timestamps are used for ordering, so each user's rows keep their stored order.
-        timestamps=None if is_sorted else _timestamp_arrow(df, datetime_col),
+        None if is_sorted else _timestamp_arrow(df, datetime_col),
+        coordinates=(lats_data, lngs_data),
     )
     raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
     del arrow_columns, lats_data, lngs_data, uid_values, times_data, sorted_indices, ends

@@ -9,6 +9,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
+use crate::adapters::trajectory::{ranges_of, run_presorted_coordinate_arrow};
 use crate::utils::{
     ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_f64_array, as_nullable_f64_array,
     f64_results_into_arrow, u64_from_usize, u64_results_into_arrow,
@@ -84,15 +85,30 @@ pub fn compress_trajectory_representatives_presorted(
 
 /// [`compress_trajectory_representatives_presorted`] for rows reached through
 /// `sorted_indices`.
+///
+/// Without `sorted_indices`, rows are grouped by user with no null and no non-finite value (and,
+/// for the timed kernels, in time order unless stored order is wanted): they are read in place.
 #[pyfunction]
 pub fn compress_trajectory_representatives_indexed(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    sorted_indices: ArrowPyArray,
+    sorted_indices: Option<ArrowPyArray>,
     ends: ArrowPyArray,
     spatial_radius_km: f64,
 ) -> PyResult<CompressRepresentatives> {
+    let Some(sorted_indices) = sorted_indices else {
+        let representatives =
+            run_presorted_coordinate_arrow(py, latitudes, longitudes, ends, |view, ends| {
+                compress_trajectory_representatives_impl(
+                    view.latitudes,
+                    view.longitudes,
+                    &ranges_of(ends),
+                    spatial_radius_km,
+                )
+            })?;
+        return Ok(representatives_into_arrow(representatives));
+    };
     let sorted_indices = sorted_indices.as_slice()?;
     let ends = ends.as_slice()?;
 

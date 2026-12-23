@@ -848,3 +848,29 @@ def test_already_sorted_is_false_for_unparsed_or_missing_columns():
     df = nw.from_native(pd.DataFrame({"uid": [1], "datetime": ["2020-01-01"]}), eager_only=True)
     assert _already_sorted(df, "uid", "datetime") is False
     assert _already_sorted(df, "user", "datetime") is False
+
+
+@pytest.mark.parametrize("name", ["filter", "simplify", "compress", "stay_locations"])
+def test_preprocessing_in_place_matches_the_indexed_path(name):
+    """Sorted rows are read in place; the same rows with the users interleaved go through row numbers."""
+    import fastmob.preprocessing as preprocessing
+    import numpy as np
+
+    rng = np.random.default_rng(4)
+    n = 600
+    rows = pd.DataFrame(
+        {
+            "uid": np.repeat([1, 2, 3], n // 3),
+            "datetime": pd.Timestamp("2020-01-01") + pd.to_timedelta(np.tile(np.arange(n // 3) * 600, 3), unit="s"),
+            "lat": np.repeat(rng.normal(45, 0.01, n // 12), 12),
+            "lng": np.repeat(rng.normal(3, 0.01, n // 12), 12) + rng.normal(0, 1e-5, n),
+        }
+    )
+    # A stable sort by time interleaves the users and keeps each one's order.
+    interleaved = rows.sort_values("datetime", kind="stable")
+    function = getattr(preprocessing, name)
+    expected = function(rows).sort_values(["uid", "datetime"]).reset_index(drop=True)
+    result = function(interleaved).sort_values(["uid", "datetime"]).reset_index(drop=True)
+
+    assert len(expected) > 0
+    pd.testing.assert_frame_equal(result, expected)

@@ -515,7 +515,7 @@ def _as_arrow(values: ColumnLike) -> pa.Array | pa.ChunkedArray:
             return _objects_as_strings(values)
         if values.dtype == nw.Object and isinstance(array.type, pa.BaseExtensionType):
             return _objects_as_strings(values)
-        return array.combine_chunks() if isinstance(array, pa.ChunkedArray) else array
+        return _single_chunk(array) if isinstance(array, pa.ChunkedArray) else array
     if hasattr(values, "to_arrow"):
         values = values.to_arrow()
     if hasattr(values, "to_pyarrow"):
@@ -647,6 +647,18 @@ def _present_mask(array: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArr
     return pc.and_kleene(valid, pc.invert(pc.is_nan(array))) if pa.types.is_floating(array.type) else valid
 
 
+def _single_chunk(values: pa.ChunkedArray) -> pa.Array:
+    """Return the values of a chunked array as one array, without copying an only chunk.
+
+    ``ChunkedArray.combine_chunks`` copies even then: about 50 ms for a column of 25M values.
+
+    >>> import pyarrow as pa
+    >>> _single_chunk(pa.chunked_array([[1, 2]])).to_pylist(), _single_chunk(pa.chunked_array([[1], [2]])).to_pylist()
+    ([1, 2], [1, 2])
+    """
+    return values.chunk(0) if values.num_chunks == 1 else values.combine_chunks()
+
+
 def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[str, pa.Array]:
     """Return several columns as Arrow arrays keyed by name (None names skipped), keeping NaN as `_as_arrow` does."""
     names = list(dict.fromkeys(name for name in columns if name is not None))
@@ -657,7 +669,7 @@ def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[s
         return {name: _as_arrow(df.get_column(name)) for name in names}
     # One table conversion, so polars rechunks the columns concurrently.
     table = df.select(names).to_arrow()
-    return {name: table.column(name).combine_chunks() for name in names}
+    return {name: _single_chunk(table.column(name)) for name in names}
 
 
 def _decoded_arrow(values: ColumnLike) -> pa.Array:
