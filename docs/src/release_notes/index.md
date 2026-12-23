@@ -73,7 +73,8 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   start.
 - `information_gain` counts a zero observation as 0 instead of returning NaN.
 - `trajectory_to_trips` keeps the user column, as the first one.
-- `simplify` with `chan_chin` or `imai_iri` stays within its tolerance, so it can keep more points.
+- `simplify` with `chan_chin`, `imai_iri` or `max_distance` stays within its tolerance, so it can keep more
+  points. `max_distance` no longer matches MovingPandas, which can exceed it.
 - `STS_epr` follows the `granularity_minutes` of its diary generator.
 - `interpolate` with `method="cubic_spline"` inserts different points: it applied only half of each curve's
   curvature, which left a kink at every input point.

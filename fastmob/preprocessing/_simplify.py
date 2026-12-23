@@ -130,7 +130,8 @@ def simplify(
           points.
         - ``max_distance``: ``epsilon_km`` (default ``0.001``) — maximum
           perpendicular distance, in km, allowed in this single-pass
-          streaming approximation of Douglas-Peucker.
+          streaming approximation of Douglas-Peucker. MovingPandas'
+          version can exceed it, so it keeps fewer points.
         - ``chan_chin``: ``epsilon_km`` (default ``0.001``) — maximum
           perpendicular distance, in km, allowed between an original point
           and its nearest retained segment.
