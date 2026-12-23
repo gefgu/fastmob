@@ -20,6 +20,7 @@ from fastmob.constants import TEMPORAL_TRUNCATE_UNITS
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
+    _as_local_time,
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _factorize_arrow_values,
@@ -27,6 +28,7 @@ from fastmob.utils._common import (
     _timestamp_arrow,
     _uint32_series,
 )
+from fastmob.utils._local_time import _truncate_to_period
 from fastmob.utils._user_ranges import _build_indexed_user_ranges, _build_user_ranges_auto, _uid_arrow
 
 if TYPE_CHECKING:
@@ -401,15 +403,11 @@ def _temporal_bucket_ids(df: nw.DataFrame, datetime_col: str, temporal_unit: str
     """Integer ids that change whenever the datetime crosses a ``temporal_unit`` boundary."""
     df = _parsed_datetimes(df, datetime_col)
     if temporal_unit != "1w":
-        truncated = df.with_columns(nw.col(datetime_col).dt.truncate(temporal_unit).alias(datetime_col))
-        return _timestamp_arrow(truncated, datetime_col, as_ms=True)
+        return _timestamp_arrow(_truncate_to_period(df, datetime_col, temporal_unit), datetime_col, as_ms=True)
     # Narwhals cannot truncate to weeks. Truncate to the local calendar day, read it as wall-clock time and count
     # Monday-started weeks (the epoch, 1970-01-01, was a Thursday, hence the three-day shift).
-    wall_clock = nw.col(datetime_col)
-    if getattr(df.schema[datetime_col], "time_zone", None) is not None:
-        wall_clock = wall_clock.dt.replace_time_zone(None)
-    days = wall_clock.dt.truncate("1d")
-    day_ms = np.asarray(_timestamp_arrow(df.with_columns(days.alias(datetime_col)), datetime_col, as_ms=True))
+    days = _as_local_time(df, datetime_col).with_columns(nw.col(datetime_col).dt.truncate("1d"))
+    day_ms = np.asarray(_timestamp_arrow(days, datetime_col, as_ms=True))
     return pa.array(np.floor_divide(day_ms + 3 * _MS_PER_DAY, 7 * _MS_PER_DAY).astype(np.int64))
 
 

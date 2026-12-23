@@ -20,6 +20,8 @@ from fastmob.utils._common import _arrow_series, _as_arrow, _as_local_time, _par
 
 _SECONDS_PER_DAY = 86_400
 _US_PER_SECOND = 1_000_000
+# Endings of the truncation units that last a day or longer ("1d", "1w", "1mo", "1q", "1y").
+_CALENDAR_UNITS = ("d", "w", "mo", "q", "y")
 
 
 class _LocalClock(NamedTuple):
@@ -225,3 +227,139 @@ def _offsets_at(df: nw.DataFrame, column: str, instants_us: np.ndarray) -> np.nd
     first = df.head(1)
     offset = _epoch_us(_as_local_time(first, column), column) - _epoch_us(first, column)
     return np.full(len(instants_us), offset[0], dtype=np.int64)
+
+
+def _first_instants_reading(clock: _LocalClock, readings: np.ndarray) -> np.ndarray:
+    """Return the first instant at which the local clock shows each reading, or a later one when it skips it.
+
+    Parameters
+    ----------
+    clock : _LocalClock
+        Offsets of the zone around the readings.
+    readings : numpy.ndarray
+        ``int64`` clock readings, in microseconds, without nulls.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``int64`` instants in Unix microseconds.
+
+    Examples
+    --------
+    >>> from zoneinfo import ZoneInfo
+    >>> clock = _clock_of_zone(ZoneInfo("America/Santiago"), 1_725_700_000_000_000, 1_725_900_000_000_000)
+    >>> midnight = np.array([1_725_753_600_000_000])  # 2024-09-08 00:00, which the clock jumps over
+    >>> _first_instants_reading(clock, midnight).astype("datetime64[us]").astype(str).tolist()
+    ['2024-09-08T04:00:00.000000']
+    """
+    first = np.full(len(readings), np.iinfo(np.int64).max)
+    lows = np.concatenate([[np.iinfo(np.int64).min], clock.changes])
+    highs = np.concatenate([clock.changes, [np.iinfo(np.int64).max]])
+    for low, high, offset in zip(lows, highs, clock.offsets):
+        candidates = np.maximum(readings - offset, low)
+        first = np.where(candidates < high, np.minimum(first, candidates), first)
+    return first
+
+
+def _instants_of_period_starts(zone: tzinfo, starts: np.ndarray, offsets: np.ndarray | None) -> np.ndarray:
+    """Return the instants at which calendar periods start in ``zone``.
+
+    A period of a day or longer starts the first time the clock shows its start (midnight can happen twice), or
+    when the clock jumps over it. A shorter period happens once for each time the clock shows it, so the repeated
+    hour of a clock that was turned back gives two periods.
+
+    Parameters
+    ----------
+    zone : datetime.tzinfo
+        Zone of the clock.
+    starts : numpy.ndarray
+        ``int64`` clock readings at which the periods start, in microseconds, without nulls.
+    offsets : numpy.ndarray or None
+        For periods shorter than a day, the offset in force at the value of each period, in microseconds; None for
+        periods of a day or longer.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``int64`` instants in Unix microseconds.
+
+    Examples
+    --------
+    >>> from zoneinfo import ZoneInfo
+    >>> one_am = np.array([1_730_595_600_000_000] * 2)  # 2024-11-03 01:00, which New York shows twice
+    >>> offsets = np.array([-4, -5]) * 3_600_000_000
+    >>> starts = _instants_of_period_starts(ZoneInfo("America/New_York"), one_am, offsets)
+    >>> starts.astype("datetime64[us]").astype(str).tolist()
+    ['2024-11-03T05:00:00.000000', '2024-11-03T06:00:00.000000']
+    """
+    if len(starts) == 0:
+        return starts
+    clock = _clock_of_zone(zone, int(starts.min()), int(starts.max()))
+    if clock is None:
+        return starts - _offset_us(zone, int(starts.min()) // _US_PER_SECOND)
+    first = _first_instants_reading(clock, starts)
+    if offsets is None:
+        return first
+    same_offset = starts - offsets
+    return np.where(clock.offset(same_offset) == offsets, same_offset, first)
+
+
+def _moved_to(df: nw.DataFrame, column: str, instants_us: np.ndarray) -> nw.DataFrame:
+    """Replace each value of an aware column by an instant (``NULL_I64`` for null), keeping the column's type.
+
+    Adds the difference to the column, so the zone object and the time unit stay those of the input in every backend.
+    The column must hold a value wherever ``instants_us`` does.
+    """
+    unit = df.schema[column].time_unit
+    if unit == "ns":
+        nanoseconds = nw.col(column).dt.timestamp("ns").fill_null(NULL_I64).cast(nw.Int64)
+        current = np.asarray(_as_arrow(df.select(nanoseconds).get_column(column)), dtype=np.int64)
+        target, per_unit = instants_us * 1000, 1
+    else:
+        current, target = _epoch_us(df, column), instants_us
+        per_unit = {"us": 1, "ms": 1000, "s": _US_PER_SECOND}[unit]
+    missing = (current == NULL_I64) | (instants_us == NULL_I64)
+    shift = np.where(missing, 0, target - current) // per_unit
+    series = _arrow_series(df, "__shift__", pa.array(shift, type=pa.duration(unit), mask=missing))
+    return df.with_columns((df.get_column(column) + series).alias(column))
+
+
+def _truncate_to_period(df: nw.DataFrame, column: str, unit: str) -> nw.DataFrame:
+    """Truncate a datetime column to the start of its ``unit`` period on the local clock.
+
+    ``dt.truncate`` of an aware column raises in pandas and PyArrow when the start is a clock time that happens twice
+    or not at all, so the clock readings are truncated and then placed in the zone (see `_instants_of_period_starts`).
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe holding the column, already typed as a datetime.
+    column : str
+        Datetime column.
+    unit : str
+        Narwhals duration such as ``"1h"`` or ``"1d"``.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        ``df`` with the column truncated, in the same type.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> times = pd.to_datetime(["2024-09-08 12:00"]).tz_localize("America/Santiago")
+    >>> df = nw.from_native(pd.DataFrame({"t": times}), eager_only=True)
+    >>> str(_truncate_to_period(df, "t", "1d").to_native()["t"].iloc[0])
+    '2024-09-08 01:00:00-03:00'
+    """
+    zone = _zone_of(df, column)
+    if zone is None:  # naive, or a fixed offset
+        return df.with_columns(nw.col(column).dt.truncate(unit))
+    wall = _as_local_time(df.select(column), column)
+    starts = _epoch_us(wall.with_columns(nw.col(column).dt.truncate(unit)), column)
+    instants = _epoch_us(df, column)
+    known = instants != NULL_I64
+    offsets = None if unit.endswith(_CALENDAR_UNITS) else (_epoch_us(wall, column) - instants)[known]
+    period_starts = np.full(len(instants), NULL_I64)
+    period_starts[known] = _instants_of_period_starts(zone, starts[known], offsets)
+    return _moved_to(df, column, period_starts)

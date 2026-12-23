@@ -20,7 +20,7 @@ from fastmob.core.base import (
     _rows_to_table,
 )
 from fastmob.measures.individual import jump_lengths
-from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory
+from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory, _strip_time_zone
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -880,9 +880,7 @@ class TrajDataFrame(BaseDataFrame):
         Timestamp('2008-10-23 13:53:05')
         """
         nw_df = nw.from_native(self.df, eager_only=True)
-        self.df = nw_df.with_columns(
-            nw.col(self.datetime_col)
-            .dt.replace_time_zone(from_timezone)
-            .dt.convert_time_zone(to_timezone)
-            .dt.replace_time_zone(None)
-        ).to_native()
+        converted = nw_df.with_columns(
+            nw.col(self.datetime_col).dt.replace_time_zone(from_timezone).dt.convert_time_zone(to_timezone)
+        )
+        self.df = _strip_time_zone(converted, self.datetime_col).to_native()

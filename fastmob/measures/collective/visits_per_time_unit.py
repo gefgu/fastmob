@@ -4,6 +4,16 @@ import re
 from typing import TYPE_CHECKING
 
 import narwhals as nw
+import numpy as np
+
+from fastmob.utils._common import _as_local_time, _parsed_datetimes
+from fastmob.utils._local_time import (
+    _epoch_us,
+    _instants_of_period_starts,
+    _moved_to,
+    _truncate_to_period,
+    _zone_of,
+)
 
 from ._visit_rows import _visit_rows
 
@@ -102,9 +112,10 @@ def _normalize_frequency_for_narwhals(freq: str) -> str | None:
 def _resample_with_pandas(df: nw.DataFrame, datetime_col: str, freq: str) -> nw.DataFrame:
     """Count rows per ``freq`` bin with pandas, for offsets Narwhals cannot truncate to (such as ``"1W"``).
 
-    1. Convert the datetime column to pandas and resample it.
+    1. Convert the datetime column to pandas and resample it. Aware datetimes are binned by their local clock
+       readings: resampling them raises when the clock jumps over a midnight.
     2. Drop the empty bins.
-    3. Rebuild the result in the backend of ``df``, sorted by time.
+    3. Rebuild the result in the backend of ``df``, sorted by time, and place the bin labels back in the zone.
 
     Parameters
     ----------
@@ -128,17 +139,27 @@ def _resample_with_pandas(df: nw.DataFrame, datetime_col: str, freq: str) -> nw.
     [2]
     """
     backend = df.implementation
-    pd_df = df.select(datetime_col).to_pandas()
+    zone = _zone_of(df, datetime_col)
+    wall = df.select(datetime_col) if zone is None else _as_local_time(df.select(datetime_col), datetime_col)
+    # Converted as a column: a PyArrow table would give the values back the time zone noted in its pandas metadata.
+    pd_df = wall.get_column(datetime_col).to_pandas().to_frame()
     # The axis is named here because pandas loses the name of a pyarrow-backed datetime column when it resamples.
     resampled = pd_df.resample(freq, on=datetime_col).size().rename_axis(datetime_col).reset_index(name="n_visits")
     resampled = resampled[resampled["n_visits"] > 0]
-    return nw.from_dict(
+    result = nw.from_dict(
         {
             datetime_col: resampled[datetime_col].tolist(),
             "n_visits": resampled["n_visits"].tolist(),
         },
         backend=backend,
     ).sort(datetime_col)
+    if zone is None:
+        return result
+    instants = _instants_of_period_starts(zone, _epoch_us(result, datetime_col), None)
+    # Any aware value gives the labels the zone and time unit of the input.
+    anchors = df.select(datetime_col).filter(~nw.col(datetime_col).is_null())
+    labels = _moved_to(anchors[np.zeros(len(result), dtype=np.int64)], datetime_col, instants)
+    return result.with_columns(labels.get_column(datetime_col))
 
 
 def visits_per_time_unit(
@@ -243,7 +264,7 @@ def visits_per_time_unit(
         return _resample_with_pandas(df, datetime_col, freq).to_native()
 
     return (
-        df.select(nw.col(datetime_col).dt.truncate(normalized_freq).alias(datetime_col))
+        _truncate_to_period(_parsed_datetimes(df, datetime_col), datetime_col, normalized_freq)
         .group_by(datetime_col)
         .agg(nw.len().alias("n_visits"))
         .sort(datetime_col)

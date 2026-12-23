@@ -396,11 +396,27 @@ def _as_naive_utc(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
 
 
 def _strip_time_zone(df: nw.DataFrame, column: str) -> nw.DataFrame:
-    """Drop timezone metadata while preserving each timestamp's local clock time."""
+    """Drop timezone metadata while preserving each timestamp's local clock time.
+
+    pandas turns an Arrow-backed timestamp into its UTC reading when the zone is removed, so those are converted with
+    PyArrow.
+
+    >>> import narwhals as nw, pandas as pd, pyarrow as pa
+    >>> times = pd.Series(pd.to_datetime(["2020-01-01 09:00"]).tz_localize("Asia/Tokyo"))
+    >>> df = nw.from_native(times.astype(pd.ArrowDtype(pa.timestamp("ns", "Asia/Tokyo"))).to_frame("t"), eager_only=True)
+    >>> str(_strip_time_zone(df, "t").to_native()["t"].iloc[0])
+    '2020-01-01 09:00:00'
+    """
     dtype = df.schema[column]
-    if isinstance(dtype, nw.Datetime) and dtype.time_zone is not None:
-        return df.with_columns(nw.col(column).dt.replace_time_zone(None))
-    return df
+    if not isinstance(dtype, nw.Datetime) or dtype.time_zone is None:
+        return df
+    if df.implementation.is_pandas_like():
+        native = df.get_column(column).to_native()
+        if hasattr(native.dtype, "pyarrow_dtype"):
+            local = type(native.array)(pc.local_timestamp(pa.array(native)))
+            series = type(native)(local, index=native.index, name=native.name)
+            return df.with_columns(nw.from_native(series, series_only=True))
+    return df.with_columns(nw.col(column).dt.replace_time_zone(None))
 
 
 def _as_naive_microseconds(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
