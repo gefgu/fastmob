@@ -170,7 +170,7 @@ where
     let ends = ends.as_usize_slice()?;
     validate_indexed_ends(latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
 
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let coordinates = CoordinateView {
         latitudes: arrow_values(&latitudes),
         longitudes: arrow_values(&longitudes),
@@ -238,7 +238,7 @@ where
     let ends = ends.as_usize_slice()?;
     validate_indexed_ends(latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
 
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes, &times]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes, &times])?;
     let coordinates = TimedCoordinateView {
         latitudes: arrow_values(&latitudes),
         longitudes: arrow_values(&longitudes),
@@ -314,7 +314,7 @@ where
     let ends = ends.as_usize_slice()?;
     validate_indexed_ends(latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
 
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes, &timestamps_ms]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes, &timestamps_ms])?;
     let coordinates = TimedCoordinateView {
         latitudes: arrow_values(&latitudes),
         longitudes: arrow_values(&longitudes),
@@ -404,7 +404,7 @@ where
         ends.len(),
     )?;
     validate_ends(row_latitudes.len(), ends).map_err(PyValueError::new_err)?;
-    let valid_rows = arrow_valid_rows(&[&row_latitudes, &row_longitudes]);
+    let valid_rows = arrow_valid_rows(&[&row_latitudes, &row_longitudes])?;
     let coordinates = GroupCoordinateView {
         group_latitudes: arrow_values(&group_latitudes),
         group_longitudes: arrow_values(&group_longitudes),
@@ -445,7 +445,7 @@ where
         ends.len(),
     )?;
     validate_indexed_ends(row_latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
-    let valid_rows = arrow_valid_rows(&[&row_latitudes, &row_longitudes]);
+    let valid_rows = arrow_valid_rows(&[&row_latitudes, &row_longitudes])?;
     let coordinates = GroupCoordinateView {
         group_latitudes: arrow_values(&group_latitudes),
         group_longitudes: arrow_values(&group_longitudes),

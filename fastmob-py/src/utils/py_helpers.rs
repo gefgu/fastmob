@@ -168,25 +168,36 @@ pub fn arrow_bool_values(array: &BooleanArray) -> Vec<bool> {
     (0..array.len()).map(|i| array.value(i)).collect()
 }
 
-/// Signed ids or offsets as `usize`; negative values become 0.
-pub fn clamped_usize_values(values: &[i64]) -> Vec<usize> {
-    values.iter().map(|&v| v.max(0) as usize).collect()
+/// Signed ids or offsets as `usize`; a negative one raises `ValueError`.
+pub fn non_negative_usize_values(values: &[i64], name: &str) -> PyResult<Vec<usize>> {
+    values
+        .iter()
+        .map(|&value| {
+            usize::try_from(value).map_err(|_| {
+                PyValueError::new_err(format!("{name} must not be negative, got {value}"))
+            })
+        })
+        .collect()
 }
 
 /// One flag per row, true where no column is null. `None` when there are no nulls at all.
 ///
-/// All arrays must have the same length. This is not checked here: the length of the first
-/// is used, and a shorter array that holds nulls panics.
-pub fn arrow_valid_rows(arrays: &[&dyn Array]) -> Option<Vec<bool>> {
+/// Raises `ValueError` if the columns have different lengths.
+pub fn arrow_valid_rows(arrays: &[&dyn Array]) -> PyResult<Option<Vec<bool>>> {
+    if arrays.windows(2).any(|pair| pair[0].len() != pair[1].len()) {
+        return Err(PyValueError::new_err(
+            "input columns must have the same length",
+        ));
+    }
     if arrays.iter().all(|a| a.null_count() == 0) {
-        return None;
+        return Ok(None);
     }
     let nulls: Vec<_> = arrays.iter().filter_map(|a| a.nulls()).collect();
-    Some(
+    Ok(Some(
         (0..arrays[0].len())
             .map(|idx| nulls.iter().all(|n| n.is_valid(idx)))
             .collect(),
-    )
+    ))
 }
 
 /// Columns this long are converted on the rayon pool; a serial pass over 25M rows costs ~60 ms.

@@ -35,8 +35,9 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   holds a null, from it or from `generate_global_locations`, has the nullable `UInt64` type: the float column it
   used to become rounded every cell to another one.
 - `snap_locations_to_graph` gives a point without coordinates node `-1` on every backend.
-- A stay without an end is dropped, with a warning, when `intermittance_and_degree_of_return` expands stays, and
-  `create_activity_flag` flags a stay without a start or an end as null on every backend.
+- A stay without an end is dropped, with a warning, by `compute_profiles` and when
+  `intermittance_and_degree_of_return` expands stays. `compute_profiles` used to count it in some metrics, and raised
+  `ArrowInvalid: overflow` on Arrow-backed pandas. `create_activity_flag` flags a stay without a start or an end as null on every backend.
 
 **Time zones**
 
@@ -61,6 +62,10 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - On Polars and PyArrow, the columns added by `join_with_events`, `join_with_pois` and
   `join_with_pois_by_category` have the type of the POI or event column, even when nothing matches.
 - `compute_profiles` and `generate_triplegs` accept Polars `Enum` ids.
+- The `baseline` cold start of `intermittance_and_degree_of_return` and `exploration_profiling` accepts Polars
+  `Categorical` and `Enum` user ids.
+- UUID user ids of PyArrow tables work, and come back as UUIDs.
+- `location_time_risk` parses datetime strings.
 - Stays and a `Locations` catalogue can come from different dataframe libraries.
 - `load_dataset(..., drop_columns=True)` works for the trajectory datasets instead of raising `TypeError`.
 - `string_view` and `binary_view` columns no longer crash the process. They are read, and returned, as
@@ -70,6 +75,10 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 
 **Different results**
 
+- Visits with the same timestamp keep their input order on Polars too. Before, `trajectory_entropy`,
+  `trajectory_predictability`, `activity_transition_matrix`, `compute_profiles` and `sort_by_uid_and_datetime` could
+  order them differently from one library to another.
+- `common_part_of_commuters_distance` leaves a null distance out, as it does a NaN.
 - `work_location` counts Friday as a working day.
 - `home_location`, and the functions built on it, read a night window with `start_night < end_night` as a
   same-day window (1 to 5 is 01:00 to 05:00); equal hours raise `ValueError`.
@@ -96,7 +105,13 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 **Errors instead of silent fallbacks**
 
 - An unknown `gravity_type`, `cold_start_strategy` or `day_filter`, and `k < 1`, raise `ValueError`.
-- Asking a wrapper to rename a column the data does not have raises `ValueError`.
+- Asking a wrapper to rename a column the data does not have, or onto a name another column already has, raises
+  `ValueError`; so does giving one column two roles. The rename onto a taken name was silently ignored.
+- A `starting_locations` entry that is not a row of the locations raises `ValueError` in the generation models.
+  Negative and too large values started from the first or last location.
+- `intermittance_and_degree_of_return` and `exploration_profiling` name the missing column when there is no user
+  column, and empty input gives an empty result or says how many users are needed, on every library.
+- `fit_values_to_truncated_powerlaw` accepts a strided NumPy array such as `values[::2]`.
 - `build_rail_graph` reuses saved files only for the request that built them; files saved by earlier versions are
   fetched again.
 

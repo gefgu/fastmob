@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use super::{AgentPoints, agent_points_into_arrow};
-use crate::utils::{arrow_values, as_f64_array, as_i64_array, clamped_usize_values};
+use crate::utils::{arrow_values, as_f64_array, as_i64_array, non_negative_usize_values};
 
 /// GeoSim: agents that explore, return and copy their social contacts.
 ///
@@ -44,10 +44,14 @@ pub fn model_geosim_simulate_agents<'py>(
 )> {
     let lats = latitudes.as_slice()?;
     let lngs = longitudes.as_slice()?;
-    let neighbor_starts = clamped_usize_values(neighbor_starts.as_slice()?);
-    let neighbors = clamped_usize_values(neighbors.as_slice()?);
+    let neighbor_starts =
+        non_negative_usize_values(neighbor_starts.as_slice()?, "neighbor_starts")?;
+    let neighbors = non_negative_usize_values(neighbors.as_slice()?, "neighbors")?;
     let starting_locs = match &starting_locs {
-        Some(values) => Some(clamped_usize_values(values.as_slice()?)),
+        Some(values) => Some(non_negative_usize_values(
+            values.as_slice()?,
+            "starting_locs",
+        )?),
         None => None,
     };
     let (out_agents, out_lats, out_lngs, out_ts) = simulate_geosim_impl(
@@ -109,14 +113,15 @@ pub fn model_geosim_simulate_agents_arrow(
     let lngs = as_f64_array(longitudes, "longitudes")?;
     let neighbor_starts = as_i64_array(neighbor_starts, "neighbor_starts")?;
     let neighbors = as_i64_array(neighbors, "neighbors")?;
-    let starts = clamped_usize_values(arrow_values(&neighbor_starts));
-    let neighbors = clamped_usize_values(arrow_values(&neighbors));
+    let starts = non_negative_usize_values(arrow_values(&neighbor_starts), "starts")?;
+    let neighbors = non_negative_usize_values(arrow_values(&neighbors), "neighbors")?;
     let starting_locs = starting_locs
         .map(|values| as_i64_array(values, "starting_locs"))
         .transpose()?;
     let starting_locs = starting_locs
         .as_ref()
-        .map(|array| clamped_usize_values(arrow_values(array)));
+        .map(|array| non_negative_usize_values(arrow_values(array), "starting_locs"))
+        .transpose()?;
     let (agents, out_lats, out_lngs, timestamps) = simulate_geosim_impl(
         arrow_values(&lats),
         arrow_values(&lngs),

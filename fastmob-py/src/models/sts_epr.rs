@@ -7,7 +7,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use super::{AgentPoints, agent_points_into_arrow};
 use crate::utils::{
     arrow_values, as_complete_f64_array, as_f64_array, as_i32_array, as_i64_array,
-    clamped_usize_values,
+    non_negative_usize_values,
 };
 
 // The kernel advances time one window at a time, so it never ends on a window of zero or less.
@@ -67,14 +67,18 @@ pub fn model_sts_epr_simulate_agents<'py>(
     let lngs = longitudes.as_slice()?;
     let rels = relevances.as_slice()?;
     let dists = distances.as_slice()?;
-    let neighbor_starts = clamped_usize_values(neighbor_starts.as_slice()?);
-    let neighbors = clamped_usize_values(neighbors.as_slice()?);
+    let neighbor_starts =
+        non_negative_usize_values(neighbor_starts.as_slice()?, "neighbor_starts")?;
+    let neighbors = non_negative_usize_values(neighbors.as_slice()?, "neighbors")?;
     let diary_timestamps = diary_timestamps.as_slice()?;
     let diary_locations = diary_abs_locs.as_slice()?;
-    let diary_starts = clamped_usize_values(diary_starts.as_slice()?);
-    let diary_ends = clamped_usize_values(diary_ends.as_slice()?);
+    let diary_starts = non_negative_usize_values(diary_starts.as_slice()?, "diary_starts")?;
+    let diary_ends = non_negative_usize_values(diary_ends.as_slice()?, "diary_ends")?;
     let starting_locs = match &starting_locs {
-        Some(values) => Some(clamped_usize_values(values.as_slice()?)),
+        Some(values) => Some(non_negative_usize_values(
+            values.as_slice()?,
+            "starting_locs",
+        )?),
         None => None,
     };
 
@@ -156,16 +160,17 @@ pub fn model_sts_epr_simulate_agents_arrow(
     let diary_locations = as_i32_array(diary_abs_locs, "diary_abs_locs")?;
     let diary_starts = as_i64_array(diary_starts, "diary_starts")?;
     let diary_ends = as_i64_array(diary_ends, "diary_ends")?;
-    let starts = clamped_usize_values(arrow_values(&neighbor_starts));
-    let neighbors = clamped_usize_values(arrow_values(&neighbors));
-    let diary_starts = clamped_usize_values(arrow_values(&diary_starts));
-    let diary_ends = clamped_usize_values(arrow_values(&diary_ends));
+    let starts = non_negative_usize_values(arrow_values(&neighbor_starts), "starts")?;
+    let neighbors = non_negative_usize_values(arrow_values(&neighbors), "neighbors")?;
+    let diary_starts = non_negative_usize_values(arrow_values(&diary_starts), "diary_starts")?;
+    let diary_ends = non_negative_usize_values(arrow_values(&diary_ends), "diary_ends")?;
     let starting_locs = starting_locs
         .map(|values| as_i64_array(values, "starting_locs"))
         .transpose()?;
     let starting_locs = starting_locs
         .as_ref()
-        .map(|array| clamped_usize_values(arrow_values(array)));
+        .map(|array| non_negative_usize_values(arrow_values(array), "starting_locs"))
+        .transpose()?;
     let (agents, out_lats, out_lngs, timestamps) = simulate_sts_epr_impl(
         arrow_values(&lats),
         arrow_values(&lngs),

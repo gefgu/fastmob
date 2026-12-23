@@ -2,6 +2,8 @@
 //!
 //! Each matrix is three sparse columns: origin, destination and an optional flow weight.
 
+use std::borrow::Cow;
+
 use arrow_array::{Array, ArrowPrimitiveType, Float64Array, PrimitiveArray};
 use fastmob_core::measures::evaluation::cpc::{
     EdgeCounts, common_part_of_commuters_distance as core_cpc_distance,
@@ -136,12 +138,13 @@ where
     ))
 }
 
-/// Unlike [`commuters`], this does not check that the columns have equal lengths.
 fn links<T>((a, b): (OdColumns<T>, OdColumns<T>)) -> PyResult<f64>
 where
     T: ArrowPrimitiveType,
     T::Native: std::hash::Hash + Eq,
 {
+    a.check_lengths("a")?;
+    b.check_lengths("b")?;
     let (counts_a, _) = a.edge_counts()?;
     let (counts_b, _) = b.edge_counts()?;
     Ok(common_part_of_links_from_counts(&counts_a, &counts_b))
@@ -220,6 +223,16 @@ pub fn common_part_of_links_u64(
     )?)
 }
 
+/// The distances with NaN for the missing ones, which the kernel leaves out: the slot behind a null
+/// holds any value.
+fn distances_or_nan(array: &Float64Array) -> Cow<'_, [f64]> {
+    if array.null_count() == 0 {
+        Cow::Borrowed(&array.values()[..])
+    } else {
+        Cow::Owned(array.iter().map(|v| v.unwrap_or(f64::NAN)).collect())
+    }
+}
+
 /// CPC of two aligned distance distributions.
 #[pyfunction]
 pub fn common_part_of_commuters_distance(
@@ -236,5 +249,8 @@ pub fn common_part_of_commuters_distance(
         .as_any()
         .downcast_ref::<Float64Array>()
         .ok_or_else(|| PyValueError::new_err("values_b must be float64"))?;
-    Ok(core_cpc_distance(a.values(), b.values()))
+    Ok(core_cpc_distance(
+        &distances_or_nan(a),
+        &distances_or_nan(b),
+    ))
 }

@@ -28,6 +28,7 @@ from fastmob.utils._common import (
     _from_native,
     _pick_existing_column,
     _plain_ids,
+    _sort_keeping_ties,
     _strip_time_zone,
     _with_datetime_column,
 )
@@ -575,7 +576,7 @@ def activity_transition_matrix(
 
     sort_cols = [col for col in (user_id_col, timestamp_col) if col]
     if sort_cols:
-        df = df.sort(sort_cols)
+        df = _sort_keeping_ties(df, sort_cols)
 
     if len(df) == 0:
         return nw.from_dict({"activity": []}, backend=nw_df.implementation).to_native()

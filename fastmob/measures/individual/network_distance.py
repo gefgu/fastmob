@@ -14,7 +14,14 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob._core import haversine_m_batch
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import _detect_trajectory_columns, _from_native, _merge_signed_zeros, _prepare_trajectory
+from fastmob.utils._common import (
+    _detect_trajectory_columns,
+    _from_native,
+    _merge_signed_zeros,
+    _plain_ids,
+    _prepare_trajectory,
+    _restore_ids,
+)
 
 from ...network.road_graph import RoadNetwork
 from ...network.snap import snap_locations_to_graph
@@ -258,8 +265,9 @@ def radius_of_gyration_road(
             f"Could not detect a user-id column. Available columns: {df.columns}. Pass uid_col explicitly."
         )
 
+    source = df
     df = (
-        _merge_signed_zeros(df, uid_col)
+        _plain_ids(_merge_signed_zeros(df, uid_col), uid_col)
         .drop_nulls(subset=[uid_col, lat_col, lng_col])
         .with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
     )
@@ -298,7 +306,7 @@ def radius_of_gyration_road(
     result = result.with_columns((nw.col("__mean_sq__") ** 0.5).alias("radius_of_gyration")).select(
         [uid_col, "radius_of_gyration"]
     )
-    return result.to_native()
+    return _restore_ids(result.to_native(), source, uid_col)
 
 
 # Compatibility aliases retained for callers that adopted the first network

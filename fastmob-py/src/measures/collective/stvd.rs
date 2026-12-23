@@ -24,9 +24,10 @@ pub fn mean_area_volume_arrow(
     let starts_us = as_nullable_timestamp_us_array(starts_us, "starts_us")?;
     let ends_us = as_nullable_timestamp_us_array(ends_us, "ends_us")?;
 
+    let valid_rows = arrow_valid_rows(&[&area_codes, &user_codes, &starts_us, &ends_us])?;
+
     let rows = py
         .detach(|| {
-            let valid_rows = arrow_valid_rows(&[&area_codes, &user_codes, &starts_us, &ends_us]);
             mean_area_volume_impl(
                 arrow_values(&area_codes),
                 arrow_values(&user_codes),

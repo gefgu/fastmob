@@ -522,6 +522,41 @@ def _skip_missing_coordinates(df: nw.DataFrame, lat_col: str, lng_col: str) -> n
     return df
 
 
+def _sort_keeping_ties(df: nw.DataFrame, columns: list[str]) -> nw.DataFrame:
+    """Sort by ``columns``; rows that tie keep their input order.
+
+    Polars needs to be asked for a stable sort. pandas is asked too (it matters with one column: with several it is
+    stable anyway) and PyArrow's sort is documented as stable. Any other backend gets a row number as last key.
+    Rows with a null come first.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Rows to sort.
+    columns : list of str
+        Sort columns, the first one most significant.
+
+    Returns
+    -------
+    narwhals.DataFrame
+        The sorted rows.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> df = nw.from_native(pd.DataFrame({"t": [2, 1, 2], "v": [0, 1, 2]}), eager_only=True)
+    >>> _sort_keeping_ties(df, ["t"]).get_column("v").to_list()
+    [1, 0, 2]
+    """
+    if df.implementation is nw.Implementation.POLARS:
+        return _from_native(df.to_native().sort(columns, maintain_order=True))
+    if df.implementation is nw.Implementation.PANDAS:
+        return _from_native(df.to_native().sort_values(columns, kind="stable", na_position="first"))
+    if df.implementation is nw.Implementation.PYARROW:
+        return df.sort(columns)
+    return df.with_row_index(ROW_ORDER_COL).sort([*columns, ROW_ORDER_COL]).drop(ROW_ORDER_COL)
+
+
 def _parsed_datetimes(df: nw.DataFrame, *columns: str) -> nw.DataFrame:
     """Parse the ``columns`` that are not datetimes yet (strings, objects); datetime columns are left untouched.
 
@@ -754,6 +789,8 @@ def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
        its type back with `_restore_ids`.
     3. ``-0.0`` in a float column of a PyArrow table becomes ``0.0``: PyArrow groups the two apart, while pandas,
        Polars and fastmob's kernels take them for one id.
+    4. An extension column of a PyArrow table, such as a UUID one, becomes its storage array: PyArrow cannot group
+       or join it. `_restore_ids` gives the type back.
 
     Columns that are fine already are not touched.
 
@@ -784,13 +821,30 @@ def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
     df = df.with_columns(*objects) if objects else df
     if df.implementation is not nw.Implementation.PYARROW:
         return df
-    return _decode_categoricals(_merge_signed_zeros(df, *columns), *columns)
+    return _decode_categoricals(_merge_signed_zeros(_unwrap_extensions(df, *columns), *columns), *columns)
+
+
+def _unwrap_extensions(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
+    """Replace each of the ``columns`` of a PyArrow table that has an extension type by its storage array.
+
+    >>> import narwhals as nw, pyarrow as pa
+    >>> table = pa.table({"uid": pa.ExtensionArray.from_storage(pa.uuid(), pa.array([bytes(16)], pa.binary(16)))})
+    >>> str(_unwrap_extensions(nw.from_native(table, eager_only=True), "uid").to_native().schema.field("uid").type)
+    'fixed_size_binary[16]'
+    """
+    table = df.to_native()
+    for column in dict.fromkeys(columns):
+        if column not in df.columns:
+            continue
+        if isinstance(table.schema.field(column).type, pa.BaseExtensionType):
+            table = table.set_column(table.column_names.index(column), column, _storage_array(table.column(column)))
+    return df if table is df.to_native() else _from_native(table)
 
 
 def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | None) -> IntoDataFrame:
     """Give the id columns of a result the type they have in ``source``, where computing them lost it.
 
-    A PyArrow dictionary column is decoded by `_plain_ids`, and a Polars enum comes back from the kernels as a
+    A PyArrow dictionary or extension column is made plain by `_plain_ids`, and a Polars enum comes back from the kernels as a
     categorical, which Polars does not join or concatenate with the enum. Other columns are returned unchanged.
 
     >>> import narwhals as nw, pyarrow as pa
@@ -813,9 +867,13 @@ def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | No
     for column in dict.fromkeys(columns):
         if column is None or column not in source.columns or column not in result.column_names:
             continue
+        kind = source.to_native().schema.field(column).type
+        position = result.column_names.index(column)
         if isinstance(source.schema[column], (nw.Categorical, nw.Enum)):
-            position = result.column_names.index(column)
             result = result.set_column(position, column, result.column(column).combine_chunks().dictionary_encode())
+        elif isinstance(kind, pa.BaseExtensionType) and result.schema.field(column).type != kind:
+            storage = result.column(column).combine_chunks().cast(kind.storage_type)
+            result = result.set_column(position, column, pa.ExtensionArray.from_storage(kind, storage))
     return result
 
 
@@ -848,6 +906,23 @@ def _to_arrow_columns(df: nw.DataFrame, columns: Iterable[str | None]) -> dict[s
     # One table conversion, so polars rechunks the columns concurrently.
     table = df.select(names).to_arrow()
     return {name: _single_chunk(table.column(name)) for name in names}
+
+
+def _storage_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
+    """Return the storage of an extension array, such as the bytes of a UUID column; other arrays unchanged.
+
+    PyArrow cannot group, sort or join extension types, and the kernels do not read them.
+
+    >>> import pyarrow as pa
+    >>> ids = pa.ExtensionArray.from_storage(pa.uuid(), pa.array([bytes(16)], pa.binary(16)))
+    >>> str(_storage_array(ids).type)
+    'fixed_size_binary[16]'
+    """
+    if not isinstance(values.type, pa.BaseExtensionType):
+        return values
+    if isinstance(values, pa.ChunkedArray):
+        return pa.chunked_array([chunk.storage for chunk in values.chunks], values.type.storage_type)
+    return values.storage
 
 
 def _decoded_arrow(values: ColumnLike) -> pa.Array:
@@ -1117,9 +1192,9 @@ def _factorize_arrow_values(values: ColumnLike, *, sort: bool, labels: bool = Tr
         values = values.combine_chunks()
     # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it keeps its
     # meaning (zero rows, or one missing group).
-    encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else values
+    encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else _storage_array(values)
     # The kernel reads string dictionaries; other categorical values are factorized decoded. Labels come from
-    # ``values``, so they keep the dictionary type.
+    # ``values``, so they keep the dictionary or extension type.
     if pa.types.is_dictionary(values.type) and values.type.value_type not in (pa.string(), pa.large_string()):
         encodable = values.dictionary_decode()
     raw_codes, raw_representatives = factorize_arrow(encodable, sort)
@@ -1734,8 +1809,7 @@ def _prepare_trajectory(
         df = df.drop_nulls(subset=with_nulls)
     # Sorting rows that are already in order moves nothing, and costs seconds in pandas.
     if sort and not _already_sorted(df, uid_col, datetime_col):
-        sort_cols = [uid_col, datetime_col, ROW_ORDER_COL] if uid_col else [datetime_col, ROW_ORDER_COL]
-        df = df.with_row_index(ROW_ORDER_COL).sort(*sort_cols).drop(ROW_ORDER_COL)
+        df = _sort_keeping_ties(df, [uid_col, datetime_col] if uid_col else [datetime_col])
     elif sort and df.implementation.is_pandas_like():
         # The sort also gave the result its own memory: without a copy, writing into it would write into the input.
         df = _from_native(df.to_native().copy())

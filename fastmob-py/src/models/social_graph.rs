@@ -5,7 +5,7 @@ use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::utils::{arrow_values, as_i64_array, clamped_usize_values, i64_results_into_arrow};
+use crate::utils::{arrow_values, as_i64_array, i64_results_into_arrow, non_negative_usize_values};
 
 /// The kernels' `usize` CSR as the `i64` Python receives.
 fn signed_csr((starts, neighbors): (Vec<usize>, Vec<usize>)) -> (Vec<i64>, Vec<i64>) {
@@ -30,8 +30,8 @@ pub fn model_social_graph_edges_to_csr(
     dsts: PyReadonlyArray1<i64>,
     n_nodes: usize,
 ) -> PyResult<(Vec<i64>, Vec<i64>)> {
-    let sources = clamped_usize_values(srcs.as_slice()?);
-    let destinations = clamped_usize_values(dsts.as_slice()?);
+    let sources = non_negative_usize_values(srcs.as_slice()?, "sources")?;
+    let destinations = non_negative_usize_values(dsts.as_slice()?, "destinations")?;
     Ok(signed_csr(edges_to_csr(&sources, &destinations, n_nodes)))
 }
 
@@ -54,8 +54,8 @@ pub fn model_social_graph_edges_to_csr_arrow(
 ) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let srcs = as_i64_array(srcs, "srcs")?;
     let dsts = as_i64_array(dsts, "dsts")?;
-    let sources = clamped_usize_values(arrow_values(&srcs));
-    let destinations = clamped_usize_values(arrow_values(&dsts));
+    let sources = non_negative_usize_values(arrow_values(&srcs), "sources")?;
+    let destinations = non_negative_usize_values(arrow_values(&dsts), "destinations")?;
     Ok(csr_into_arrow(edges_to_csr(
         &sources,
         &destinations,

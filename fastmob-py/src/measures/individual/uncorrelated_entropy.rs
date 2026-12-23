@@ -48,7 +48,7 @@ pub fn uncorrelated_entropy_presorted(
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     validate_coordinate_lengths(latitudes.len(), longitudes.len())?;
     let ends = ends.as_usize_slice()?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     let values = py

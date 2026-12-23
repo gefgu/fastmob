@@ -70,7 +70,7 @@ pub fn jump_lengths_indexed<'py>(
     let indices = indices.as_u64_slice()?;
     let ends = ends.as_u64_slice()?;
     validate_indexed_ends_u64(latitudes.len(), indices, ends).map_err(PyValueError::new_err)?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     let jumps = py

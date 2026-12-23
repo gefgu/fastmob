@@ -43,7 +43,7 @@ pub fn recency_rank_values_indexed<'py>(
 ) -> PyResult<RecencyRankValues<'py>> {
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let ranked = recency_rank_indexed_values_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),
@@ -65,7 +65,7 @@ pub fn recency_rank_presorted<'py>(
 ) -> PyResult<RecencyRankValues<'py>> {
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let ranked = recency_rank_presorted_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),

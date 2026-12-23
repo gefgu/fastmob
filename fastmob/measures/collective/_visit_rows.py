@@ -11,7 +11,7 @@ from fastmob.utils._common import (
     _detect_trajectory_columns,
     _drop_null_datetimes,
     _from_native,
-    _merge_signed_zeros,
+    _plain_ids,
     _skip_missing_coordinates,
     _with_datetime_column,
 )
@@ -84,7 +84,7 @@ def _visit_rows(
         df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
     columns = [datetime_col, lat_col, lng_col] + ([uid_col] if keep_uid and uid_col is not None else [])
-    df = _merge_signed_zeros(_with_datetime_column(df.select(columns), datetime_col), uid_col)
+    df = _plain_ids(_with_datetime_column(df.select(columns), datetime_col), uid_col)
     df = _skip_missing_coordinates(_drop_null_datetimes(df, datetime_col), lat_col, lng_col)
     df = df.drop_nulls(subset=[lat_col, lng_col])
     return df, datetime_col, lat_col, lng_col, uid_col

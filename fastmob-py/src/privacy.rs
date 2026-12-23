@@ -106,7 +106,15 @@ pub fn privacy_assess_risk(
             "force_instances is not supported with externally assigned location_ids",
         ));
     }
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
+    if provided_location_ids
+        .as_ref()
+        .is_some_and(|ids| ids.len() != latitudes.len())
+    {
+        return Err(PyValueError::new_err(
+            "location_ids must have the same length as latitudes",
+        ));
+    }
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     let row_is_valid = |row: usize| valid_rows.as_ref().is_none_or(|rows| rows[row]);

@@ -3,7 +3,6 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::validate_coordinate_lengths;
 use crate::utils::{
     ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_nullable_f64_array, h3_resolution,
     i32_results_into_arrow,
@@ -23,9 +22,7 @@ pub fn h3_cluster_labels_arrow(
     let resolution = h3_resolution(resolution, "H3 resolution")?;
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
-    // Checked first: reading the null masks of columns of different lengths panics.
-    validate_coordinate_lengths(latitudes.len(), longitudes.len())?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let ends = group_ends.as_usize_slice()?;
     let labels = py
         .detach(|| {

@@ -48,7 +48,7 @@ fn indexed_inputs<'a>(
     let indices = indices.as_usize_slice()?;
     let ends = ends.as_usize_slice()?;
     let timestamps_ms = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
-    let valid_rows = arrow_valid_rows(&[&timestamps_ms]);
+    let valid_rows = arrow_valid_rows(&[&timestamps_ms])?;
     validate_indexed_ends(timestamps_ms.len(), indices, ends).map_err(PyValueError::new_err)?;
     Ok(IndexedInputs {
         timestamps_ms,

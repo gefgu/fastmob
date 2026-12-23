@@ -8,13 +8,13 @@ from __future__ import annotations
 import datetime as dt
 import re
 import warnings
-from functools import cached_property
+from functools import cached_property, partial
 
 import pandas as pd
 import polars as pl
 import pyarrow as pa
 import pytest
-from fastmob import preprocessing
+from fastmob import preprocessing, privacy
 from fastmob.core import Positionfixes, Staypoints
 from fastmob.measures import collective, individual
 
@@ -180,3 +180,13 @@ def test_string_datetimes_are_simplified_like_datetimes():
     kept = preprocessing.simplify(_to_variant(df, "string-pandas"), is_sorted=True)
 
     assert kept.index.tolist() == preprocessing.simplify(df, is_sorted=True).index.tolist()
+
+
+@pytest.mark.parametrize("force_instances", [False, True])
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_time_risk_accepts_datetime_type(variant, force_instances):
+    # Not among the golden calls, and the one attack that reads the time of each visit.
+    call = partial(privacy.location_time_risk, knowledge_length=2, h3_resolution=8, force_instances=force_instances)
+    df = snapshot._dwell()
+
+    assert _call(call, _to_variant(df, variant)) == _call(call, _to_variant(df, _baseline(variant)))

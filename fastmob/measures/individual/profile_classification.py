@@ -25,6 +25,7 @@ from fastmob.utils._common import (
     _parsed_datetimes,
     _plain_ids,
     _restore_ids,
+    _sort_keeping_ties,
 )
 
 from .diversity import diversity
@@ -166,7 +167,7 @@ def compute_profiles(
 ) -> IntoDataFrame:
     """Compute per-user mobility-profile metrics and assign profile labels.
 
-    1. Resolves the columns and sorts the stays by user and start.
+    1. Resolves the columns, skips stays with a null start or end and sorts the rest by user and start.
     2. Computes intermittency and degree of return with `intermittance_and_degree_of_return`
        (gaps imputed), counting ``(location, purpose)`` pairs as places when there is a purpose
        column.
@@ -279,8 +280,10 @@ def compute_profiles(
         location_token_col = location_id_col
         df = nw_visits
 
-    dated = _parsed_datetimes(_drop_null_datetimes(df, start_col), start_col, end_col)
-    df = dated.sort([user_id_col, start_col])
+    dated = _parsed_datetimes(_drop_null_datetimes(df, start_col, end_col), start_col, end_col)
+    if len(dated) == 0:
+        raise ValueError(f"need at least {n_clusters} users with finite profiling metrics, got 0")
+    df = _sort_keeping_ties(dated, [user_id_col, start_col])
 
     profiles = intermittance_and_degree_of_return(
         df.to_native(), user_id_col=user_id_col, location_id_col=location_token_col, impute_gaps=True

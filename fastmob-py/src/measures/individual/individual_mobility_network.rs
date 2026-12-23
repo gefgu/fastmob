@@ -51,7 +51,7 @@ pub fn individual_mobility_network_indexed<'py>(
 ) -> PyResult<MobilityNetwork<'py>> {
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let network = individual_mobility_network_indexed_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),
@@ -75,7 +75,7 @@ pub fn individual_mobility_network_presorted<'py>(
 ) -> PyResult<MobilityNetwork<'py>> {
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let network = individual_mobility_network_presorted_impl(
         arrow_values(&latitudes),
         arrow_values(&longitudes),

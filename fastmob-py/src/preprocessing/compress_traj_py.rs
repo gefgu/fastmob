@@ -116,7 +116,7 @@ pub fn compress_trajectory_representatives_indexed(
     let latitudes = as_nullable_f64_array(latitudes, "latitudes")?;
     let longitudes = as_nullable_f64_array(longitudes, "longitudes")?;
     validate_indexed_ends(latitudes.len(), sorted_indices, ends).map_err(PyValueError::new_err)?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let representatives = py.detach(|| {
         compress_trajectory_representatives_indexed_impl(
             arrow_values(&latitudes),

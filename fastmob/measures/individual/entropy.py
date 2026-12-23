@@ -17,6 +17,7 @@ from fastmob.utils._common import (
     _pick_existing_column,
     _plain_ids,
     _restore_ids,
+    _sort_keeping_ties,
 )
 from fastmob.utils._user_ranges import _already_sorted
 
@@ -78,7 +79,7 @@ def _ordered_visits(
     if timestamp_col:
         df = _drop_null_datetimes(df, timestamp_col)
         if not (user_id_col and _already_sorted(df, user_id_col, timestamp_col)):
-            df = df.sort([user_id_col, timestamp_col] if user_id_col else timestamp_col)
+            df = _sort_keeping_ties(df, [user_id_col, timestamp_col] if user_id_col else [timestamp_col])
     df = df.filter(~nw.col(location_id_col).is_null())
     return df, user_id_col, location_id_col
 

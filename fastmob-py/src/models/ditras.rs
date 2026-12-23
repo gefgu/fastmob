@@ -6,7 +6,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use super::{AgentPoints, agent_points_into_arrow};
 use crate::utils::{
     arrow_values, as_complete_f64_array, as_f64_array, as_i32_array, as_i64_array,
-    clamped_usize_values,
+    non_negative_usize_values,
 };
 
 /// DITRAS: agents that follow their Markov diaries, choosing places by gravity.
@@ -47,14 +47,15 @@ pub fn model_ditras_simulate_agents_arrow(
     let locations = as_i32_array(diary_abs_locs, "diary_abs_locs")?;
     let starts = as_i64_array(diary_starts, "diary_starts")?;
     let ends = as_i64_array(diary_ends, "diary_ends")?;
-    let starts = clamped_usize_values(arrow_values(&starts));
-    let ends = clamped_usize_values(arrow_values(&ends));
+    let starts = non_negative_usize_values(arrow_values(&starts), "starts")?;
+    let ends = non_negative_usize_values(arrow_values(&ends), "ends")?;
     let start_locations = starting_locs
         .map(|values| as_i64_array(values, "starting_locs"))
         .transpose()?;
     let start_locations = start_locations
         .as_ref()
-        .map(|array| clamped_usize_values(arrow_values(array)));
+        .map(|array| non_negative_usize_values(arrow_values(array), "starting_locs"))
+        .transpose()?;
     let (agents, out_lats, out_lngs, out_ts) = simulate_ditras_agents_impl(
         arrow_values(&lats),
         arrow_values(&lngs),

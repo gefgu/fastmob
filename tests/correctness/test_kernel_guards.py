@@ -78,3 +78,78 @@ def test_wasserstein_kernel_rejects_nan():
     # Samples of different sizes with a NaN used to loop forever.
     with pytest.raises(ValueError, match="NaN"):
         _core.wasserstein(pa.array([1.0, np.nan]), pa.array([1.0]))
+
+
+_U64 = pa.uint64()
+_THREE = pa.array([1.0, 2.0, 3.0])
+_SHORT = pa.array([1.0, None], pa.float64())  # shorter than the others, and holding a null
+_CODES = pa.array([1, 2, 3], pa.uint32())
+_TIMES = pa.array([0, 1, 2], pa.timestamp("us"))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(
+            lambda: _core.individual_mobility_network_presorted(_THREE, _SHORT, pa.array([3], _U64), False),
+            id="network",
+        ),
+        pytest.param(lambda: _core.recency_rank_presorted(_THREE, _SHORT, pa.array([3], _U64)), id="recency rank"),
+        pytest.param(lambda: _core.latlng_to_h3_arrow(_THREE, _SHORT, 9), id="h3 cells"),
+        pytest.param(
+            lambda: _core.mean_area_volume_arrow(_CODES, pa.array([1, None], pa.uint32()), _TIMES, _TIMES), id="stvd"
+        ),
+        pytest.param(
+            lambda: _core.daily_unique_location_histogram_arrow(_CODES, pa.array([1, None], pa.uint32()), _TIMES),
+            id="daily locations",
+        ),
+        pytest.param(
+            lambda: _core.common_part_of_links(_CODES, _CODES.slice(0, 2), None, _CODES, _CODES, None), id="links"
+        ),
+        pytest.param(
+            lambda: _core.privacy_assess_risk(
+                pa.array([1.0, None]),
+                pa.array([1.0, 2.0]),
+                pa.array([2], _U64),
+                pa.array([0], _U64),
+                "location",
+                1,
+                location_ids=pa.array([1, 2, 3], _U64),
+            ),
+            id="privacy ids",
+        ),
+    ],
+)
+def test_columns_of_different_lengths_are_an_error(call):
+    with pytest.raises(ValueError, match="length"):
+        call()
+
+
+@pytest.mark.parametrize("length", [2, 4])
+def test_segment_bucket_ids_must_have_one_value_per_row(length):
+    with pytest.raises(ValueError, match="bucket_ids"):
+        _core.segment_trajectory_indexed(
+            _THREE,
+            _THREE,
+            pa.array([0, 1000, 2000], pa.int64()),
+            pa.array([0, 1, 2], _U64),
+            pa.array([3], _U64),
+            _core.SegmentConfig(method="value_change"),
+            pa.array(range(length), pa.int64()),
+        )
+
+
+@pytest.mark.parametrize("ends", [[2, 1, 3], [9]])
+def test_next_location_models_reject_bad_ends(ends):
+    with pytest.raises(ValueError, match="range end"):
+        _core.NextLocationModels(_CODES, pa.array([0, 1, 2], _U64), pa.array(ends, _U64))
+
+
+def test_social_graph_edges_reject_negative_ids():
+    with pytest.raises(ValueError, match="negative"):
+        _core.model_social_graph_edges_to_csr_arrow(pa.array([-1], pa.int64()), pa.array([2], pa.int64()), 3)
+
+
+def test_cpc_distance_skips_null_distances():
+    observed = pa.array([5.0, None], pa.float64())
+    assert _core.common_part_of_commuters_distance(observed, pa.array([5.0])) == 1.0

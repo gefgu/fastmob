@@ -10,7 +10,6 @@ from fastmob._core import diversity_users
 from fastmob.constants import (
     DATETIME_CANDIDATES,
     LOCATION_CANDIDATES,
-    ROW_ORDER_COL,
     TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
 )
@@ -24,6 +23,7 @@ from fastmob.utils._common import (
     _plain_ids,
     _require_column,
     _restore_ids,
+    _sort_keeping_ties,
 )
 from fastmob.utils._user_ranges import _already_sorted
 
@@ -106,12 +106,8 @@ def diversity(
         order.append(datetime_col)
     if len(order) == 2 and _already_sorted(plain, *order):
         order = []  # the sort would leave every row where it is
-    if order and plain.implementation is nw.Implementation.POLARS:
-        # Rows that tie keep their input order. A stable sort is 1.5x faster than a row number as last key.
-        plain = _from_native(plain.to_native().sort(order, maintain_order=True))
-    elif order:
-        # No other backend promises a stable sort, so the row number decides ties.
-        plain = plain.with_row_index(ROW_ORDER_COL).sort([*order, ROW_ORDER_COL])
+    if order:
+        plain = _sort_keeping_ties(plain, order)
     location_codes, user_ids, ends = _location_sequences(plain, user_id_col, location_id_col)
     values = np.asarray(diversity_users(location_codes, ends), dtype=np.float64)
 

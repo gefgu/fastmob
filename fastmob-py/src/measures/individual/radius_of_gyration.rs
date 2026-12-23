@@ -72,7 +72,7 @@ pub fn radius_of_gyration_grouped<'py>(
         .map(|codes| as_u32_array(codes, "codes"))
         .transpose()?;
     let codes = codes.as_ref().map(arrow_values);
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     let (values, validity) = py

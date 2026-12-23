@@ -1,3 +1,4 @@
+use arrow_array::Array;
 use std::str::FromStr;
 
 use fastmob_core::preprocessing::segment::{
@@ -215,6 +216,11 @@ pub fn segment_trajectory_indexed(
         .map(|ids| as_i64_array(ids, "bucket_ids"))
         .transpose()?;
     let bucket_slice = bucket_ids.as_ref().map(arrow_values);
+    if bucket_slice.is_some_and(|ids| ids.len() != latitudes.as_ref().len()) {
+        return Err(PyValueError::new_err(
+            "bucket_ids must have one value per row",
+        ));
+    }
     let segment_ids = run_indexed_timed_coordinate_arrow_ms(
         py,
         latitudes,

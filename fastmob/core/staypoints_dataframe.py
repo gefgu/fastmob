@@ -22,6 +22,8 @@ from fastmob.utils._common import (
     _own_data,
     _parsed_datetimes,
     _pick_existing_column,
+    _plain_ids,
+    _restore_ids,
     _uint64_series,
 )
 
@@ -322,7 +324,7 @@ class Staypoints(BaseDataFrame):
         ).drop("cluster")
 
         group_cols = [self.uid_col, "location_id"] if self.uid_col else ["location_id"]
-        located = nwc.filter(~nw.col("location_id").is_null())
+        located = _plain_ids(nwc.filter(~nw.col("location_id").is_null()), self.uid_col)
         locations_df = located.group_by(group_cols).agg(
             nw.col(self.lat_col).mean().alias("center_lat"),
             nw.col(self.lng_col).mean().alias("center_lng"),
@@ -330,7 +332,8 @@ class Staypoints(BaseDataFrame):
         )
 
         staypoints_with_location = self._with_frame(nwc.to_native())
-        locations = Locations(locations_df.to_native(), uid_col=self.uid_col, scope="user", scheme="cluster")
+        catalogue = _restore_ids(locations_df.to_native(), nwc, self.uid_col)
+        locations = Locations(catalogue, uid_col=self.uid_col, scope="user", scheme="cluster")
         return locations, staypoints_with_location
 
     def generate_global_locations(self, h3_resolution: int = 9) -> tuple[Locations, Staypoints]:

@@ -10,7 +10,14 @@ import numpy as np
 import pyarrow as pa
 
 from fastmob.constants import LNG_CANDIDATES
-from fastmob.utils._common import _as_arrow, _from_native, _in_backend_of, _pick_existing_column, _require_columns
+from fastmob.utils._common import (
+    _as_arrow,
+    _from_native,
+    _in_backend_of,
+    _pick_existing_column,
+    _plain_ids,
+    _require_columns,
+)
 
 from .base import BaseDataFrame
 
@@ -150,7 +157,7 @@ class Locations(BaseDataFrame):
         _require_columns(nw_df, [self.location_id_col, self.center_lat_col, self.center_lng_col], "Locations")
         user_scoped = self.scope == "user" and self.uid_col is not None
         key_cols = [self.uid_col, self.location_id_col] if user_scoped else [self.location_id_col]
-        if len(nw_df.select(key_cols).unique()) != len(nw_df):
+        if len(_plain_ids(nw_df.select(key_cols), *key_cols).unique()) != len(nw_df):
             raise ValueError(f"Locations requires unique rows by {key_cols}")
         if self.scope == "global":
             if nw_df.get_column(self.location_id_col).null_count() > 0:

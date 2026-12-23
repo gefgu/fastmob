@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import uuid
 import warnings
-from functools import cached_property
+from functools import cached_property, partial
+from typing import get_args
 
 import numpy as np
 import pandas as pd
@@ -17,6 +18,7 @@ import pytest
 from fastmob import preprocessing
 from fastmob.core import Staypoints, TrajDataFrame
 from fastmob.measures import individual
+from fastmob.measures.individual.mobility_profiling import COLD_START_STRATEGIES
 
 from tests.golden import snapshot
 
@@ -226,3 +228,86 @@ def test_categorical_uid_with_unused_and_unordered_categories():
 
     np.testing.assert_allclose(result["radius_of_gyration"].to_numpy(), expected["radius_of_gyration"].to_numpy())
     assert result["uid"].tolist() == expected["uid"].tolist()
+
+
+@pytest.mark.parametrize("backend", [*BACKENDS, "enum"])
+@pytest.mark.parametrize("strategy", get_args(COLD_START_STRATEGIES))
+@pytest.mark.parametrize("measure", [individual.intermittance_and_degree_of_return, individual.exploration_profiling])
+def test_cold_start_strategies_accept_categorical_ids(measure, strategy, backend):
+    fn = partial(measure, cold_start_strategy=strategy)
+    visits = snapshot._visits()
+    if backend == "enum":
+        plain, categorical = pl.from_pandas(visits), _to_enum(visits)
+    else:
+        plain = _to_backend(visits, backend, categorical=False)
+        categorical = _to_backend(visits, backend, categorical=True)
+
+    assert _call(fn, categorical) == _call(fn, plain)
+
+
+class _UuidFrames(_Frames):
+    """The golden fixtures as PyArrow tables whose user ids are UUIDs, or with ``raw`` their 16 bytes."""
+
+    def __init__(self, *, raw: bool):
+        super().__init__("pyarrow", categorical=False)
+        self.raw = raw
+
+    def _frame(self, df):
+        table = pa.Table.from_pandas(df, preserve_index=False)
+        for column in {"uid", "user_id"} & set(table.column_names):
+            values = [uuid.uuid5(uuid.NAMESPACE_OID, str(value)).bytes for value in table.column(column).to_pylist()]
+            ids = pa.array(values, pa.binary(16))
+            ids = ids if self.raw else pa.ExtensionArray.from_storage(pa.uuid(), ids)
+            table = table.set_column(table.column_names.index(column), column, ids)
+        return table
+
+
+def _hex_ids(result: object, ids_type: pa.DataType) -> object:
+    """Return a result with every id column of type ``ids_type`` written as hex, so that two types compare.
+
+    Fails on an id column of the other type: a result has to give the ids back as it got them.
+    """
+    if isinstance(result, (tuple, list)):
+        return type(result)(_hex_ids(item, ids_type) for item in result)
+    if not isinstance(result, pa.Table):
+        return result
+    for position, field in enumerate(result.schema):
+        if field.type == pa.uuid() or pa.types.is_fixed_size_binary(field.type) or pa.types.is_binary(field.type):
+            # The bytes reference may come back as variable-length binary; a UUID result has to stay a UUID.
+            assert ids_type != pa.uuid() or field.type == ids_type, field.name
+            values = result.column(position).combine_chunks()
+            values = values.storage if field.type == pa.uuid() else values
+            text = [None if value is None else value.hex() for value in values.to_pylist()]
+            result = result.set_column(position, field.name, pa.array(text, pa.string()))
+    return result
+
+
+def _check_uuid_call(fn, dwell: bool) -> None:
+    """Compare ``fn`` on UUID ids with ``fn`` on the same ids as bytes, which every backend can group."""
+    raw, typed = _UuidFrames(raw=True), _UuidFrames(raw=False)
+    try:
+        expected = _call(lambda data: _hex_ids(fn(data), pa.binary(16)), raw.dwell if dwell else raw)
+    except Exception:  # noqa: BLE001 - what the bytes cannot do either is not about the UUID type
+        pytest.skip("fails with binary ids too")
+
+    assert _call(lambda data: _hex_ids(fn(data), pa.uuid()), typed.dwell if dwell else typed) == expected
+
+
+@pytest.mark.parametrize("name", snapshot._traj_calls())
+def test_trajectory_call_accepts_uuid_ids(name):
+    _check_uuid_call(snapshot._traj_calls()[name], dwell=True)
+
+
+@pytest.mark.parametrize("name", CONTEXT_CALLS)
+def test_other_call_accepts_uuid_ids(name):
+    _check_uuid_call(CONTEXT_CALLS[name], dwell=False)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [individual.jump_lengths, individual.radius_of_gyration, individual.home_location, preprocessing.stay_locations],
+)
+def test_output_uid_stays_a_uuid(call):
+    result = call(_UuidFrames(raw=False).dwell)
+
+    assert result.schema.field("uid").type == pa.uuid()

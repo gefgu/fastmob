@@ -32,7 +32,6 @@ from fastmob.utils._common import (
     _as_local_time,
     _column_attribute,
     _drop_null_datetimes,
-    _empty_like,
     _factorize_arrow_values,
     _from_native,
     _parsed_datetimes,
@@ -202,7 +201,6 @@ def _expand_to_5min_trajectory(
     uid_values, sorted_indices, ends = _build_indexed_user_ranges(
         len(nw_df), _uid_arrow(nw_df, user_id_col), timestamps=start_timestamps
     )
-    columns = [user_id_col, _TRAJECTORY_TIMESTAMP_COL, location_id_col, _RUN_LENGTH_COL]
 
     if impute_gaps and clock is None:
         # The kernel picks the filling locations itself, so it takes location codes.
@@ -210,16 +208,12 @@ def _expand_to_5min_trajectory(
         user_range_idx, timestamps_ms, location_codes_out, run_lengths = (
             expand_5min_trajectory_with_imputation_batch_indexed(start_ms, end_ms, location_codes, sorted_indices, ends)
         )
-        if len(user_range_idx) == 0:
-            return _from_native(_empty_like(nw_df, columns))
         location_values = pc.take(location_labels, _as_arrow(location_codes_out))
         run_length_values = _as_arrow(run_lengths)
     else:
         user_range_idx, timestamps_ms, source_row_idx = expand_5min_trajectory_batch_indexed(
             start_ms, end_ms, sorted_indices, ends
         )
-        if len(user_range_idx) == 0:
-            return _from_native(_empty_like(nw_df, columns))
         if impute_gaps:
             location_codes, location_labels = _factorize_arrow_values(nw_df.get_column(location_id_col), sort=False)
             users = np.asarray(_as_arrow(user_range_idx))
@@ -375,26 +369,20 @@ def _most_relevant(nw_df: nw.DataFrame, user_id_col: str, timestamp_col: str) ->
 
     rows = zip(
         relevance.get_column(user_id_col).to_list(),
-        relevance.get_column("location_key").to_list(),
+        range(len(relevance)),
         relevance.get_column("R_u").to_list(),
     )
-    known_users: list = []
-    known_locations: list = []
-    for uid, user_rows in groupby(rows, key=lambda row: row[0]):
-        _, locations, relevances = zip(*user_rows)
+    kept: list[int] = []
+    for _, user_rows in groupby(rows, key=lambda row: row[0]):
+        _, positions, relevances = zip(*user_rows)
         labels = cluster_kmeans(list(relevances), n_clusters=min(3, len(relevances)))
         most_visited = _cluster_ids_by_mean(list(relevances), labels, descending=True)[0]
-        for location, label in zip(locations, labels):
-            if label == most_visited:
-                known_users.append(uid)
-                known_locations.append(location)
+        kept.extend(position for position, label in zip(positions, labels) if label == most_visited)
 
-    if not known_users:
+    if not kept:
         return None
-    return nw.from_dict(
-        {user_id_col: known_users, "location_key": known_locations},
-        backend=nw_df.implementation,
-    )
+    # Rows of the frame itself, not a new one from lists: that keeps a categorical user column's type for the join.
+    return relevance[kept].select(user_id_col, "location_key")
 
 
 def _apply_cold_start_strategy(
@@ -642,12 +630,24 @@ def intermittance_and_degree_of_return(
         location_id_col = _pick_existing_column(nw_df.columns, LOCATION_CANDIDATES)
     if datetime_col is None:
         datetime_col = _pick_existing_column(nw_df.columns, _TIMESTAMP_CANDIDATES)
+    missing = [name for name, col in [("user_id", user_id_col), ("location_id", location_id_col)] if col is None]
+    if missing:
+        raise ValueError(
+            f"Could not detect required column(s): {missing}. Available columns: {nw_df.columns}. "
+            "Pass the column name(s) explicitly."
+        )
 
     source = nw_df
     # A stay is expanded from its start to its end, so it then needs both.
     end_timestamp_col = _pick_existing_column(nw_df.columns, END_TIMESTAMP_CANDIDATES) if use_trajectory else None
     expanding = datetime_col is not None and end_timestamp_col is not None
     nw_df = _drop_null_datetimes(nw_df, datetime_col, end_timestamp_col if expanding else None)
+    if len(nw_df) == 0:
+        # Returned here: PyArrow gives a literal column of an empty frame one row, and cannot join untyped columns.
+        columns = {user_id_col: source.get_column(user_id_col).head(0)}
+        for name in ("intermittency", "degree_of_return", "mean_return", "mean_exploration"):
+            columns[name] = nw.new_series(name, [], dtype=nw.Float64, backend=source.implementation)
+        return nw.from_dict(columns).to_native()
     nw_df = _plain_ids(nw_df, user_id_col, location_id_col)
     timestamp_col = datetime_col
     if expanding:

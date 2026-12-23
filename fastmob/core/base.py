@@ -50,26 +50,30 @@ def _rows_to_table(rows: Sequence[Sequence[Any]] | np.ndarray, names: Sequence[s
     return pa.table(dict(zip(names, arrays)))
 
 
-def _require_rename_sources(mapping: Mapping[Any, str], available: Collection[Any]) -> None:
-    """Raise ``ValueError`` for a column (or row position) to rename that is not in ``available``."""
+def _require_valid_rename(mapping: Mapping[Any, str], available: Collection[Any]) -> None:
+    """Raise ``ValueError`` when ``mapping`` cannot be applied to the columns (or row positions) ``available``.
+
+    A column to rename must exist, and its new name must not be that of a column that stays.
+    """
     missing = [source for source in mapping if source not in available]
     if missing:
         raise ValueError(f"Cannot rename {missing}: not among the columns {list(available)}")
+    for source, target in mapping.items():
+        if target in available and target not in mapping:
+            raise ValueError(f"Cannot rename {source!r} to {target!r}: the data already has a column {target!r}")
 
 
 def _rename_native_columns(df: IntoDataFrame, mapping: Mapping[Any, str]) -> IntoDataFrame:
-    """Rename the columns of a native dataframe, returning it unchanged if the backend refuses the rename.
+    """Rename the columns of a native dataframe.
 
-    A column to rename that ``df`` does not have raises ``ValueError``.
+    A column to rename that ``df`` does not have, or a new name already taken, raises ``ValueError``.
     """
     mapping = {source: target for source, target in mapping.items() if source != target}
     if not mapping:
         return df
-    _require_rename_sources(mapping, _from_native(df).columns)
-    try:
-        return _from_native(df).rename(mapping).to_native()
-    except Exception:  # noqa: BLE001
-        return df
+    frame = _from_native(df)
+    _require_valid_rename(mapping, frame.columns)
+    return frame.rename(mapping).to_native()
 
 
 class BaseDataFrame:

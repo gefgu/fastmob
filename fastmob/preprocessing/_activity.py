@@ -13,7 +13,15 @@ from typing import TYPE_CHECKING, overload
 import narwhals as nw
 
 from fastmob.preprocessing._transport_mode import _as_native_and_wrapper
-from fastmob.utils._common import _drop_null_datetimes, _from_native, _in_backend_of, _own_data, _with_datetime_column
+from fastmob.utils._common import (
+    _drop_null_datetimes,
+    _from_native,
+    _in_backend_of,
+    _own_data,
+    _plain_ids,
+    _restore_ids,
+    _with_datetime_column,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -246,7 +254,7 @@ def identify_locations(
 
     started_at_col = staypoints.started_at_col
     finished_at_col = staypoints.finished_at_col
-    stops = _drop_null_datetimes(stops, started_at_col)
+    stops = _drop_null_datetimes(_plain_ids(stops, uid_col), started_at_col)
     stops = _with_datetime_column(stops, started_at_col)
     stops = _with_datetime_column(stops, finished_at_col)
 
@@ -280,7 +288,8 @@ def identify_locations(
     location_col = locations.location_id_col
     if locations.uid_col != uid_col:
         home, work = home.rename({uid_col: locations.uid_col}), work.rename({uid_col: locations.uid_col})
-    catalogue = _from_native(locations.df)
+    source = _from_native(locations.df)
+    catalogue = _plain_ids(source, locations.uid_col)
     home, work = _in_backend_of(home, catalogue), _in_backend_of(work, catalogue)
     labeled = (
         catalogue.join(home, on=locations.uid_col, how="left")
@@ -299,7 +308,7 @@ def identify_locations(
     )
 
     return Locations(
-        labeled.to_native(),
+        _restore_ids(labeled.to_native(), source, locations.uid_col),
         uid_col=locations.uid_col,
         location_id_col=location_col,
         center_lat_col=locations.center_lat_col,

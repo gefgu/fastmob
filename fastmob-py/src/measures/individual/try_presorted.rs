@@ -151,7 +151,7 @@ pub fn mean_square_displacement_try_presorted(
         }
     };
     let timestamps = timestamp_values(timestamps, "timestamps")?;
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
     py.detach(|| {

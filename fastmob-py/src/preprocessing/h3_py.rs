@@ -95,7 +95,7 @@ pub fn h3_to_latlng_arrow(
 ) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
     let cells = as_nullable_u64_array(cells, "cells")?;
     let values = arrow_values(&cells);
-    let valid_rows = arrow_valid_rows(&[&cells]);
+    let valid_rows = arrow_valid_rows(&[&cells])?;
     let (lats, lngs) = py.detach(|| batch_cells_to_latlng(values, valid_rows.as_deref()));
     Ok((
         f64_results_into_arrow_nullable(lats),
@@ -134,7 +134,7 @@ pub fn latlng_to_h3_arrow(
 
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
 
     let cells = py.detach(|| batch_latlng_to_cells(lats, lngs, resolution, valid_rows.as_deref()));
 
@@ -156,7 +156,7 @@ pub fn latlng_to_h3_centered_arrow(
 
     let lats = arrow_values(&latitudes);
     let lngs = arrow_values(&longitudes);
-    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes]);
+    let valid_rows = arrow_valid_rows(&[&latitudes, &longitudes])?;
 
     let (cells, center_lats, center_lngs) =
         py.detach(|| batch_latlng_to_h3_centered(lats, lngs, resolution, valid_rows.as_deref()));

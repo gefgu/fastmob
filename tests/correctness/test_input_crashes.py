@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import narwhals as nw
+import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
@@ -10,6 +11,7 @@ import pytest
 from fastmob import preprocessing, privacy
 from fastmob.core import Locations, Positionfixes, Staypoints, TrajDataFrame
 from fastmob.measures import collective, individual
+from fastmob.measures.fitting import fit_values_to_truncated_powerlaw
 from fastmob.network import RoadNetwork, od_desire_lines
 
 from tests.golden import snapshot
@@ -194,3 +196,13 @@ def test_stvd_of_pyarrow_input_matches_pandas():
         return result.sort("location_id", "time_bin").rows()
 
     assert stvd("pyarrow") == stvd("pandas")
+
+
+def test_truncated_power_law_accepts_every_other_value_of_an_array():
+    # A slice with a step is not contiguous in memory.
+    values = np.random.default_rng(0).pareto(1.5, 400) + 1
+
+    strided = fit_values_to_truncated_powerlaw(values[::2])
+
+    for got, expected in zip(strided, fit_values_to_truncated_powerlaw(values[::2].copy())):
+        np.testing.assert_array_equal(got, expected)

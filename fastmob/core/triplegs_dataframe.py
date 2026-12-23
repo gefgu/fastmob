@@ -29,6 +29,7 @@ from fastmob.utils._common import (
     _plain_ids,
     _require_columns,
     _restore_ids,
+    _sort_keeping_ties,
 )
 
 from ._hierarchy_common import _UID_CODE_COL, _with_uid_codes
@@ -230,7 +231,7 @@ class Triplegs(BaseDataFrame):
         )
         source = _from_native(segmented)
         fixes = _as_naive_utc(_plain_ids(source, uid_col), datetime_col)
-        fixes = fixes.sort(([uid_col] if uid_col else []) + [datetime_col])
+        fixes = _sort_keeping_ties(fixes, ([uid_col] if uid_col else []) + [datetime_col])
         fixes = _with_uid_codes(fixes, uid_col)
 
         runs = _summarise_runs(fixes, uid_col, datetime_col)

@@ -31,6 +31,7 @@ from fastmob.utils._common import (
     _plain_ids,
     _require_columns,
     _restore_ids,
+    _sort_keeping_ties,
     _values_to_list,
 )
 
@@ -159,7 +160,7 @@ class Trips(BaseDataFrame):
                 uid_col=uid_col,
             )
 
-        timeline = nw.concat([tl_ts, sp_ts], how="diagonal").sort([group_key, "started_at"])
+        timeline = _sort_keeping_ties(nw.concat([tl_ts, sp_ts], how="diagonal"), [group_key, "started_at"])
         timeline = timeline.with_columns(
             nw.col("activity").fill_null(value=False).cast(nw.Boolean),
             _id_or_sentinel(timeline, "staypoint_id"),

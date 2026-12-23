@@ -27,6 +27,7 @@ from fastmob.utils._common import (
     _plain_ids,
     _require_columns,
     _restore_ids,
+    _sort_keeping_ties,
     _values_to_list,
 )
 
@@ -138,7 +139,7 @@ class Tours(BaseDataFrame):
             tl_nw = tl_nw.with_columns(nw.lit(0, dtype=nw.Int64).alias(group_key))
 
         tl_nw = _with_endpoint_locations(tl_nw, sp_nw)
-        tl_nw = tl_nw.sort([group_key, "started_at"]).with_columns(
+        tl_nw = _sort_keeping_ties(tl_nw, [group_key, "started_at"]).with_columns(
             nw.col("trip_id").cast(nw.Int64),
             nw.col("started_at").cast(nw.Datetime("us")).dt.timestamp("us").cast(nw.Int64).alias("__started_at_us__"),
             nw.col("finished_at").cast(nw.Datetime("us")).dt.timestamp("us").cast(nw.Int64).alias("__finished_at_us__"),

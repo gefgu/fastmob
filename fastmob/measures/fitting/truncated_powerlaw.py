@@ -82,6 +82,6 @@ def fit_values_to_truncated_powerlaw(
     >>> parameters.shape, len(x) == len(y)
     ((4,), True)
     """
-    values_array = np.asarray(values, dtype=np.float64)
+    values_array = np.ascontiguousarray(values, dtype=np.float64)
     (c, r0, beta, kappa), x_data, y_data = fit_truncated_powerlaw_grid(values_array, bins)
     return np.array([c, r0, beta, kappa]), np.asarray(x_data), np.asarray(y_data)

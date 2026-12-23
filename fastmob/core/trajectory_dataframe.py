@@ -16,11 +16,17 @@ from fastmob.constants import DATETIME, DEFAULT_CRS, TILE_ID, UID
 from fastmob.core.base import (
     BaseDataFrame,
     _rename_native_columns,
-    _require_rename_sources,
+    _require_valid_rename,
     _rows_to_table,
 )
 from fastmob.measures.individual import jump_lengths
-from fastmob.utils._common import _detect_trajectory_columns, _from_native, _prepare_trajectory, _strip_time_zone
+from fastmob.utils._common import (
+    _detect_trajectory_columns,
+    _from_native,
+    _prepare_trajectory,
+    _sort_keeping_ties,
+    _strip_time_zone,
+)
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -164,26 +170,22 @@ class TrajDataFrame(BaseDataFrame):
             self._info = getattr(df, "_info", None)
             return
 
-        latitude = LATITUDE if latitude is None else latitude
-        longitude = LONGITUDE if longitude is None else longitude
-        datetime = DATETIME if datetime is None else datetime
-        user_id = UID if user_id is None else user_id
-        trajectory_id = TID if trajectory_id is None else trajectory_id
         self.crs = _DEFAULT_CRS_ATTR if crs is None else crs
         self.parameters = {} if parameters is None else parameters
         self._info = None
 
+        roles = {LATITUDE: latitude, LONGITUDE: longitude, DATETIME: datetime, UID: user_id, TID: trajectory_id}
+        mapping: dict[Any, str] = {}
+        for name, source in roles.items():
+            if source is None:
+                continue
+            if source in mapping:
+                raise ValueError(
+                    f"Column {source!r} was given as more than one column: {mapping[source]!r} and {name!r}"
+                )
+            mapping[source] = name
         # Called even with nothing to rename: it also turns dict/list/ndarray input into a table.
-        df = self._rename_columns(
-            df,
-            {
-                latitude: LATITUDE,
-                longitude: LONGITUDE,
-                datetime: DATETIME,
-                user_id: UID,
-                trajectory_id: TID,
-            },
-        )
+        df = self._rename_columns(df, mapping)
 
         super().__init__(df)
 
@@ -257,10 +259,10 @@ class TrajDataFrame(BaseDataFrame):
         mapping = {source: target for source, target in mapping.items() if source != target}
         if isinstance(df, dict):
             table = pa.table(df)
-            _require_rename_sources(mapping, table.column_names)
+            _require_valid_rename(mapping, table.column_names)
             return table.rename_columns(mapping) if mapping else table
         if isinstance(df, (list, np.ndarray)) and len(df) > 0:
-            _require_rename_sources(mapping, range(len(df[0])))
+            _require_valid_rename(mapping, range(len(df[0])))
             return _rows_to_table(df, [str(mapping.get(idx, idx)) for idx in range(len(df[0]))])
         return _rename_native_columns(df, mapping)
 
@@ -814,7 +816,7 @@ class TrajDataFrame(BaseDataFrame):
         sort_cols.append(self.datetime_col)
 
         nw_df = _from_native(self.df)
-        sorted_df = nw_df.sort(sort_cols).to_native()
+        sorted_df = _sort_keeping_ties(nw_df, sort_cols).to_native()
 
         result = TrajDataFrame(sorted_df, **self._column_names(), crs=self.crs, parameters=self.parameters.copy())
         result.sorted = True

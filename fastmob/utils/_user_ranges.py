@@ -24,7 +24,7 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from ._common import _as_arrow, _factorize_arrow_values, _timestamp_arrow
+from ._common import _as_arrow, _factorize_arrow_values, _storage_array, _timestamp_arrow
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -305,6 +305,8 @@ def _build_presorted_user_ends(
                 keys = uid_values.indices
         if pa.types.is_floating(keys.type):
             keys = _float_keys(keys)
+        # An extension column (a UUID) is compared by its storage; the labels are taken from the column itself.
+        keys = _storage_array(keys)
         scanned = scan(keys)
         if scanned is None:
             encoded = pc.run_end_encode(keys)

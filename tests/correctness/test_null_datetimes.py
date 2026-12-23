@@ -122,6 +122,7 @@ VISIT_CALLS = {
     "intermittance_no_end": (individual.intermittance_and_degree_of_return, ["end_timestamp"]),
     "exploration_profiling_no_end": (individual.exploration_profiling, ["end_timestamp"]),
     "compute_profiles": (individual.compute_profiles, ["start_timestamp"]),
+    "compute_profiles_no_end": (individual.compute_profiles, ["end_timestamp"]),
     "daily_activity_distribution": (individual.daily_activity_distribution, ["start_timestamp"]),
     "cdr_to_visitation_df": (
         lambda v: preprocessing.cdr_to_visitation_df(
@@ -142,7 +143,7 @@ VISIT_CALLS = {
 }
 
 # These fail on PyArrow input for reasons unrelated to null datetimes.
-PYARROW_UNSUPPORTED = {"compute_profiles"}
+PYARROW_UNSUPPORTED = {"compute_profiles", "compute_profiles_no_end"}
 
 
 @pytest.mark.parametrize("order", ["sorted", "shuffled"])
@@ -241,3 +242,17 @@ def test_interpolate_at_with_only_null_query_times_returns_no_rows():
 def test_interpolate_rejects_non_positive_sampling_rate(rate):
     with pytest.raises(ValueError, match="sampling_rate_s"):
         trajectory.interpolate(snapshot._dwell(), sampling_rate_s=rate)
+
+
+def test_arrow_backed_pandas_profiles_skip_a_null_end_time():
+    # The slot behind a null holds any value, and subtracting it can overflow.
+    dirty, clean = (
+        frame.convert_dtypes(dtype_backend="pyarrow")
+        for frame in _frames(snapshot._visits(), ["end_timestamp"], "sorted")
+    )
+
+    expected, _ = _run(individual.compute_profiles, clean)
+    result, messages = _run(individual.compute_profiles, dirty)
+
+    assert _plain(result) == _plain(expected)
+    assert len(messages) == 1

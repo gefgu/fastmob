@@ -23,6 +23,7 @@ from fastmob.utils._common import (
     _drop_null_datetimes,
     _factorize_arrow_values,
     _from_native,
+    _parsed_datetimes,
     _plain_ids,
     _restore_ids,
     _timestamp_arrow,
@@ -78,9 +79,11 @@ def _time_keys(df: nw.DataFrame, datetime_col: str, precision: str) -> pa.Array:
     normalized = precision.lower()
     if normalized not in _TIME_KEY_FORMATS:
         raise ValueError("time_precision must be one of: Year, Month, Day, Hour, Minute, Second")
-    values = df.with_columns(
-        nw.col(datetime_col).dt.to_string(_TIME_KEY_FORMATS[normalized]).alias("__privacy_time_key__")
-    ).get_column("__privacy_time_key__")
+    values = (
+        _parsed_datetimes(df.select(datetime_col), datetime_col)
+        .select(nw.col(datetime_col).dt.to_string(_TIME_KEY_FORMATS[normalized]))
+        .get_column(datetime_col)
+    )
     codes, _ = _factorize_arrow_values(values, sort=False, labels=False)
     return codes
 
