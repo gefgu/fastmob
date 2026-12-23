@@ -18,8 +18,8 @@ import pyarrow.compute as pc
 
 from fastmob._core import coordinates_all_finite
 from fastmob.core.base import unwrap_native
-from fastmob.integration._columns import _coordinate_arrow, _matched_series
-from fastmob.utils._common import _arrow_series, _detect_trajectory_columns
+from fastmob.integration._columns import _matched_series
+from fastmob.utils._common import _arrow_series, _coordinate_arrow, _detect_trajectory_columns
 
 from ..network._nearest import nearest_candidate
 

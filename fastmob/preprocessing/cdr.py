@@ -22,6 +22,7 @@ from fastmob.utils._common import (
     _plain_ids,
     _require_columns,
     _restore_ids,
+    _skip_missing_coordinates,
 )
 from fastmob.utils._local_time import _offsets_at
 from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
@@ -186,6 +187,7 @@ def cdr_to_visitation_df(
 
     source = df
     df = _plain_ids(_drop_null_datetimes(df, timestamp_column), user_id_column, venue_column)
+    df = _skip_missing_coordinates(df, lat_column, lon_column)
     df = (
         _parsed_datetimes(df, timestamp_column)
         .select([user_id_column, timestamp_column, venue_column, lat_column, lon_column, ROW_ORDER_COL])
@@ -350,6 +352,7 @@ def cdr_to_trips_df(
     source = df
     df = _plain_ids(_drop_null_datetimes(df, "start_timestamp"), user_id_column, "area")
     df = _parsed_datetimes(df, "start_timestamp", "end_timestamp")
+    df = _skip_missing_coordinates(df, "lat", "lon").drop_nulls(subset=["lat", "lon"])
     df = df.sort(user_id_column, "start_timestamp", ROW_ORDER_COL).drop(ROW_ORDER_COL)
 
     if len(df) == 0:

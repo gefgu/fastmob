@@ -28,11 +28,11 @@ def test_known_cell_matches_h3_py_polars():
     assert int(result["h3_cell"][0]) == KNOWN_CELL
 
 
-def test_nan_row_maps_to_sentinel_pandas():
+def test_nan_row_maps_to_null_pandas():
     df = pd.DataFrame({"lat": [KNOWN_LAT, math.nan], "lng": [KNOWN_LNG, 20.0]})
     result = latlng_to_h3(df, resolution=9)
     assert int(result["h3_cell"].iloc[0]) == KNOWN_CELL
-    assert int(result["h3_cell"].iloc[1]) == 2**64 - 1
+    assert result["h3_cell"].isna().tolist() == [False, True]
 
 
 def test_null_row_maps_to_null_polars():

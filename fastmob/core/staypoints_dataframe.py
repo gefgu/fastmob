@@ -15,7 +15,13 @@ import pyarrow as pa
 
 from fastmob._core import h3_to_latlng_arrow, latlng_to_h3_arrow
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
-from fastmob.utils._common import _as_arrow, _detect_required_column, _parsed_datetimes, _pick_existing_column
+from fastmob.utils._common import (
+    _as_arrow,
+    _detect_required_column,
+    _parsed_datetimes,
+    _pick_existing_column,
+    _uint64_series,
+)
 
 from ._hierarchy_common import STARTED_AT_CANDIDATES, _detect_interval_columns
 from .base import BaseDataFrame
@@ -355,11 +361,10 @@ class Staypoints(BaseDataFrame):
         )
         center_lats, center_lngs = h3_to_latlng_arrow(cells)
         arrow = nw.from_arrow(
-            pa.table({"location_id": cells, "__center_lat__": center_lats, "__center_lng__": center_lngs}),
-            backend=nwc.implementation,
+            pa.table({"__center_lat__": center_lats, "__center_lng__": center_lngs}), backend=nwc.implementation
         )
         assigned = nwc.with_columns(
-            arrow.get_column("location_id").alias("location_id"),
+            _uint64_series(nwc, "location_id", _as_arrow(cells)),
             arrow.get_column("__center_lat__").alias("__center_lat__"),
             arrow.get_column("__center_lng__").alias("__center_lng__"),
         )

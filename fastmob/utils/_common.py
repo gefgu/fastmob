@@ -790,6 +790,55 @@ def _arrow_series(df: nw.DataFrame, name: str, values: ColumnLike) -> nw.Series:
     return nw.from_arrow(pa.table({name: _as_arrow(values)}), backend=df.implementation).get_column(name)
 
 
+def _coordinate_arrow(df: nw.DataFrame, column: str) -> pa.Array:
+    """Return a latitude or longitude column as ``float64`` Arrow, with NaN for missing values.
+
+    1. Casts the column to ``float64``.
+    2. Replaces nulls by NaN, which the kernels skip; they refuse Arrow nulls.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Dataframe holding the column.
+    column : str
+        Name of the coordinate column.
+
+    Returns
+    -------
+    pyarrow.Array
+        One ``float64`` value per row, without nulls.
+
+    Examples
+    --------
+    >>> import narwhals as nw, pyarrow as pa
+    >>> df = nw.from_native(pa.table({"lat": [1, None]}), eager_only=True)
+    >>> _coordinate_arrow(df, "lat").to_pylist()
+    [1.0, nan]
+    """
+    values = _as_arrow(df.get_column(column))
+    if pa.types.is_string(values.type) or pa.types.is_large_string(values.type):
+        values = pc.utf8_trim_whitespace(values)  # "1 " is a valid coordinate, but Arrow will not parse it
+    return pc.fill_null(pc.cast(values, pa.float64()), float("nan"))
+
+
+def _uint64_series(df: nw.DataFrame, name: str, values: pa.Array) -> nw.Series:
+    """Wrap ``uint64`` values such as H3 cells as a series of ``df``'s backend, keeping every digit beside nulls.
+
+    pandas turns its plain integers into floats to hold a null, which rounds an H3 cell to another one, so there the
+    nulls make the series its nullable ``UInt64``.
+
+    >>> import narwhals as nw, pandas as pd, pyarrow as pa
+    >>> df = nw.from_native(pd.DataFrame({"a": [1, 2]}), eager_only=True)
+    >>> _uint64_series(df, "cell", pa.array([619056821840379903, None], type=pa.uint64())).to_list()
+    [619056821840379903, <NA>]
+    """
+    if not (df.implementation.is_pandas_like() and values.null_count):
+        return _arrow_series(df, name, values)
+    filled = _arrow_series(df, name, pc.fill_null(values, 0)).to_native()
+    nullable = filled.astype("UInt64").where(values.is_valid().to_numpy(zero_copy_only=False))
+    return nw.from_native(nullable, series_only=True)
+
+
 def _uint32_series(df: nw.DataFrame, values: ColumnLike, name: str) -> nw.Series:
     """Wrap an integer array as a ``UInt32`` series of ``df``'s backend, ready for ``df.with_columns``."""
     return _arrow_series(df, name, pa.array(_as_arrow(values), type=pa.uint32()))

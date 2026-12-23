@@ -6,13 +6,23 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from fastmob._core import h3_to_latlng_arrow as _h3_to_latlng_arrow
 from fastmob._core import latlng_to_h3_arrow as _latlng_to_h3_arrow
 from fastmob._core import latlng_to_h3_numpy as _latlng_to_h3_numpy
 from fastmob.constants import LAT_CANDIDATES, LNG_CANDIDATES
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import _as_arrow, _backend_values, _column_attribute, _is_arrow_backed, _pick_existing_column
+from fastmob.utils._common import (
+    _as_arrow,
+    _backend_values,
+    _column_attribute,
+    _is_arrow_backed,
+    _pick_existing_column,
+    _uint64_series,
+)
+
+_NO_CELL = 2**64 - 1
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -28,11 +38,9 @@ def latlng_to_h3(
 ) -> IntoDataFrame:
     """Convert each row's (lat, lng) to an H3 cell index, Rust-accelerated.
 
-    Rows with a non-finite or out-of-range coordinate (or a real Arrow null,
-    for Polars/PyArrow input) get a null cell rather than failing the whole
-    batch: `NaN`/inf coordinates in a NumPy-backed frame map to the reserved
-    sentinel ``2**64 - 1`` (not a valid H3 index), while an Arrow-backed frame
-    gets a genuine null slot in the output column.
+    Rows with a missing (null or NaN) or infinite coordinate get a null cell
+    rather than failing the whole batch. A pandas column with a null
+    cell has the nullable ``UInt64`` type, so that no cell is rounded.
 
     Parameters
     ----------
@@ -82,7 +90,15 @@ def latlng_to_h3(
 
     # `.alias` is needed as well as the name argument: for an Arrow array the backend's series constructor can
     # keep the array's own (empty) field name.
-    new_col = nw.new_series(output_col, cells, backend=df.implementation).alias(output_col)
+    if not _is_arrow_backed(df):
+        # The NumPy kernel cannot return a null, and marks such a row with a value no cell has.
+        invalid = pc.equal(cells, pa.scalar(_NO_CELL, pa.uint64()))
+        if pc.any(invalid).as_py():
+            cells = pc.if_else(invalid, pa.scalar(None, pa.uint64()), cells)
+    if df.implementation.is_pandas_like():
+        new_col = _uint64_series(df, output_col, cells)
+    else:
+        new_col = nw.new_series(output_col, cells, backend=df.implementation).alias(output_col)
     result = df.with_columns(new_col)
     return result.to_native()
 

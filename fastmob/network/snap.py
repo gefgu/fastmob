@@ -8,7 +8,7 @@ import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob.utils._common import _as_arrow
+from fastmob.utils._common import _as_arrow, _coordinate_arrow
 
 from ._nearest import nearest_candidate
 
@@ -25,7 +25,8 @@ def snap_locations_to_graph(
 ) -> pa.Array:
     """Find the nearest graph node of every location.
 
-    1. Search the nearest node of each row by Haversine distance, in Rust.
+    1. Search the nearest node of each row by Haversine distance, in Rust. A row or node with a missing (null or NaN)
+       coordinate matches nothing.
     2. Turn the matching node row into its ``node_idx``.
     3. Give ``-1`` to the rows with no node within ``max_distance_m``.
 
@@ -64,10 +65,10 @@ def snap_locations_to_graph(
         return pa.array([-1] * len(tess), type=pa.int64())
 
     rows, _ = nearest_candidate(
-        _as_arrow(tess.get_column(lat_col)),
-        _as_arrow(tess.get_column(lng_col)),
-        _as_arrow(nodes.get_column("lat")),
-        _as_arrow(nodes.get_column("lng")),
+        _coordinate_arrow(tess, lat_col),
+        _coordinate_arrow(tess, lng_col),
+        _coordinate_arrow(nodes, "lat"),
+        _coordinate_arrow(nodes, "lng"),
         max_distance_m,
     )
     # The kernel returns row positions in `nodes`, which need not be sorted by node id.

@@ -7,38 +7,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from fastmob.utils._common import _arrow_series, _as_arrow
-
-
-def _coordinate_arrow(df: nw.DataFrame, column: str) -> pa.Array:
-    """Return a latitude or longitude column as ``float64`` Arrow, with NaN for missing values.
-
-    1. Casts the column to ``float64``.
-    2. Replaces nulls by NaN, which the kernels skip; they refuse Arrow nulls.
-
-    Parameters
-    ----------
-    df : narwhals.DataFrame
-        Dataframe holding the column.
-    column : str
-        Name of the coordinate column.
-
-    Returns
-    -------
-    pyarrow.Array
-        One ``float64`` value per row, without nulls.
-
-    Examples
-    --------
-    >>> import narwhals as nw, pyarrow as pa
-    >>> df = nw.from_native(pa.table({"lat": [1, None]}), eager_only=True)
-    >>> _coordinate_arrow(df, "lat").to_pylist()
-    [1.0, nan]
-    """
-    values = _as_arrow(df.get_column(column))
-    if pa.types.is_string(values.type) or pa.types.is_large_string(values.type):
-        values = pc.utf8_trim_whitespace(values)  # "1 " is a valid coordinate, but Arrow will not parse it
-    return pc.fill_null(pc.cast(values, pa.float64()), float("nan"))
+from fastmob.utils._common import _arrow_series
 
 
 def _numpy_series(df: nw.DataFrame, name: str, values: pa.Array | np.ndarray) -> nw.Series:

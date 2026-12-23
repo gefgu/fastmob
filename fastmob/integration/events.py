@@ -17,8 +17,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob.core.base import unwrap_native
-from fastmob.integration._columns import _coordinate_arrow, _matched_series, _numpy_series
-from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _timestamp_arrow
+from fastmob.integration._columns import _matched_series, _numpy_series
+from fastmob.utils._common import (
+    _as_arrow,
+    _coordinate_arrow,
+    _detect_trajectory_columns,
+    _timestamp_arrow,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
