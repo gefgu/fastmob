@@ -14,7 +14,7 @@ from narwhals.typing import IntoDataFrame
 
 from fastmob._core import haversine_m_batch
 from fastmob.core.base import BaseDataFrame, unwrap_native
-from fastmob.utils._common import _detect_trajectory_columns, _from_native, _prepare_trajectory
+from fastmob.utils._common import _detect_trajectory_columns, _from_native, _merge_signed_zeros, _prepare_trajectory
 
 from ...network.road_graph import RoadNetwork
 from ...network.snap import snap_locations_to_graph
@@ -258,8 +258,10 @@ def radius_of_gyration_road(
             f"Could not detect a user-id column. Available columns: {df.columns}. Pass uid_col explicitly."
         )
 
-    df = df.drop_nulls(subset=[uid_col, lat_col, lng_col]).with_columns(
-        nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64)
+    df = (
+        _merge_signed_zeros(df, uid_col)
+        .drop_nulls(subset=[uid_col, lat_col, lng_col])
+        .with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
     )
     df = _drop_nan_coordinates(df, lat_col, lng_col)
     if len(df) == 0:

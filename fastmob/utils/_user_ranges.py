@@ -189,6 +189,23 @@ def _build_indexed_user_ranges(
     return labels, indices, ends
 
 
+def _float_keys(values: pa.Array | pa.ChunkedArray) -> pa.Array:
+    """Return float ids as integers that are equal where the factorizer calls the ids equal.
+
+    Neither a run scan nor Arrow's kernels would: ``-0.0`` and ``0.0`` are one user, and so are all NaNs.
+
+    >>> import pyarrow as pa
+    >>> keys = _float_keys(pa.array([-0.0, 0.0, float("nan"), -float("nan")])).to_pylist()
+    >>> keys[0] == keys[1], keys[2] == keys[3], keys[1] == keys[2]
+    (True, True, False)
+    """
+    values = pc.add(values.cast(pa.float64()), 0.0)  # -0.0 + 0.0 is 0.0
+    values = pc.if_else(pc.is_nan(values), float("nan"), values)
+    if isinstance(values, pa.ChunkedArray):
+        values = values.combine_chunks()
+    return values.view(pa.int64())
+
+
 def _build_presorted_user_ends(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,
@@ -252,8 +269,8 @@ def _build_presorted_user_ends(
         labels, ends = uid_values.slice(0, 0), pa.array([], type=pa.uint64())
     else:
         # Comparing adjacent elements of the column's buffers in Rust measured ~15x cheaper than `run_end_encode`
-        # at 4M rows. The scan returns None for types it does not read (floats, string views) and for nulls, which
-        # then take the Arrow route.
+        # at 4M rows. The scan returns None for types it does not read and for nulls, which then take the Arrow
+        # route. Floats are compared as the integers of `_float_keys`.
         scan = value_run_boundaries_checked if check_grouped else value_run_boundaries
         # A dictionary (categorical) column is scanned by its codes, which Arrow has no run kernel for otherwise, and
         # the labels are taken from the column itself so they keep its type.
@@ -261,11 +278,14 @@ def _build_presorted_user_ends(
         if pa.types.is_dictionary(uid_values.type):
             if isinstance(uid_values, pa.ChunkedArray):
                 uid_values = uid_values.combine_chunks()
-            if len(pc.unique(uid_values.dictionary)) != len(uid_values.dictionary):
+            dictionary = uid_values.dictionary
+            if pa.types.is_floating(dictionary.type) or len(pc.unique(dictionary)) != len(dictionary):
                 uid_values = uid_values.dictionary_decode()
                 keys = uid_values
             else:
                 keys = uid_values.indices
+        if pa.types.is_floating(keys.type):
+            keys = _float_keys(keys)
         scanned = scan(keys)
         if scanned is None:
             encoded = pc.run_end_encode(keys)

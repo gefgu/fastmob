@@ -490,8 +490,8 @@ def _segment_dataframe(
         bucket_ids = _temporal_bucket_ids(df, datetime_col, temporal_unit)
 
     # Rows already in time order are read in place; otherwise each user's rows are ordered by time. The contiguous
-    # kernel also needs finite coordinates and grouped users (checked by `_build_user_ranges_auto`). Float uids stay on the indexed route because its factorizer treats -0.0 and 0.0
-    # as one user while a run scan sees two.
+    # kernel also needs finite coordinates and grouped users (checked by `_build_user_ranges_auto`). Float uids stay on
+    # the indexed route, whose factorizer is what says which of them are one user.
     uid_values = _uid_arrow(df, uid_col)
     ranges = None
     if not (uid_col is not None and df.schema[uid_col].is_float()):

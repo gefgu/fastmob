@@ -678,12 +678,34 @@ def _decode_categoricals(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame
     return df.with_columns(*plain) if plain else df
 
 
+def _merge_signed_zeros(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
+    """Turn ``-0.0`` into ``0.0`` in the float ``columns``, so that no backend takes them for two ids.
+
+    pandas, Polars and fastmob's kernels already treat them as one id; PyArrow's ``group_by`` and a cast to strings
+    do not. None and names that are not float columns are ignored.
+
+    >>> import narwhals as nw, pyarrow as pa
+    >>> df = nw.from_native(pa.table({"uid": [-0.0]}), eager_only=True)
+    >>> str(_merge_signed_zeros(df, "uid").to_native()["uid"][0])
+    '0.0'
+    """
+    floats = [column for column in dict.fromkeys(columns) if column in df.columns and df.schema[column].is_float()]
+    # Not ``column + 0.0``: Polars drops that addition.
+    positive = [
+        nw.when(nw.col(column) == 0).then(nw.lit(0.0, dtype=df.schema[column])).otherwise(nw.col(column)).alias(column)
+        for column in floats
+    ]
+    return df.with_columns(*positive) if positive else df
+
+
 def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
     """Make id columns something every backend can sort, group and join.
 
     1. A column of mixed Python objects becomes strings (see `_objects_as_strings`).
     2. A dictionary column of a PyArrow table is decoded: PyArrow cannot sort or group it. Give the result's column
        its type back with `_restore_ids`.
+    3. ``-0.0`` in a float column of a PyArrow table becomes ``0.0``: PyArrow groups the two apart, while pandas,
+       Polars and fastmob's kernels take them for one id.
 
     Columns that are fine already are not touched.
 
@@ -712,7 +734,9 @@ def _plain_ids(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
         if column in df.columns and df.schema[column] == nw.Object
     ]
     df = df.with_columns(*objects) if objects else df
-    return _decode_categoricals(df, *columns) if df.implementation is nw.Implementation.PYARROW else df
+    if df.implementation is not nw.Implementation.PYARROW:
+        return df
+    return _decode_categoricals(_merge_signed_zeros(df, *columns), *columns)
 
 
 def _restore_ids(result: IntoDataFrame, source: nw.DataFrame, *columns: str | None) -> IntoDataFrame:

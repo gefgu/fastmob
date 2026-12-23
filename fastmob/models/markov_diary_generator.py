@@ -10,7 +10,7 @@ import pyarrow.compute as pc
 
 from fastmob import _core
 from fastmob.constants import DATETIME, UID
-from fastmob.utils._common import _as_arrow, _from_native
+from fastmob.utils._common import _as_arrow, _from_native, _merge_signed_zeros
 
 from ._validation import epoch_seconds
 
@@ -139,6 +139,7 @@ class MarkovDiaryGenerator:
         if missing:
             raise ValueError(f"trajectory is missing required columns: {missing}")
 
+        frame = _merge_signed_zeros(frame, UID, lid)  # as strings, -0.0 and 0.0 would be two ids
         uid_values = _as_arrow(frame.get_column(UID).cast(nw.String))
         location_values = _as_arrow(frame.get_column(lid).cast(nw.String))
         timestamps = _as_arrow(frame.get_column(DATETIME).cast(nw.Datetime("ns")))
