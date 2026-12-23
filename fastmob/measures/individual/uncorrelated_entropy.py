@@ -107,6 +107,7 @@ def uncorrelated_entropy(
         None,
         lambda ends: uncorrelated_entropy_presorted(lats, lngs, ends, normalize),
         lambda indices, ends: uncorrelated_entropy_indexed(lats, lngs, indices, ends, normalize),
+        keep_dictionary=True,
     )
     entropies = _as_arrow(entropies)
 

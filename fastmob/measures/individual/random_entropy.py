@@ -100,7 +100,9 @@ def random_entropy(
 
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
-    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs), keep_dictionary=True
+    )
     if indices is None:
         counts = number_of_locations_presorted(lats, lngs, ends)
     else:

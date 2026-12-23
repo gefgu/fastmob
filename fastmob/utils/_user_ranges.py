@@ -206,6 +206,26 @@ def _float_keys(values: pa.Array | pa.ChunkedArray) -> pa.Array:
     return values.view(pa.int64())
 
 
+def _read_by_value(values: pa.Array | pa.ChunkedArray | None) -> bool:
+    """Tell whether `_build_presorted_user_ends` scans a dictionary uid column's values rather than its codes.
+
+    It does when two codes can stand for one user: the dictionary repeats a value, or holds floats. The labels then
+    have the value type, while `_build_indexed_user_ranges` keeps the column's dictionary type.
+
+    >>> import pyarrow as pa
+    >>> _read_by_value(pa.DictionaryArray.from_arrays(pa.array([0, 1]), pa.array(["a", "a"])))
+    True
+    >>> _read_by_value(pa.array(["a", "a"]).dictionary_encode())
+    False
+    """
+    if values is None or not pa.types.is_dictionary(values.type):
+        return False
+    if isinstance(values, pa.ChunkedArray):
+        values = values.combine_chunks()
+    dictionary = values.dictionary
+    return pa.types.is_floating(dictionary.type) or len(pc.unique(dictionary)) != len(dictionary)
+
+
 def _build_presorted_user_ends(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,
@@ -278,8 +298,7 @@ def _build_presorted_user_ends(
         if pa.types.is_dictionary(uid_values.type):
             if isinstance(uid_values, pa.ChunkedArray):
                 uid_values = uid_values.combine_chunks()
-            dictionary = uid_values.dictionary
-            if pa.types.is_floating(dictionary.type) or len(pc.unique(dictionary)) != len(dictionary):
+            if _read_by_value(uid_values):
                 uid_values = uid_values.dictionary_decode()
                 keys = uid_values
             else:
@@ -321,6 +340,7 @@ def _build_user_ranges_auto(
     timestamps: pa.Array | pa.ChunkedArray | None = None,
     *,
     coordinates: tuple[pa.Array | pa.ChunkedArray, pa.Array | pa.ChunkedArray] | None = None,
+    keep_dictionary: bool = False,
 ) -> tuple[pa.Array | pa.ChunkedArray | None, pa.Array | None, pa.Array]:
     """Build user ranges, reading the rows in place when the data allows it.
 
@@ -341,6 +361,8 @@ def _build_user_ranges_auto(
         ``(latitudes, longitudes)`` the kernel will read. The contiguous kernels sum coordinates without testing each
         row, while the indexed ones skip invalid rows, so a null or NaN coordinate forces the indexed result. Leave
         it out when the kernel reads no coordinates.
+    keep_dictionary : bool, optional
+        Take the indexed route for a dictionary column whose type the in-place one would lose (see `_read_by_value`).
 
     Returns
     -------
@@ -361,7 +383,11 @@ def _build_user_ranges_auto(
     >>> labels.to_pylist(), indices.to_pylist(), ends.to_pylist()
     (['b', 'a'], [0, 2, 1], [2, 3])
     """
-    presorted = _build_presorted_user_ends(n_rows, uid_values, timestamps, coordinates=coordinates, check_grouped=True)
+    presorted = None
+    if not (keep_dictionary and _read_by_value(uid_values)):
+        presorted = _build_presorted_user_ends(
+            n_rows, uid_values, timestamps, coordinates=coordinates, check_grouped=True
+        )
     if presorted is not None:
         labels, ends = presorted
         return labels, None, ends
@@ -409,6 +435,8 @@ def _run_in_place_or_indexed(
     timestamps: pa.Array | pa.ChunkedArray | None,
     in_place: Callable[[pa.Array], _T | None],
     indexed: Callable[[pa.Array, pa.Array], _T],
+    *,
+    keep_dictionary: bool = False,
 ) -> tuple[pa.Array | pa.ChunkedArray | None, _T]:
     """Run a kernel that checks the rows itself, falling back to the indexed one.
 
@@ -430,6 +458,8 @@ def _run_in_place_or_indexed(
         ``in_place(ends)``: a ``*_checked`` kernel, which returns None when the rows do not qualify.
     indexed : callable
         ``indexed(indices, ends)``: the matching ``*_indexed`` kernel.
+    keep_dictionary : bool, optional
+        As in `_build_user_ranges_auto`.
 
     Returns
     -------
@@ -445,7 +475,9 @@ def _run_in_place_or_indexed(
     >>> labels.to_pylist(), ran
     ([1], 'indexed')
     """
-    grouped = _build_presorted_user_ends(n_rows, uid_values, check_grouped=True)
+    grouped = None
+    if not (keep_dictionary and _read_by_value(uid_values)):
+        grouped = _build_presorted_user_ends(n_rows, uid_values, check_grouped=True)
     if grouped is not None:
         labels, ends = grouped
         result = in_place(ends)
