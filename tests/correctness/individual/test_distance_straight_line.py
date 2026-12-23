@@ -16,6 +16,13 @@ EXPECTED_TOTAL_DIST: dict[str, float] = {
 }
 
 
+def _total_distance_in_place(latitudes, longitudes, ends):
+    """The indexed kernel over the rows in their stored order."""
+    from fastmob._core import total_distance_indexed
+
+    return total_distance_indexed(latitudes, longitudes, np.arange(len(latitudes), dtype=np.uintp), ends)
+
+
 def _arrow_to_numpy(values) -> np.ndarray:
     if hasattr(values, "to_pyarrow"):
         values = values.to_pyarrow()
@@ -88,18 +95,17 @@ def _core_result_array(values):
     return np.asarray(values)
 
 
-def test_total_distance_presorted_numpy_and_arrow_match_batch_helper():
+def test__total_distance_in_place_numpy_and_arrow_match_batch_helper():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pa = pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import total_distance_presorted
 
     lats = np.array([0.0, 0.0, 0.0, 10.0, 10.0], dtype=np.float64)
     lngs = np.array([0.0, 1.0, 2.0, 0.0, 1.0], dtype=np.float64)
     ends = np.array([3, 5], dtype=np.uintp)
 
     expected = [222.3901604670658, 109.50573519924356]
-    result_numpy = total_distance_presorted(lats, lngs, ends)
-    result_arrow = total_distance_presorted(
+    result_numpy = _total_distance_in_place(lats, lngs, ends)
+    result_arrow = _total_distance_in_place(
         pa.array(lats, type=pa.float64()),
         pa.array(lngs, type=pa.float64()),
         ends,
@@ -112,7 +118,7 @@ def test_total_distance_presorted_numpy_and_arrow_match_batch_helper():
 def test_total_distance_indexed_backends_match_presorted():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pa = pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import total_distance_indexed, total_distance_presorted
+    from fastmob._core import total_distance_indexed
 
     lats = np.array([10.0, 0.0, 11.0, 20.0, 1.0, 21.0], dtype=np.float64)
     lngs = np.array([30.0, 0.0, 31.0, 40.0, 1.0, 41.0], dtype=np.float64)
@@ -121,7 +127,7 @@ def test_total_distance_indexed_backends_match_presorted():
 
     expected_lats = np.array([0.0, 1.0, 10.0, 11.0, 20.0, 21.0], dtype=np.float64)
     expected_lngs = np.array([0.0, 1.0, 30.0, 31.0, 40.0, 41.0], dtype=np.float64)
-    expected = _core_result_array(total_distance_presorted(expected_lats, expected_lngs, ends))
+    expected = _core_result_array(_total_distance_in_place(expected_lats, expected_lngs, ends))
 
     result_numpy = total_distance_indexed(lats, lngs, indices, ends)
     result_arrow = total_distance_indexed(
@@ -135,15 +141,14 @@ def test_total_distance_indexed_backends_match_presorted():
     np.testing.assert_allclose(_core_result_array(result_arrow), expected, rtol=0.0, atol=1e-12)
 
 
-def test_total_distance_presorted_validation_errors():
+def test__total_distance_in_place_validation_errors():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import total_distance_presorted
 
     arr = np.array([0.0, 1.0], dtype=np.float64)
     with pytest.raises(ValueError, match="same length"):
-        total_distance_presorted(arr, arr[:1], np.array([1], dtype=np.uintp))
+        _total_distance_in_place(arr, arr[:1], np.array([1], dtype=np.uintp))
     with pytest.raises(ValueError, match="range end"):
-        total_distance_presorted(arr, arr, np.array([3], dtype=np.uintp))
+        _total_distance_in_place(arr, arr, np.array([3], dtype=np.uintp))
 
 
 def test_total_distance_indexed_validation_errors():
@@ -196,19 +201,18 @@ def test_total_distance_indexed_filters_arrow_nulls():
     np.testing.assert_allclose(_core_result_array(result), [222.3901604670658], rtol=0.0, atol=1e-12)
 
 
-def test_total_distance_presorted_accepts_mixed_coordinate_inputs():
+def test__total_distance_in_place_accepts_mixed_coordinate_inputs():
     """The Arrow-only binding coerces NumPy coordinate arrays alongside Arrow ones."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pa = pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import total_distance_presorted
 
     lats = np.array([0.0, 1.0], dtype=np.float64)
     lngs_arrow = pa.array([0.0, 1.0], type=pa.float64())
     lngs_numpy = np.array([0.0, 1.0], dtype=np.float64)
     ends = np.array([2], dtype=np.uintp)
 
-    mixed = _arrow_to_numpy(total_distance_presorted(lats, lngs_arrow, ends))
-    numpy_only = _arrow_to_numpy(total_distance_presorted(lats, lngs_numpy, ends))
+    mixed = _arrow_to_numpy(_total_distance_in_place(lats, lngs_arrow, ends))
+    numpy_only = _arrow_to_numpy(_total_distance_in_place(lats, lngs_numpy, ends))
 
     np.testing.assert_allclose(mixed, numpy_only)
 

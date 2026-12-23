@@ -41,7 +41,7 @@ fn on_coordinates<T: Send>(
         .map_err(PyValueError::new_err)
 }
 
-/// `(starts, ends, lengths_km)`, as `jump_lengths_presorted`, or `None` if the rows do not
+/// `(starts, ends, lengths_km)`, as `jump_lengths_indexed`, or `None` if the rows do not
 /// qualify.
 type PyJumpLengths<'py> = Option<(
     Bound<'py, PyArray1<u64>>,

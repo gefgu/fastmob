@@ -1,5 +1,5 @@
 use fastmob_core::measures::individual::jump_lengths::{
-    jump_lengths_indexed_impl, jump_lengths_km as core_jump_lengths_km, jump_lengths_presorted_impl,
+    jump_lengths_indexed_impl, jump_lengths_km as core_jump_lengths_km,
 };
 use fastmob_core::utils::validate_indexed_ends_u64;
 use numpy::{IntoPyArray, PyArray1};
@@ -7,7 +7,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::{run_presorted_coordinate_arrow, validate_coordinate_lengths};
+use crate::adapters::trajectory::validate_coordinate_lengths;
 use crate::utils::{
     ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_nullable_f64_array,
     f64_results_into_arrow, u64_from_usize,
@@ -37,22 +37,7 @@ pub fn jump_lengths_km(latitudes: Vec<f64>, longitudes: Vec<f64>) -> PyResult<Ve
     core_jump_lengths_km(latitudes, longitudes).map_err(PyValueError::new_err)
 }
 
-/// Jump lengths of every user. Rows are grouped and time-ordered.
-#[pyfunction]
-pub fn jump_lengths_presorted<'py>(
-    py: Python<'py>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    ends: ArrowPyArray,
-) -> PyResult<PyJumpLengths<'py>> {
-    let jumps = run_presorted_coordinate_arrow(py, latitudes, longitudes, ends, |coords, ends| {
-        jump_lengths_presorted_impl(coords.latitudes, coords.longitudes, ends)
-    })?
-    .map_err(PyValueError::new_err)?;
-    Ok(jump_lengths_into_py(py, jumps))
-}
-
-/// [`jump_lengths_presorted`] for rows reached through `indices`.
+/// Jump lengths of every user, whose rows are read through `indices`, in time order.
 ///
 /// Reads `indices` and `ends` as `u64` without copying them, so it does not use the shared
 /// indexed adapter.

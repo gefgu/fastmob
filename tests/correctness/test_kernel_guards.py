@@ -67,9 +67,6 @@ def test_markov_diary_granularity_must_be_a_whole_number(granularity_minutes):
 
 
 def test_markov_diary_kernels_reject_zero_slots():
-    zeros = np.zeros(4)
-    with pytest.raises(ValueError, match="slots_per_day"):
-        _core.markov_diary_normalize(zeros, slots_per_day=0)
     with pytest.raises(ValueError, match="slots_per_day"):
         _core.markov_diary_batch_generate_arrow(None, 24, 0, 1, 1, 0)
 

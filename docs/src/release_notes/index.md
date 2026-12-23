@@ -130,6 +130,11 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   Results can differ by about one part in a million. Where the likelihood is flat, as it can be for small samples,
   parameters can differ more while fitting equally well.
 
+**Internal**
+
+- 28 functions of the private `fastmob._core` module that the package no longer called were removed, and the
+  unused helper `fastmob.utils._arrow_io.table_from_pylist`.
+
 ## Upgrade policy
 
 - Fastkit-Mobility is pre-1.0: a minor version bump (0.x to 0.y) may change behavior.

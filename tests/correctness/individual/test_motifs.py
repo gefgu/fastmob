@@ -65,14 +65,6 @@ def test_daily_motifs_raises_when_required_column_missing(drop_col, match):
         daily_motifs(df)
 
 
-def test_canonical_motifs_keep_home_anchored_at_node_zero():
-    from fastmob import _core
-
-    left = _core.canonical_adjacency_form(3, [(0, 1), (1, 2)])
-    right = _core.canonical_adjacency_form(3, [(1, 0), (0, 2)])
-    assert left != right
-
-
 def test_daily_motifs_uses_home_anchored_ids():
     from fastmob.measures.individual.motifs import daily_motifs
 

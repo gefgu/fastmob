@@ -625,15 +625,6 @@ def test_presorted_kernel_rejects_inconsistent_arguments():
         )
 
 
-def test_timestamps_ms_all_valid_flags_the_null_sentinel():
-    from fastmob._core import timestamps_ms_all_valid
-
-    assert timestamps_ms_all_valid(pa.array([0, 5, 10], type=pa.int64()))
-    assert timestamps_ms_all_valid(pa.array([], type=pa.int64()))
-    assert not timestamps_ms_all_valid(pa.array([0, -(2**63), 10], type=pa.int64()))
-    assert not timestamps_ms_all_valid(pa.array([0, None, 10], type=pa.int64()))
-
-
 @pytest.mark.skip(reason="movetk segmentation deferred, see plan doc")
 def test_movetk_segmentation_placeholder():
     """Placeholder for MoveTK's Monotone/Model-based/Brownian-bridge segmentation.

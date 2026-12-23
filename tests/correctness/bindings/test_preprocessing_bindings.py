@@ -1,8 +1,7 @@
-"""The trajectory kernels of `fastmob._core`, including the variants the package does not call.
+"""The trajectory kernels of `fastmob._core`.
 
-Each operation has a variant that reaches the rows through ``sorted_indices``, or reads them in
-place without any; some also take rows grouped by user (``ranges``) or plain lists. All must give
-the answer worked out by hand for two small users.
+Each operation reaches the rows through ``sorted_indices``, or reads them in place without any.
+Both must give the answer worked out by hand for two small users.
 """
 
 from __future__ import annotations
@@ -15,7 +14,6 @@ from fastmob import _core
 LATS = [0.0, 10.0, 0.001, 5.0, 5.0, 5.0]
 LNGS = [0.0] * 6
 TIMES_S = [0.0, 60.0, 120.0, 0.0, 600.0, 1200.0]
-RANGES = [(0, 3), (3, 6)]
 
 # The same rows, shuffled; ``INDICES`` reads them back in the order above.
 ORDER = [3, 1, 0, 5, 4, 2]
@@ -61,7 +59,6 @@ def test_speed_filter() -> None:
     kept = [True, False, True, True, True, True]
     config = _core.FilterConfig(max_speed_kmh=500.0)
 
-    assert _core.filter_trajectory(LATS, LNGS, TIMES_S, RANGES, config) == kept
     assert _values(_core.filter_trajectory_indexed(*_shuffled(), config)) == _as_shuffled(kept)
     assert _values(_core.filter_trajectory_indexed(*_in_place(), config)) == kept
 
@@ -87,7 +84,7 @@ def test_speed_filter_settings_can_be_read_and_changed() -> None:
         0.5,
     )
     config.include_loops = False
-    assert _core.filter_trajectory(LATS, LNGS, TIMES_S, RANGES, config) == [True] * 6
+    assert _values(_core.filter_trajectory_indexed(*_in_place(), config)) == [True] * 6
 
 
 @pytest.mark.parametrize(
@@ -141,18 +138,13 @@ def test_simplification_settings_can_be_read_and_changed() -> None:
 
 def test_compression() -> None:
     # One group per run of points within 1 km of its first; the second user never moves.
-    assert _core.compress_trajectory_batch(LATS, LNGS, RANGES, 1.0) == [(0, 1), (1, 2), (2, 3), (3, 6)]
-    latitudes, longitudes, _ = _grouped()
-
-    grouped = _core.compress_trajectory_representatives_presorted(latitudes, longitudes, RANGES, 1.0)
     latitudes, longitudes, _, indices, ends = _shuffled()
     indexed = _core.compress_trajectory_representatives_indexed(latitudes, longitudes, indices, ends, 1.0)
-
-    assert _values(grouped[0]) == [0, 1, 2, 3]
-    assert _values(indexed[0]) == [ORDER.index(row) for row in [0, 1, 2, 3]]
     in_place = _core.compress_trajectory_representatives_indexed(*_grouped()[:2], None, _in_place()[4], 1.0)
+
+    assert _values(indexed[0]) == [ORDER.index(row) for row in [0, 1, 2, 3]]
     assert _values(in_place[0]) == [0, 1, 2, 3]
-    for result in (grouped, indexed, in_place):
+    for result in (indexed, in_place):
         assert _values(result[1]) == [0.0, 10.0, 0.001, 5.0]
         assert _values(result[2]) == [0.0] * 4
 

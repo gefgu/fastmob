@@ -15,24 +15,7 @@ use crate::{
     },
 };
 
-/// Distance (km) from each home to the paired location, from plain lists.
-#[pyfunction]
-pub fn visitation_distances_km(
-    home_latitudes: Vec<f64>,
-    home_longitudes: Vec<f64>,
-    location_latitudes: Vec<f64>,
-    location_longitudes: Vec<f64>,
-) -> PyResult<Vec<f64>> {
-    core_visitation_distances_km(
-        home_latitudes,
-        home_longitudes,
-        location_latitudes,
-        location_longitudes,
-    )
-    .map_err(PyValueError::new_err)
-}
-
-/// [`visitation_distances_km`] for Arrow columns.
+/// Distance (km) from each home to the paired location.
 #[pyfunction]
 pub fn visitation_distances(
     home_latitudes: ArrowPyArray,

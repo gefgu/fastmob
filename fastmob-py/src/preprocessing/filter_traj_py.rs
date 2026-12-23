@@ -74,31 +74,6 @@ impl PyFilterConfig {
     }
 }
 
-/// Keep mask of the speed filter over plain lists; `ranges` are each user's `(start, end)`.
-///
-/// # Warning
-///
-/// `ranges` and column lengths are not validated here. `fastmob-core` 0.3.1 panics (Python gets
-/// a `PanicException`) on overlapping, reversed or out-of-bounds ranges before writing anything,
-/// and on a column shorter than `latitudes`; a longer one is not reported. The `fastmob` package
-/// does not call this function: validate the input before it does.
-#[pyfunction]
-pub fn filter_trajectory(
-    latitudes: Vec<f64>,
-    longitudes: Vec<f64>,
-    timestamps_s: Vec<f64>,
-    ranges: Vec<(usize, usize)>,
-    config: PyFilterConfig,
-) -> PyResult<Vec<bool>> {
-    Ok(filter_trajectory_impl(
-        &latitudes,
-        &longitudes,
-        &timestamps_s,
-        &ranges,
-        &config.0,
-    ))
-}
-
 /// Keep mask of the speed filter, with timestamps in milliseconds.
 ///
 /// With `sorted_indices`, each user's rows are collected through them. Without, the rows must

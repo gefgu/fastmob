@@ -1,30 +1,13 @@
-use fastmob_core::measures::individual::total_distance::{
-    total_distance_indexed_impl, total_distance_presorted_impl,
-};
+use fastmob_core::measures::individual::total_distance::total_distance_indexed_impl;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::{run_indexed_coordinate_arrow, run_presorted_coordinate_arrow};
+use crate::adapters::trajectory::run_indexed_coordinate_arrow;
 use crate::utils::f64_results_into_arrow;
 
-/// Total distance travelled by each user (km). Rows are grouped and time-ordered.
-#[pyfunction]
-pub fn total_distance_presorted(
-    py: Python<'_>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    ends: ArrowPyArray,
-) -> PyResult<ArrowPyArray> {
-    let values =
-        run_presorted_coordinate_arrow(py, latitudes, longitudes, ends, |coords, ends| {
-            total_distance_presorted_impl(coords.latitudes, coords.longitudes, ends)
-        })?
-        .map_err(PyValueError::new_err)?;
-    Ok(f64_results_into_arrow(values))
-}
-
-/// [`total_distance_presorted`] for rows reached through `indices`.
+/// Total distance travelled by each user (km). Each user's rows are read through `indices`, in
+/// time order.
 #[pyfunction]
 pub fn total_distance_indexed(
     py: Python<'_>,

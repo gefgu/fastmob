@@ -16,6 +16,13 @@ EXPECTED_MAX_DIST: dict[str, float] = {
 }
 
 
+def _maximum_distance_in_place(latitudes, longitudes, ends):
+    """The indexed kernel over the rows in their stored order."""
+    from fastmob._core import maximum_distance_indexed
+
+    return maximum_distance_indexed(latitudes, longitudes, np.arange(len(latitudes), dtype=np.uintp), ends)
+
+
 def _arrow_to_numpy(values) -> np.ndarray:
     if hasattr(values, "to_pyarrow"):
         values = values.to_pyarrow()
@@ -143,7 +150,7 @@ def test_maximum_distance_polars_single_point_returns_nan():
 def test_maximum_distance_presorted_helper_accepts_numpy_and_arrow():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pl = pytest.importorskip("polars", reason="Install polars to run this test")
-    from fastmob._core import jump_lengths_km, maximum_distance_presorted
+    from fastmob._core import jump_lengths_km
 
     lats = np.array([0.0, 0.0, 0.0, 10.0, 10.0], dtype=np.float64)
     lngs = np.array([0.0, 1.0, 2.0, 0.0, 1.0], dtype=np.float64)
@@ -156,8 +163,8 @@ def test_maximum_distance_presorted_helper_accepts_numpy_and_arrow():
         dtype=np.float64,
     )
 
-    result_numpy = maximum_distance_presorted(lats, lngs, ends)
-    result_arrow = maximum_distance_presorted(pl.Series(lats).to_arrow(), pl.Series(lngs).to_arrow(), ends)
+    result_numpy = _maximum_distance_in_place(lats, lngs, ends)
+    result_arrow = _maximum_distance_in_place(pl.Series(lats).to_arrow(), pl.Series(lngs).to_arrow(), ends)
 
     np.testing.assert_allclose(result_numpy, expected, rtol=0.0, atol=1e-12)
     np.testing.assert_allclose(_arrow_to_numpy(result_arrow), expected, rtol=0.0, atol=1e-12)
@@ -167,7 +174,7 @@ def test_maximum_distance_presorted_helper_accepts_numpy_and_arrow():
 def test_maximum_distance_helpers_return_nan_for_short_presorted_groups():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pl = pytest.importorskip("polars", reason="Install polars to run this test")
-    from fastmob._core import jump_lengths_km, maximum_distance_presorted
+    from fastmob._core import jump_lengths_km
 
     lats = np.array([0.0, 0.0, 1.0], dtype=np.float64)
     lngs = np.array([0.0, 0.0, 0.0], dtype=np.float64)
@@ -177,9 +184,9 @@ def test_maximum_distance_helpers_return_nan_for_short_presorted_groups():
         dtype=np.float64,
     )
 
-    result_numpy = _arrow_to_numpy(maximum_distance_presorted(lats, lngs, ends))
+    result_numpy = _arrow_to_numpy(_maximum_distance_in_place(lats, lngs, ends))
     result_arrow = _arrow_to_numpy(
-        maximum_distance_presorted(pl.Series(lats).to_arrow(), pl.Series(lngs).to_arrow(), ends)
+        _maximum_distance_in_place(pl.Series(lats).to_arrow(), pl.Series(lngs).to_arrow(), ends)
     )
 
     assert np.isnan(expected[0])
@@ -208,15 +215,14 @@ def test_maximum_distance_indexed_arrow_returns_nan_when_nulls_leave_one_valid_p
 
 def test_maximum_distance_presorted_helper_validation_errors():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import maximum_distance_presorted
 
     arr = np.array([0.0, 1.0], dtype=np.float64)
     with pytest.raises(ValueError, match="same length"):
-        maximum_distance_presorted(arr, arr[:1], np.array([1], dtype=np.uintp))
+        _maximum_distance_in_place(arr, arr[:1], np.array([1], dtype=np.uintp))
     with pytest.raises(ValueError, match="range end"):
-        maximum_distance_presorted(arr, arr, np.array([3], dtype=np.uintp))
+        _maximum_distance_in_place(arr, arr, np.array([3], dtype=np.uintp))
     with pytest.raises(ValueError, match="monotonically non-decreasing"):
-        maximum_distance_presorted(arr, arr, np.array([2, 1], dtype=np.uintp))
+        _maximum_distance_in_place(arr, arr, np.array([2, 1], dtype=np.uintp))
 
 
 @pytest.mark.skmob

@@ -120,7 +120,6 @@ def test_k_radius_of_gyration_k_exceeds_locations():
 def test_k_radius_of_gyration_top_k_ties_use_first_datetime():
     """Equal-count top-k ties match skmob's first-visit datetime ordering."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import k_radius_of_gyration_km
     from fastmob.measures.individual.k_radius_of_gyration import k_radius_of_gyration
 
     df = pd.DataFrame(
@@ -140,7 +139,8 @@ def test_k_radius_of_gyration_top_k_ties_use_first_datetime():
     )
     result = k_radius_of_gyration(df, k=2)
     value = float(result["k_radius_of_gyration"].iloc[0])
-    expected = k_radius_of_gyration_km([(10.0, 0.0), (20.0, 0.0)], [2, 2], 2)
+    # The two places first visited, twice each: the centre of mass is halfway, 5 degrees from both.
+    expected = 5.0 * np.pi / 180.0 * 6371.0088
     np.testing.assert_allclose(value, expected, rtol=1e-12, atol=1e-12)
 
 

@@ -88,14 +88,14 @@ def test_fit_visitation_law_validation_and_backend_parity():
 
 def test_visitation_distance_core_helper_accepts_numpy_and_arrow():
     pl = pytest.importorskip("polars")
-    from fastmob._core import visitation_distances, visitation_distances_km
+    from fastmob._core import haversine_m_batch, visitation_distances
 
     home_lats = np.array([0.0, 10.0], dtype=np.float64)
     home_lngs = np.array([0.0, 0.0], dtype=np.float64)
     loc_lats = np.array([0.0, 10.0], dtype=np.float64)
     loc_lngs = np.array([1.0, 2.0], dtype=np.float64)
 
-    expected = visitation_distances_km(home_lats.tolist(), home_lngs.tolist(), loc_lats.tolist(), loc_lngs.tolist())
+    expected = np.asarray(haversine_m_batch(home_lats, home_lngs, loc_lats, loc_lngs)) / 1000.0
     result_numpy = visitation_distances(home_lats, home_lngs, loc_lats, loc_lngs)
     result_arrow = visitation_distances(
         pl.Series(home_lats).to_arrow(),

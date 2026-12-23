@@ -9,9 +9,8 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, TimeUnit};
 use fastmob_core::measures::individual::time_ordering::{
-    grouped_string_run_boundaries, presorted_ranges_for_u32_codes, run_boundaries,
-    run_boundaries_i64, split_ordered_index_ranges, string_run_boundaries,
-    time_ordered_indices_for_u32_codes, time_ordered_indices_single_user,
+    grouped_string_run_boundaries, run_boundaries, run_boundaries_i64, split_ordered_index_ranges,
+    string_run_boundaries, time_ordered_indices_for_u32_codes, time_ordered_indices_single_user,
     validate_non_decreasing_timestamps, validate_non_decreasing_within_ends,
 };
 use fastmob_core::utils::all_finite;
@@ -87,17 +86,6 @@ pub(crate) fn timestamp_values(array: ArrowPyArray, name: &str) -> PyResult<Time
             "expected timestamp Arrow array for {name}"
         ))),
     }
-}
-
-/// `(starts, ends)` of each user's run in a uid column that is already grouped.
-#[pyfunction]
-pub fn presorted_user_starts_ends(
-    py: Python<'_>,
-    uids: &Bound<'_, PyAny>,
-) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
-    let uids = as_u32_array(extract_arrow_array(uids, "uids")?, "uids")?;
-    let (starts, ends) = py.detach(|| presorted_ranges_for_u32_codes(arrow_values(&uids)));
-    Ok((u64_results_into_arrow(starts), u64_results_into_arrow(ends)))
 }
 
 /// Are timestamps non-decreasing across the whole column?
@@ -282,21 +270,6 @@ pub fn coordinates_all_finite(
         return Ok(false);
     }
     Ok(py.detach(|| all_finite(latitudes.values()) && all_finite(longitudes.values())))
-}
-
-/// Do the millisecond timestamps hold only real values?
-///
-/// A null timestamp reaches the kernels as [`NULL_TIMESTAMP_SENTINEL_MS`] or as an
-/// Arrow null. The indexed kernels skip such rows; the presorted ones cannot. This is
-/// the timestamp counterpart of [`coordinates_all_finite`].
-#[pyfunction]
-pub fn timestamps_ms_all_valid(py: Python<'_>, timestamps_ms: ArrowPyArray) -> PyResult<bool> {
-    let timestamps = as_nullable_i64_array(timestamps_ms, "timestamps_ms")?;
-    if timestamps.null_count() != 0 {
-        return Ok(false);
-    }
-    let values = timestamps.values();
-    Ok(py.detach(|| values.par_iter().all(|&t| t != NULL_TIMESTAMP_SENTINEL_MS)))
 }
 
 /// `(indices, ends)` listing each user's rows in time order. Without `uids`, all rows

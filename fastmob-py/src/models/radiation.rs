@@ -1,7 +1,6 @@
 use fastmob_core::models::radiation::{
     model_radiation_probabilities_impl, model_radiation_sample_flows_impl,
 };
-use numpy::PyReadonlyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
@@ -45,29 +44,8 @@ impl Locations {
     }
 }
 
-/// Radiation-model flow probabilities between every pair of locations.
-#[pyfunction]
-pub fn model_radiation_probabilities(
-    latitudes: PyReadonlyArray1<f64>,
-    longitudes: PyReadonlyArray1<f64>,
-    relevances: PyReadonlyArray1<f64>,
-    tot_outflows: PyReadonlyArray1<f64>,
-) -> PyResult<(Vec<u32>, Vec<u32>, Vec<f64>)> {
-    let (origins, destinations, values) = model_radiation_probabilities_impl(
-        latitudes.as_slice()?,
-        longitudes.as_slice()?,
-        relevances.as_slice()?,
-        tot_outflows.as_slice()?,
-    )
-    .map_err(PyValueError::new_err)?;
-    Ok((
-        u32_location_indices(origins),
-        u32_location_indices(destinations),
-        values,
-    ))
-}
-
-/// [`model_radiation_probabilities`] for Arrow columns, keeping only positive values.
+/// Radiation-model flow probabilities between every pair of locations, keeping only positive
+/// values.
 ///
 /// With `out_format="flows"` each probability is multiplied by the origin's total outflow and
 /// rounded.

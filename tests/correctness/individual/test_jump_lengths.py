@@ -8,6 +8,13 @@ import pytest
 from tests.correctness.conftest import EXPECTED_JUMP_LENGTHS
 
 
+def _jump_lengths_in_place(latitudes, longitudes, ends):
+    """The indexed kernel over the rows in their stored order."""
+    from fastmob._core import jump_lengths_indexed
+
+    return jump_lengths_indexed(latitudes, longitudes, np.arange(len(latitudes), dtype=np.uintp), ends)
+
+
 def _normalize_result(df) -> dict:
     """Return {uid: np.array(jump_lengths)} from a jump_lengths result."""
     if hasattr(df, "to_pandas"):
@@ -405,14 +412,14 @@ def test_jump_lengths_polars_vs_pandas_fastmob():
 
 def test_jump_lengths_presorted_helper_groups_by_ranges():
     pytest.importorskip("fastmob._core", reason="Build the fastmob extension first (maturin develop)")
-    from fastmob._core import jump_lengths_km, jump_lengths_presorted
+    from fastmob._core import jump_lengths_km
 
     lats = np.array([0.0, 0.0, 0.0, 10.0, 10.0], dtype=np.float64)
     lngs = np.array([0.0, 1.0, 2.0, 0.0, 1.0], dtype=np.float64)
     ranges = [(0, 3), (3, 5)]
     ends = np.array([3, 5], dtype=np.uintp)
 
-    value_starts, value_ends, values = jump_lengths_presorted(lats, lngs, ends)
+    value_starts, value_ends, values = _jump_lengths_in_place(lats, lngs, ends)
     values = _arrow_to_numpy(values)
     grouped = _grouped_from_offsets(value_starts, value_ends, values)
     expected = [jump_lengths_km(lats[start:end].tolist(), lngs[start:end].tolist()) for start, end in ranges]
@@ -428,16 +435,15 @@ def test_jump_lengths_presorted_helper_accepts_arrow():
     pytest.importorskip("fastmob._core", reason="Build the fastmob extension first (maturin develop)")
     pl = pytest.importorskip("polars", reason="Install polars to run this test")
     pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import jump_lengths_presorted
 
     lats = np.array([0.0, 0.0, 0.0, 10.0, 10.0], dtype=np.float64)
     lngs = np.array([0.0, 1.0, 2.0, 0.0, 1.0], dtype=np.float64)
     ends = np.array([3, 5], dtype=np.uintp)
 
-    arrow_starts, arrow_ends, arrow_values = jump_lengths_presorted(
+    arrow_starts, arrow_ends, arrow_values = _jump_lengths_in_place(
         pl.Series(lats).to_arrow(), pl.Series(lngs).to_arrow(), ends
     )
-    numpy_starts, numpy_ends, numpy_values = jump_lengths_presorted(lats, lngs, ends)
+    numpy_starts, numpy_ends, numpy_values = _jump_lengths_in_place(lats, lngs, ends)
     numpy_values = _arrow_to_numpy(numpy_values)
     result_arrow = _grouped_from_offsets(arrow_starts, arrow_ends, _arrow_to_numpy(arrow_values))
     result_numpy = _grouped_from_offsets(numpy_starts, numpy_ends, numpy_values)
@@ -529,16 +535,15 @@ def test_jump_lengths_indexed_helper_filters_null_and_non_finite_coords():
 
 def test_jump_lengths_presorted_helper_validation_errors():
     pytest.importorskip("fastmob._core", reason="Build the fastmob extension first (maturin develop)")
-    from fastmob._core import jump_lengths_presorted
 
     arr = np.array([0.0, 1.0], dtype=np.float64)
     ends = np.array([1], dtype=np.uintp)
     with pytest.raises(ValueError, match="same length"):
-        jump_lengths_presorted(arr, arr[:1], ends)
+        _jump_lengths_in_place(arr, arr[:1], ends)
     with pytest.raises(ValueError, match="range end"):
-        jump_lengths_presorted(arr, arr, np.array([3], dtype=np.uintp))
+        _jump_lengths_in_place(arr, arr, np.array([3], dtype=np.uintp))
     with pytest.raises(ValueError, match="monotonically"):
-        jump_lengths_presorted(arr, arr, np.array([2, 1], dtype=np.uintp))
+        _jump_lengths_in_place(arr, arr, np.array([2, 1], dtype=np.uintp))
 
 
 def test_jump_lengths_indexed_helper_validation_errors():

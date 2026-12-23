@@ -2,7 +2,6 @@
 
 use fastmob_core::preprocessing::compress_traj::{
     compress_trajectory_representatives_impl, compress_trajectory_representatives_indexed_impl,
-    compress_user_slice,
 };
 use fastmob_core::utils::validate_indexed_ends;
 use pyo3::exceptions::PyValueError;
@@ -12,7 +11,7 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use crate::adapters::trajectory::run_presorted_coordinate_arrow;
 use crate::utils::ranges_from_cumulative_ends;
 use crate::utils::{
-    ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_f64_array, as_nullable_f64_array,
+    ArrowIndexArrayExt, arrow_valid_rows, arrow_values, as_nullable_f64_array,
     f64_results_into_arrow, u64_from_usize, u64_results_into_arrow,
 };
 
@@ -29,63 +28,7 @@ fn representatives_into_arrow(
     )
 }
 
-/// The `(start, end)` rows of every compressed group, from plain lists.
-///
-/// # Warning
-///
-/// `ranges` and column lengths are not validated: a reversed or out-of-bounds range panics, and
-/// overlapping ranges are accepted. The `fastmob` package does not call this function:
-/// validate the ranges before it does.
-#[pyfunction]
-pub fn compress_trajectory_batch(
-    latitudes: Vec<f64>,
-    longitudes: Vec<f64>,
-    ranges: Vec<(usize, usize)>,
-    spatial_radius_km: f64,
-) -> PyResult<Vec<(usize, usize)>> {
-    Ok(ranges
-        .iter()
-        .flat_map(|&(start, end)| {
-            compress_user_slice(
-                &latitudes[start..end],
-                &longitudes[start..end],
-                spatial_radius_km,
-                start,
-            )
-        })
-        .collect())
-}
-
-/// Compress rows that are grouped by user; `ranges` are each user's `(start, end)`.
-///
-/// # Warning
-///
-/// `ranges` and column lengths are not validated: a reversed or out-of-bounds range panics, and
-/// overlapping ranges are accepted. The `fastmob` package does not call this function:
-/// validate the ranges before it does.
-#[pyfunction]
-pub fn compress_trajectory_representatives_presorted(
-    py: Python<'_>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    ranges: Vec<(usize, usize)>,
-    spatial_radius_km: f64,
-) -> PyResult<CompressRepresentatives> {
-    let latitudes = as_f64_array(latitudes, "latitudes")?;
-    let longitudes = as_f64_array(longitudes, "longitudes")?;
-    let representatives = py.detach(|| {
-        compress_trajectory_representatives_impl(
-            arrow_values(&latitudes),
-            arrow_values(&longitudes),
-            &ranges,
-            spatial_radius_km,
-        )
-    });
-    Ok(representatives_into_arrow(representatives))
-}
-
-/// [`compress_trajectory_representatives_presorted`] for rows reached through
-/// `sorted_indices`.
+/// Compress each user's rows, reached through `sorted_indices`.
 ///
 /// Without `sorted_indices`, rows are grouped by user with no null and no non-finite value (and,
 /// for the timed kernels, in time order unless stored order is wanted): they are read in place.

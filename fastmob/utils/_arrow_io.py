@@ -80,8 +80,3 @@ def write_delimited(table: pa.Table, path: str | os.PathLike[str], **kwargs: Any
 def write_parquet(table: pa.Table, path: str | os.PathLike[str], **kwargs: Any) -> None:
     """Write a pyarrow.Table to a parquet file."""
     pq.write_table(table, str(path), **kwargs)
-
-
-def table_from_pylist(rows: list[dict[str, Any]]) -> pa.Table:
-    """Build a pyarrow.Table from a list of row-dicts."""
-    return pa.Table.from_pylist(rows)

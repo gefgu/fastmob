@@ -1,7 +1,6 @@
 //! Social graphs for the agent models, as CSR `(neighbor_starts, neighbors)`.
 
 use fastmob_core::models::social_graph::{edges_to_csr, random_geometric_graph};
-use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
@@ -25,28 +24,6 @@ fn csr_into_arrow(csr: (Vec<usize>, Vec<usize>)) -> (ArrowPyArray, ArrowPyArray)
 
 /// CSR adjacency of an undirected edge list (self-loops dropped).
 #[pyfunction]
-pub fn model_social_graph_edges_to_csr(
-    srcs: PyReadonlyArray1<i64>,
-    dsts: PyReadonlyArray1<i64>,
-    n_nodes: usize,
-) -> PyResult<(Vec<i64>, Vec<i64>)> {
-    let sources = non_negative_usize_values(srcs.as_slice()?, "sources")?;
-    let destinations = non_negative_usize_values(dsts.as_slice()?, "destinations")?;
-    Ok(signed_csr(edges_to_csr(&sources, &destinations, n_nodes)))
-}
-
-/// Random geometric graph: points in the unit square, linked when closer than `radius`.
-#[pyfunction]
-pub fn model_social_graph_random_geometric(
-    n_nodes: usize,
-    radius: f64,
-    seed: u64,
-) -> (Vec<i64>, Vec<i64>) {
-    signed_csr(random_geometric_graph(n_nodes, radius, seed))
-}
-
-/// [`model_social_graph_edges_to_csr`] for Arrow columns.
-#[pyfunction]
 pub fn model_social_graph_edges_to_csr_arrow(
     srcs: ArrowPyArray,
     dsts: ArrowPyArray,
@@ -63,7 +40,7 @@ pub fn model_social_graph_edges_to_csr_arrow(
     )))
 }
 
-/// [`model_social_graph_random_geometric`] returning Arrow arrays.
+/// Random geometric graph: points in the unit square, linked when closer than `radius`.
 #[pyfunction]
 pub fn model_social_graph_random_geometric_arrow(
     n_nodes: usize,

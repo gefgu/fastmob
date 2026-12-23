@@ -1,6 +1,6 @@
 use arrow_array::{Array, ArrayRef, LargeStringArray, StringArray, StringViewArray, UInt16Array};
 use fastmob_core::measures::individual::motifs::{
-    DailyMotifOptions, canonical_adjacency_form as core_canonical_adjacency_form,
+    DailyMotifOptions,
     compute_daily_motifs_indexed_joined_with_options as core_compute_daily_motifs_indexed_joined,
     compute_daily_motifs_indexed_with_options as core_compute_daily_motifs_indexed,
     compute_daily_motifs_presorted_joined_with_options as core_compute_daily_motifs_presorted_joined,
@@ -17,12 +17,6 @@ use crate::utils::{
     as_u32_array, as_u64_array, i32_results_into_arrow, i64_results_into_arrow, into_arrow,
     u64_from_usize, u64_results_into_arrow,
 };
-
-/// Canonical integer id of a small directed graph, equal for isomorphic graphs.
-#[pyfunction]
-pub fn canonical_adjacency_form(n_nodes: u32, edges: Vec<(u32, u32)>) -> PyResult<i64> {
-    core_canonical_adjacency_form(n_nodes, edges).map_err(PyValueError::new_err)
-}
 
 /// `(user_indices, dates, motifs)`, one row per user and day.
 type DailyMotifsPy = (ArrowPyArray, ArrowPyArray, ArrowPyArray);
