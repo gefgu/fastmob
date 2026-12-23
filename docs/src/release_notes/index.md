@@ -43,12 +43,18 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - Time-zone-aware pandas datetimes are read in every zone, including those such as `America/New_York`.
 - Elapsed times, gaps and the order of rows are computed on instants, so a daylight saving change no longer alters
   them; days and hours are still those of the local clock.
+- `segment_by_temporal` and `visits_per_time_unit` no longer raise across a clock change, including one that skips
+  or repeats midnight. A day, week, month or year is one period of the local calendar: pandas used to cut months and
+  years in UTC, and Polars split a day whose midnight came twice.
+- Arrow-backed pandas datetimes with a time zone are read on the local clock, not in UTC.
 
 **Column types**
 
 - On Polars and PyArrow, the columns added by `join_with_events`, `join_with_pois` and
   `join_with_pois_by_category` have the type of the POI or event column, even when nothing matches.
 - `compute_profiles` and `generate_triplegs` accept Polars `Enum` ids.
+- Stays and a `Locations` catalogue can come from different dataframe libraries.
+- `load_dataset(..., drop_columns=True)` works for the trajectory datasets instead of raising `TypeError`.
 
 **Different results**
 
