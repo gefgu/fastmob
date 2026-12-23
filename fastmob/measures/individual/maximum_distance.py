@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from narwhals.typing import IntoDataFrame
 
-from fastmob._core import maximum_distance_indexed, maximum_distance_presorted
+from fastmob._core import maximum_distance_checked, maximum_distance_indexed
 from fastmob.core.base import BaseDataFrame
 
 from ._shared import _per_user_distance
@@ -32,7 +32,7 @@ def maximum_distance(
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user in time order. Rows already stored that way, with finite
-       coordinates, are read in place (``maximum_distance_presorted``); otherwise they are read
+       coordinates, are read in place (``maximum_distance_checked``); otherwise they are read
        through an index that skips rows without a valid coordinate
        (``maximum_distance_indexed``).
     3. Takes the longest jump of each user; NaN for users with fewer than 2 points.
@@ -84,7 +84,7 @@ def maximum_distance(
     return _per_user_distance(
         traj,
         "maximum_distance",
-        maximum_distance_presorted,
+        maximum_distance_checked,
         maximum_distance_indexed,
         datetime_col=datetime_col,
         lat_col=lat_col,

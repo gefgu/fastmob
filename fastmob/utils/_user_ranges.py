@@ -10,17 +10,26 @@ about the rows:
 * `_build_presorted_user_ends` -- you only want ``ends``: either you have already grouped the rows (for example by
   sorting them), or you ask it to check and handle the None it returns for rows that do not qualify.
 
+`_run_in_place_or_indexed` is for the kernels that check the rows themselves while computing.
+
 All of them take the uid column's values, or None when the whole frame is one user; `_uid_arrow` gets those from
 a dataframe.
 """
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, TypeVar
+
 import narwhals as nw
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from ._common import _as_arrow, _factorize_arrow_values
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_T = TypeVar("_T")
 
 
 def _uid_arrow(df: nw.DataFrame, uid_col: str | None) -> pa.Array | pa.ChunkedArray | None:
@@ -280,3 +289,55 @@ def _build_user_ranges_auto(
         labels, ends = presorted
         return labels, None, ends
     return _build_indexed_user_ranges(n_rows, uid_values, timestamps)
+
+
+def _run_in_place_or_indexed(
+    n_rows: int,
+    uid_values: pa.Array | pa.ChunkedArray | None,
+    timestamps: pa.Array | pa.ChunkedArray | None,
+    in_place: Callable[[pa.Array], _T | None],
+    indexed: Callable[[pa.Array, pa.Array], _T],
+) -> tuple[pa.Array | pa.ChunkedArray | None, _T]:
+    """Run a kernel that checks the rows itself, falling back to the indexed one.
+
+    Like `_build_user_ranges_auto` followed by the kernel, but the time order and the coordinates are checked by the
+    ``*_checked`` kernel as it reads them, so qualifying input is read once.
+
+    1. If each uid has a single run, call ``in_place`` with where the runs end.
+    2. If it returns None, or a uid has two runs, call ``indexed`` with the `_build_indexed_user_ranges` result.
+
+    Parameters
+    ----------
+    n_rows : int
+        Number of rows.
+    uid_values : pyarrow.Array, pyarrow.ChunkedArray or None
+        Uid of each row, or None for a single user.
+    timestamps : pyarrow.Array, pyarrow.ChunkedArray or None
+        Arrow timestamps that order each user's rows for ``indexed``; None when the measure ignores order.
+    in_place : callable
+        ``in_place(ends)``: a ``*_checked`` kernel, which returns None when the rows do not qualify.
+    indexed : callable
+        ``indexed(indices, ends)``: the matching ``*_indexed`` kernel.
+
+    Returns
+    -------
+    labels : pyarrow.Array, pyarrow.ChunkedArray or None
+        One uid per range, or None for a single user.
+    result
+        What the kernel that ran returned.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> labels, ran = _run_in_place_or_indexed(2, pa.array([1, 1]), None, lambda ends: None, lambda i, ends: "indexed")
+    >>> labels.to_pylist(), ran
+    ([1], 'indexed')
+    """
+    grouped = _build_presorted_user_ends(n_rows, uid_values, check_grouped=True)
+    if grouped is not None:
+        labels, ends = grouped
+        result = in_place(ends)
+        if result is not None:
+            return labels, result
+    labels, indices, ends = _build_indexed_user_ranges(n_rows, uid_values, timestamps)
+    return labels, indexed(indices, ends)

@@ -18,7 +18,7 @@ from fastmob.utils._common import (
     _timestamp_arrow,
     _to_native,
 )
-from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_ranges_auto, _uid_arrow
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _run_in_place_or_indexed, _uid_arrow
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -68,7 +68,7 @@ def _to_user_frame(
 def _per_user_distance(
     traj: IntoDataFrame | BaseDataFrame,
     name: str,
-    presorted: Callable[..., ColumnLike],
+    checked: Callable[..., ColumnLike | None],
     indexed: Callable[..., ColumnLike],
     *,
     datetime_col: str | None,
@@ -80,7 +80,8 @@ def _per_user_distance(
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user in time order. Rows already stored that way, with finite coordinates, are read in
-       place (``presorted``); otherwise they are read through an index (``indexed``).
+       place (``checked``, which looks at the time order and the coordinates as it goes); otherwise they are read
+       through an index (``indexed``).
 
     Parameters
     ----------
@@ -88,8 +89,8 @@ def _per_user_distance(
         Trajectory in any eager Narwhals backend.
     name : str
         Name of the result column.
-    presorted : callable
-        Kernel taking ``(lats, lngs, ends)``.
+    checked : callable
+        Kernel taking ``(lats, lngs, timestamps, ends)``; None when the rows do not qualify.
     indexed : callable
         Kernel taking ``(lats, lngs, indices, ends)``.
     datetime_col : str or None
@@ -109,10 +110,10 @@ def _per_user_distance(
     Examples
     --------
     >>> import pandas as pd
-    >>> from fastmob._core import total_distance_indexed, total_distance_presorted
+    >>> from fastmob._core import total_distance_checked, total_distance_indexed
     >>> traj = pd.DataFrame({"datetime": pd.to_datetime(["2020-01-01", "2020-01-02"]), "lat": [0, 0], "lng": [0, 1]})
     >>> result = _per_user_distance(
-    ...     traj, "km", total_distance_presorted, total_distance_indexed,
+    ...     traj, "km", total_distance_checked, total_distance_indexed,
     ...     datetime_col=None, lat_col=None, lng_col=None, uid_col=None,
     ... )
     >>> result["km"].round().tolist()
@@ -132,10 +133,14 @@ def _per_user_distance(
 
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
-    uid_values, indices, ends = _build_user_ranges_auto(
-        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col), coordinates=(lats, lngs)
+    timestamps = _timestamp_arrow(df, datetime_col)
+    uid_values, distances = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
+        timestamps,
+        lambda ends: checked(lats, lngs, timestamps, ends),
+        lambda indices, ends: indexed(lats, lngs, indices, ends),
     )
-    distances = presorted(lats, lngs, ends) if indices is None else indexed(lats, lngs, indices, ends)
 
     return _to_user_frame(df, uid_col, uid_values, {name: _as_arrow(distances)})
 

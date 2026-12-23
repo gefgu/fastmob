@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from narwhals.typing import IntoDataFrame
 
-from fastmob._core import total_distance_indexed, total_distance_presorted
+from fastmob._core import total_distance_checked, total_distance_indexed
 from fastmob.core.base import BaseDataFrame
 
 from ._shared import _per_user_distance
@@ -32,7 +32,7 @@ def distance_straight_line(
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user in time order. Rows already stored that way, with finite
-       coordinates, are read in place (``total_distance_presorted``); otherwise they are read
+       coordinates, are read in place (``total_distance_checked``); otherwise they are read
        through an index that skips rows without a valid coordinate (``total_distance_indexed``).
     3. Sums each user's jumps; 0 for users with fewer than 2 points.
 
@@ -82,7 +82,7 @@ def distance_straight_line(
     return _per_user_distance(
         traj,
         "distance_straight_line",
-        total_distance_presorted,
+        total_distance_checked,
         total_distance_indexed,
         datetime_col=datetime_col,
         lat_col=lat_col,

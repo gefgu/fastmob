@@ -27,7 +27,7 @@ use crate::utils::{
 
 /// The `i64` values of a timestamp column of any unit, with nulls written as
 /// [`NULL_TIMESTAMP_SENTINEL_MS`]. Borrows the Arrow buffer when there are no nulls.
-enum TimestampValues {
+pub(crate) enum TimestampValues {
     Second(TimestampSecondArray),
     Millisecond(TimestampMillisecondArray),
     Microsecond(TimestampMicrosecondArray),
@@ -36,7 +36,7 @@ enum TimestampValues {
 }
 
 impl TimestampValues {
-    fn values(&self) -> &[i64] {
+    pub(crate) fn values(&self) -> &[i64] {
         match self {
             Self::Second(array) => array.values(),
             Self::Millisecond(array) => array.values(),
@@ -47,7 +47,7 @@ impl TimestampValues {
     }
 }
 
-fn timestamp_values(array: ArrowPyArray, name: &str) -> PyResult<TimestampValues> {
+pub(crate) fn timestamp_values(array: ArrowPyArray, name: &str) -> PyResult<TimestampValues> {
     let (array_ref, _field) = array.into_inner();
     macro_rules! timestamp_array {
         ($ty:ty, $variant:ident) => {{

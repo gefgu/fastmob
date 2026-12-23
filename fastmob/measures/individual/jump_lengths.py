@@ -5,7 +5,7 @@ import numpy as np
 import pyarrow as pa
 from narwhals.typing import IntoDataFrame, IntoFrame
 
-from fastmob._core import jump_lengths_indexed, jump_lengths_presorted
+from fastmob._core import jump_lengths_checked, jump_lengths_indexed
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -15,7 +15,7 @@ from fastmob.utils._common import (
     _is_arrow_backed,
     _timestamp_arrow,
 )
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+from fastmob.utils._user_ranges import _run_in_place_or_indexed, _uid_arrow
 
 from ._shared import _to_user_frame
 
@@ -36,7 +36,7 @@ def jump_lengths(
 
     1. Collects a lazy input, resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user in time order. Rows already stored that way, with finite
-       coordinates, are read in place (``jump_lengths_presorted``); otherwise they are read
+       coordinates, are read in place (``jump_lengths_checked``); otherwise they are read
        through an index that skips rows without a valid coordinate (``jump_lengths_indexed``).
     3. Returns the flat distances (``merge=True``) or one list of them per user.
 
@@ -108,13 +108,14 @@ def jump_lengths(
 
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
-    uid_values, indices, ends = _build_user_ranges_auto(
-        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col), coordinates=(lats, lngs)
+    timestamps = _timestamp_arrow(df, datetime_col)
+    uid_values, (value_starts, value_ends, flat_values) = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
+        timestamps,
+        lambda ends: jump_lengths_checked(lats, lngs, timestamps, ends),
+        lambda indices, ends: jump_lengths_indexed(lats, lngs, indices, ends),
     )
-    if indices is None:
-        value_starts, value_ends, flat_values = jump_lengths_presorted(lats, lngs, ends)
-    else:
-        value_starts, value_ends, flat_values = jump_lengths_indexed(lats, lngs, indices, ends)
     flat_values = _as_arrow(flat_values)
 
     if merge:

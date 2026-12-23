@@ -128,19 +128,21 @@ def test_auto_dispatch_matches_between_sorted_and_unsorted_input(name):
 
 @pytest.mark.parametrize("name", AUTO_DISPATCH_FUNCTIONS)
 def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypatch):
-    """Matching numbers alone cannot tell the two kernels apart -- watch which runs."""
+    """Matching numbers alone cannot tell the two kernels apart -- watch which one gives the result."""
     pd = pytest.importorskip("pandas")
     module = __import__(f"fastmob.measures.individual.{name}", fromlist=[name])
     metric = getattr(module, name)
     kwargs = _metric_kwargs(name)
 
     taken = []
-    for kernel in (f"{name}_presorted", f"{name}_indexed"):
+    for kernel in (f"{name}_checked", f"{name}_indexed"):
         original = getattr(module, kernel)
 
         def spy(*args, _kernel=kernel, _original=original, **kw):
-            taken.append(_kernel)
-            return _original(*args, **kw)
+            result = _original(*args, **kw)
+            if result is not None:  # a ``*_checked`` kernel returns None for rows it cannot read in place
+                taken.append(_kernel)
+            return result
 
         monkeypatch.setattr(module, kernel, spy)
 
@@ -152,7 +154,7 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
 
     taken.clear()
     metric(sorted_input, **kwargs)
-    assert taken == [f"{name}_presorted"]
+    assert taken == [f"{name}_checked"]
 
     # A NaN coordinate must fall back: the contiguous kernels have no per-row
     # validity test, so they would fold the NaN into a whole user's result.
@@ -161,6 +163,11 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
     with_nan.loc[with_nan.index[0], "lat"] = np.nan
     metric(with_nan, **kwargs)
     assert taken == [f"{name}_indexed"]
+
+    # Grouped by user but not in time order, which only matters to jump lengths.
+    taken.clear()
+    metric(sorted_input.iloc[[1, 0, 2, 3, 4, 5]], **kwargs)
+    assert taken == ([f"{name}_indexed"] if name == "jump_lengths" else [f"{name}_checked"])
 
     # Grouped by user but with one user's rows split in two runs.
     taken.clear()
@@ -233,3 +240,40 @@ def test_sorted_spatial_fast_path_polars_smoke():
 
     assert result.height == 3
     assert "distance_straight_line" in result.columns
+
+
+@pytest.mark.parametrize("name", ["distance_straight_line", "jump_lengths", "maximum_distance", "radius_of_gyration"])
+@pytest.mark.parametrize("disorder", ["none", "time", "coordinate"])
+def test_checked_kernels_agree_with_the_indexed_ones_on_long_users(name, disorder):
+    """Users longer than a kernel's block and piece sizes give the same values read in place or through an index."""
+    pd = pytest.importorskip("pandas")
+    metric = getattr(__import__(f"fastmob.measures.individual.{name}", fromlist=[name]), name)
+    lengths = [1, 1025, 70_000, 2]
+    rows = sum(lengths)
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(
+        {
+            "uid": np.repeat(np.arange(len(lengths)), lengths),
+            "datetime": pd.Timestamp("2020-01-01") + pd.to_timedelta(np.arange(rows), unit="s"),
+            "lat": 40.0 + rng.normal(0.0, 0.01, rows).cumsum() / 100,
+            "lng": 116.0 + rng.normal(0.0, 0.01, rows).cumsum() / 100,
+        }
+    )
+    if disorder == "time":
+        frame.iloc[[66_000, 66_001]] = frame.iloc[[66_001, 66_000]].to_numpy()
+    elif disorder == "coordinate":
+        frame.loc[66_000, "lat"] = np.nan
+    # Interleaved users force the indexed kernel, which keeps each user's rows in this order or sorts them by time.
+    interleaved = frame.iloc[np.argsort(frame.groupby("uid").cumcount().to_numpy(), kind="stable")]
+
+    in_place, indexed = metric(frame), metric(interleaved)
+
+    for left, right in zip(in_place[in_place.columns[1]], indexed.sort_values("uid")[indexed.columns[1]]):
+        np.testing.assert_allclose(
+            np.asarray(left, dtype=float),
+            np.asarray(right, dtype=float),
+            # NumKong (in place) and `geo` (indexed) differ by a few nanometres on jumps of metres.
+            rtol=1e-8,
+            atol=1e-11,
+            equal_nan=True,
+        )

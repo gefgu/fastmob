@@ -8,10 +8,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from narwhals.typing import IntoDataFrame
 
-from fastmob._core import (
-    radius_of_gyration_indexed,
-    radius_of_gyration_presorted,
-)
+from fastmob._core import radius_of_gyration_checked, radius_of_gyration_indexed
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
@@ -19,7 +16,7 @@ from fastmob.utils._common import (
     _filter_result_values,
     _to_native,
 )
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+from fastmob.utils._user_ranges import _run_in_place_or_indexed, _uid_arrow
 
 from ._shared import _to_user_frame
 
@@ -47,7 +44,7 @@ def radius_of_gyration(
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
     2. Groups the rows by user; time order does not matter. Rows already grouped, with finite
-       coordinates, are read in place (``radius_of_gyration_presorted``); otherwise they are read
+       coordinates, are read in place (``radius_of_gyration_checked``); otherwise they are read
        through an index that skips rows without a valid coordinate
        (``radius_of_gyration_indexed``).
     3. Drops users with no valid row and warns about them. A single individual with no valid row
@@ -115,11 +112,13 @@ def radius_of_gyration(
     lats = _as_arrow(df.get_column(lat_col))
     lngs = _as_arrow(df.get_column(lng_col))
     # Order-independent, so the fast path only asks for grouping, not time order.
-    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
-    if indices is None:
-        raw_values, raw_validity = radius_of_gyration_presorted(lats, lngs, ends)
-    else:
-        raw_values, raw_validity = radius_of_gyration_indexed(lats, lngs, indices, ends)
+    uid_values, (raw_values, raw_validity) = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
+        None,
+        lambda ends: radius_of_gyration_checked(lats, lngs, ends),
+        lambda indices, ends: radius_of_gyration_indexed(lats, lngs, indices, ends),
+    )
 
     keep = np.asarray(raw_validity, dtype=bool)
     filtered_count = keep.size - int(keep.sum())

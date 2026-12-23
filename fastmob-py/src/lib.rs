@@ -26,7 +26,7 @@ use measures::evaluation::stvd_emd;
 use measures::evaluation::{cpc, jsd, kl_divergence, wasserstein};
 use measures::fitting::{daily_location_lognormal, truncated_powerlaw};
 use measures::individual::{
-    activity, diversity, entropy, factorization, home_location, indexed_user_indices,
+    activity, checked, diversity, entropy, factorization, home_location, indexed_user_indices,
     individual_mobility_network, jump_lengths, k_radius_of_gyration, location_frequency,
     max_distance_from_point, maximum_distance, motifs, radius_of_gyration, recency_rank,
     spatial_counts, time_ordering, total_distance, uncorrelated_entropy, waiting_times,
@@ -72,6 +72,10 @@ fn add_individual_measures(m: &Bound<'_, PyModule>) -> PyResult<()> {
             time_ordering::timestamps_ms_all_valid,
             time_ordering::value_run_boundaries,
             time_ordering::value_run_boundaries_checked,
+            checked::jump_lengths_checked,
+            checked::total_distance_checked,
+            checked::maximum_distance_checked,
+            checked::radius_of_gyration_checked,
             jump_lengths::jump_lengths_km,
             jump_lengths::jump_lengths_presorted,
             jump_lengths::jump_lengths_indexed,
