@@ -73,7 +73,8 @@ before upgrading. Needs `fastmob-core` 0.4.0.
   shapes. They used to fail with an Arrow error. On PyArrow, results sorted by such an id are sorted by its text.
   Inside such an id, every NaN is the same value and `-0.0` equals `0.0`.
 - With a Polars dataframe, older Polars releases cannot join some of these columns: struct and list ids need
-  Polars 1.27 or newer, and decimal ids 1.33 or newer.
+  Polars 1.27 or newer, and decimal ids 1.33 or newer. Fixed-size `Array` ids work on 1.39, and not fully on
+  1.33. Sliced struct and `Array` columns with nulls are read correctly.
 - `location_time_risk` parses datetime strings.
 - `mean_area_volume`, `build_stvd` and `daily_motifs` work with PyArrow 14, the oldest version `fastmob` declares.
 - Stays and a `Locations` catalogue can come from different dataframe libraries.

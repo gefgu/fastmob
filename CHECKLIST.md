@@ -334,7 +334,6 @@ What a tick means:
 | `fastmob-core/src/preprocessing/simplify/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/simplify/top_down_time_ratio.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/stay_locations.rs` | x | x | x | x | x | x | x |
-| `fastmob-core/src/preprocessing/stay_locations_rs.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/trajectory_od.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/privacy.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/social/co_presence_network.rs` | x | x | x | x | x | x | x |
