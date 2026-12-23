@@ -189,13 +189,13 @@ pub fn arrow_valid_rows(arrays: &[&dyn Array]) -> Option<Vec<bool>> {
     )
 }
 
+/// Columns this long are converted on the rayon pool; a serial pass over 25M rows costs ~60 ms.
+const PARALLEL_MIN_LEN: usize = 1 << 16;
+
 /// Millisecond timestamps as `f64` seconds, the unit the timed kernels take.
 ///
 /// [`NULL_TIMESTAMP_SENTINEL_MS`] becomes NaN, which the kernels skip as a missing row.
 pub fn ms_to_seconds(values: &[i64]) -> Vec<f64> {
-    // A serial pass over a 25M-row column costs ~60 ms, so large inputs are split across the
-    // rayon pool.
-    const PARALLEL_MIN_LEN: usize = 1 << 16;
     let convert = |&t: &i64| {
         if t == NULL_TIMESTAMP_SENTINEL_MS {
             f64::NAN
@@ -342,15 +342,19 @@ pub fn bool_results_into_arrow(results: Vec<bool>) -> ArrowPyArray {
 
 /// Widen kernel indices or offsets to the `u64` that Python receives.
 pub fn u64_from_usize(values: Vec<usize>) -> Vec<u64> {
-    values.into_iter().map(|value| value as u64).collect()
+    if values.len() < PARALLEL_MIN_LEN {
+        values.into_iter().map(|value| value as u64).collect()
+    } else {
+        values.par_iter().map(|&value| value as u64).collect()
+    }
 }
 
 /// Kernel seconds as an `int64` Arrow array of milliseconds, the unit Python passes in.
 pub fn seconds_into_ms_arrow(seconds: Vec<f64>) -> ArrowPyArray {
-    i64_results_into_arrow(
-        seconds
-            .into_iter()
-            .map(|s| (s * MILLISECONDS_PER_SECOND).round() as i64)
-            .collect(),
-    )
+    let convert = |&s: &f64| (s * MILLISECONDS_PER_SECOND).round() as i64;
+    i64_results_into_arrow(if seconds.len() < PARALLEL_MIN_LEN {
+        seconds.iter().map(convert).collect()
+    } else {
+        seconds.par_iter().map(convert).collect()
+    })
 }
