@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import inspect
+import warnings
 from importlib import import_module
 
+import narwhals as nw
 import numpy as np
 import pytest
 
@@ -136,7 +138,9 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
     kwargs = _metric_kwargs(name)
 
     taken = []
-    for kernel in (f"{name}_checked", f"{name}_indexed"):
+    # Jump lengths fall back to an index; the radius ignores time order and falls back to a code per row.
+    fallback = f"{name}_indexed" if name == "jump_lengths" else f"{name}_grouped"
+    for kernel in (f"{name}_checked", fallback):
         original = getattr(module, kernel)
 
         def spy(*args, _kernel=kernel, _original=original, **kw):
@@ -151,7 +155,7 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
     sorted_input = _sorted_df(raw)
 
     metric(raw, **kwargs)
-    assert taken == [f"{name}_indexed"]
+    assert taken == [fallback]
 
     taken.clear()
     metric(sorted_input, **kwargs)
@@ -163,18 +167,18 @@ def test_auto_dispatch_takes_the_contiguous_path_only_when_it_may(name, monkeypa
     with_nan = sorted_input.copy()
     with_nan.loc[with_nan.index[0], "lat"] = np.nan
     metric(with_nan, **kwargs)
-    assert taken == [f"{name}_indexed"]
+    assert taken == [fallback]
 
     # Grouped by user but not in time order, which only matters to jump lengths.
     taken.clear()
     metric(sorted_input.iloc[[1, 0, 2, 3, 4, 5]], **kwargs)
-    assert taken == ([f"{name}_indexed"] if name == "jump_lengths" else [f"{name}_checked"])
+    assert taken == ([fallback] if name == "jump_lengths" else [f"{name}_checked"])
 
     # Grouped by user but with one user's rows split in two runs.
     taken.clear()
     split_runs = pd.concat([sorted_input, sorted_input.iloc[:1]], ignore_index=True)
     metric(split_runs, **kwargs)
-    assert taken == [f"{name}_indexed"]
+    assert taken == [fallback]
 
 
 def test_sorted_waiting_times_and_jump_lengths_merge_match_default_single_user():
@@ -376,3 +380,44 @@ def test_string_uid_runs_match_arrow(kind, values):
         assert pa.array(ends).to_pylist() == encoded.run_ends.to_pylist()
         assert array.take(pa.array(starts)).to_pylist() == encoded.values.to_pylist()
         assert grouped == (len(set(encoded.values.to_pylist())) == len(encoded.values))
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+@pytest.mark.parametrize("uids", [["b", None, "b", "a", None, "a", "c"], [7, 1, 7, 2, 1, 2, 3], None])
+def test_interleaved_rows_give_each_user_the_values_of_their_own_rows(backend, uids):
+    """Rows of several users in any order, with null uids, missing positions and a user without any."""
+    pd = pytest.importorskip("pandas")
+    from fastmob import number_of_visits, radius_of_gyration
+
+    frame = pd.DataFrame(
+        {
+            "datetime": pd.date_range("2020-01-01", periods=7, freq="h"),
+            "lat": [1.0, 2.0, 3.0, np.nan, 5.0, 4.0, np.nan],
+            "lng": [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
+        }
+    )
+    if uids is not None:
+        frame.insert(0, "uid", uids)
+    if backend != "pandas":
+        lib = pytest.importorskip(backend)
+        convert = lib.from_pandas if backend == "polars" else lib.Table.from_pandas
+    else:
+
+        def convert(value):
+            return value
+
+    # One frame per user, in order of first appearance (pandas cannot group by a null object key with ``sort=False``).
+    keys = [None] * 7 if uids is None else uids
+    groups = [frame[[other == key for other in keys]] for key in dict.fromkeys(keys)]
+    for metric in (number_of_visits, radius_of_gyration):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = nw.from_native(metric(convert(frame)), eager_only=True)
+            alone = [
+                nw.from_native(metric(convert(rows.reset_index(drop=True))), eager_only=True)
+                for rows in groups
+                # A user without any position is in the visit counts but not in the radii.
+                if metric is number_of_visits or rows["lat"].notna().any()
+            ]
+        column = metric.__name__
+        assert result[column].to_list() == pytest.approx([one[column][0] for one in alone])

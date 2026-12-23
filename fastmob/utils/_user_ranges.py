@@ -291,6 +291,41 @@ def _build_user_ranges_auto(
     return _build_indexed_user_ranges(n_rows, uid_values, timestamps)
 
 
+def _build_user_codes(
+    n_rows: int,
+    uid_values: pa.Array | pa.ChunkedArray | None,
+) -> tuple[pa.Array | None, pa.Array | None, int]:
+    """Number each row's user, for the ``*_grouped`` kernels, which need no row index.
+
+    Parameters
+    ----------
+    n_rows : int
+        Number of rows.
+    uid_values : pyarrow.Array, pyarrow.ChunkedArray or None
+        Uid of each row, or None for a single user.
+
+    Returns
+    -------
+    labels : pyarrow.Array or None
+        One uid per code, in order of first appearance, or None for a single user.
+    codes : pyarrow.Array or None
+        ``uint32`` code of each row, or None for a single user.
+    num_groups : int
+        Number of users.
+
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> labels, codes, num_groups = _build_user_codes(3, pa.array(["b", "a", "b"]))
+    >>> labels.to_pylist(), codes.to_pylist(), num_groups
+    (['b', 'a'], [0, 1, 0], 2)
+    """
+    if uid_values is None:
+        return None, None, int(n_rows > 0)
+    codes, labels = _factorize_arrow_values(uid_values, sort=False)
+    return labels, codes, len(labels)
+
+
 def _run_in_place_or_indexed(
     n_rows: int,
     uid_values: pa.Array | pa.ChunkedArray | None,

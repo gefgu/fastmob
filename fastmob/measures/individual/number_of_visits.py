@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import narwhals as nw
+import numpy as np
 from narwhals.typing import IntoDataFrame
 
-from fastmob._core import number_of_visits_indexed, number_of_visits_presorted
+from fastmob._core import number_of_visits_grouped, number_of_visits_presorted
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
     _detect_trajectory_columns,
     _skip_missing_coordinates,
 )
-from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_codes, _uid_arrow
 
 from ._shared import _to_user_frame
 
@@ -30,8 +31,8 @@ def number_of_visits(
 
     1. Resolves the column names and casts the coordinates to ``Float64``.
        Rows with a missing (null or NaN) coordinate are skipped, with a warning.
-    2. Groups the rows by user, in place when they are already grouped with finite coordinates,
-       else through an index.
+    2. Groups the rows by user: where their runs end when they are already grouped with finite
+       coordinates, else a code per row.
     3. Counts each user's rows that have a position.
 
     Parameters
@@ -82,15 +83,22 @@ def number_of_visits(
     )
     df = _skip_missing_coordinates(df, lat_col, lng_col)
 
-    uid_values, indices, ends = _build_user_ranges_auto(
+    uid_arrow = _uid_arrow(df, uid_col)
+    presorted = _build_presorted_user_ends(
         len(df),
-        _uid_arrow(df, uid_col),
+        uid_arrow,
         coordinates=(_as_arrow(df.get_column(lat_col)), _as_arrow(df.get_column(lng_col))),
+        check_grouped=True,
     )
-    if indices is None:
+    if presorted is not None:
+        uid_values, ends = presorted
         counts = number_of_visits_presorted(len(df), ends)
     else:
+        uid_values, codes, num_groups = _build_user_codes(len(df), uid_arrow)
         valid_mask = (~df.get_column(lat_col).is_null() & ~df.get_column(lng_col).is_null()).to_numpy()
-        counts = number_of_visits_indexed(len(df), indices, ends, valid_mask)
+        if codes is None:
+            counts = np.full(num_groups, np.count_nonzero(valid_mask), dtype=np.uint64)
+        else:
+            counts = number_of_visits_grouped(codes, num_groups, valid_mask)
 
     return _to_user_frame(df, uid_col, uid_values, {"number_of_visits": counts})

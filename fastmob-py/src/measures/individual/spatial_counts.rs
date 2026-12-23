@@ -1,6 +1,6 @@
 use fastmob_core::measures::individual::spatial_counts::{
     number_of_locations_from_ends_impl, number_of_locations_indexed_impl,
-    number_of_visits_from_ends_impl, number_of_visits_indexed_impl,
+    number_of_visits_from_ends_impl, number_of_visits_grouped_impl,
 };
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::adapters::trajectory::{run_indexed_coordinate_arrow, run_presorted_coordinate_arrow};
-use crate::utils::{ArrowIndexArrayExt, u64_results_into_arrow};
+use crate::utils::{ArrowIndexArrayExt, arrow_values, as_u32_array, u64_results_into_arrow};
 
 /// Number of records of each user, from the group ends alone.
 #[pyfunction]
@@ -22,22 +22,20 @@ pub fn number_of_visits_presorted<'py>(
         .into_pyarray(py))
 }
 
-/// [`number_of_visits_presorted`] for rows reached through `indices`, skipping rows where
-/// `valid_rows` is false.
+/// [`number_of_visits_presorted`] for rows in any order: `codes` is the user of each row, below
+/// `num_groups`. Rows where `valid_rows` is false are not counted.
 #[pyfunction]
-#[pyo3(signature = (n_values, indices, ends, valid_rows = None))]
-pub fn number_of_visits_indexed<'py>(
+#[pyo3(signature = (codes, num_groups, valid_rows = None))]
+pub fn number_of_visits_grouped<'py>(
     py: Python<'py>,
-    n_values: usize,
-    indices: ArrowPyArray,
-    ends: ArrowPyArray,
+    codes: ArrowPyArray,
+    num_groups: usize,
     valid_rows: Option<PyReadonlyArray1<'py, bool>>,
 ) -> PyResult<Bound<'py, PyArray1<u64>>> {
     let valid_slice = valid_rows.as_ref().map(|v| v.as_slice()).transpose()?;
-    let indices = indices.as_slice()?;
-    let ends = ends.as_slice()?;
+    let codes = as_u32_array(codes, "codes")?;
     Ok(
-        number_of_visits_indexed_impl(n_values, &indices, &ends, valid_slice)
+        number_of_visits_grouped_impl(arrow_values(&codes), num_groups, valid_slice)
             .map_err(PyValueError::new_err)?
             .into_pyarray(py),
     )
