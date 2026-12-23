@@ -5,11 +5,13 @@ from __future__ import annotations
 import io
 import json
 
+import pandas as pd
 import pytest
 
 gpd = pytest.importorskip("geopandas")
 shapely_geometry = pytest.importorskip("shapely.geometry")
 
+from fastmob.preprocessing import h3_to_latlng
 from fastmob.tessellation import _utils as utils
 from fastmob.tessellation import tilers
 
@@ -205,10 +207,9 @@ def test_squared_tiler_rejects_lines():
 
 
 def _centres_inside(cells, west, south, east, north):
-    import h3
-
-    centres = [h3.cell_to_latlng(h3.int_to_str(int(cell))) for cell in cells["H3_INDEX"]]
-    return all(south <= lat <= north and west <= lng <= east for lat, lng in centres)
+    # fastmob's own conversion, not `h3`, which CI does not install.
+    centres = h3_to_latlng(pd.DataFrame({"h3_cell": cells["H3_INDEX"]}))
+    return centres["center_lat"].between(south, north).all() and centres["center_lng"].between(west, east).all()
 
 
 def test_h3_tiler_covers_the_box_of_points():
