@@ -15,16 +15,16 @@ What a tick means:
 | file | docs | types | comments | duplication | constants | tests | reviewed |
 |---|---|---|---|---|---|---|---|
 | `fastmob/fastmob/__init__.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/constants.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/constants.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/_hierarchy_common.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/base.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/flow_dataframe.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/core/locations_dataframe.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/core/locations_dataframe.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/positionfixes_dataframe.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/staypoints_dataframe.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/tours_dataframe.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/core/trajectory_dataframe.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/core/trajectory_dataframe.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/triplegs_dataframe.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/core/trips_dataframe.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/data/__init__.py` | x | x | x | x | x | x | x |
@@ -32,7 +32,7 @@ What a tick means:
 | `fastmob/fastmob/data/_remote.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/data/brightkite.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/data/geolife.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/data/load.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/data/load.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/integration/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/integration/_columns.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/integration/events.py` | x | x | x | x | x | x | x |
@@ -48,10 +48,10 @@ What a tick means:
 | `fastmob/fastmob/measures/collective/mean_square_displacement.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/collective/od.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/collective/random_location_entropy.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/measures/collective/stvd.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/measures/collective/stvd.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/collective/uncorrelated_location_entropy.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/collective/visits_per_location.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/measures/collective/visits_per_time_unit.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/measures/collective/visits_per_time_unit.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/evaluation/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/evaluation/compare.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/evaluation/cpc.py` | x | x | x | x | x | x | x |
@@ -74,7 +74,7 @@ What a tick means:
 | `fastmob/fastmob/measures/fitting/distance_distribution/significance.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/fitting/distance_distribution/xmin_selection.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/fitting/truncated_powerlaw.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/measures/fitting/visitation_law.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/measures/fitting/visitation_law.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/_shared.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/activity.py` | x | x | x | x | x | x | x |
@@ -89,7 +89,7 @@ What a tick means:
 | `fastmob/fastmob/measures/individual/location_frequency.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/max_distance_from_home.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/maximum_distance.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/measures/individual/mobility_profiling.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/measures/individual/mobility_profiling.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/motifs.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/network_distance.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/measures/individual/number_of_locations.py` | x | x | x | x | x | x | x |
@@ -107,13 +107,13 @@ What a tick means:
 | `fastmob/fastmob/models/_outputs.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/models/_social.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/models/_validation.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/models/epr.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/models/epr.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/models/geosim.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/models/gravity.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/models/gravity.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/models/markov_diary_generator.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/models/next_location.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/models/radiation.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/models/sts_epr.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/models/sts_epr.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/network/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/network/_nearest.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/network/builder/__init__.py` | x | x | x | x | x | x | x |
@@ -128,20 +128,20 @@ What a tick means:
 | `fastmob/fastmob/network/road_graph.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/network/snap.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/__init__.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/preprocessing/_activity.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/preprocessing/_activity.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/_cluster.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/_compress.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/_filter.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/preprocessing/_h3.py` | x | x | x | x | x | x |   |
-| `fastmob/fastmob/preprocessing/_segment.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/preprocessing/_h3.py` | x | x | x | x | x | x | x |
+| `fastmob/fastmob/preprocessing/_segment.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/_simplify.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/_stay_locations.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/_trajectory_od.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/preprocessing/_transport_mode.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/preprocessing/_transport_mode.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/preprocessing/cdr.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/privacy/__init__.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/privacy/_engine.py` | x | x | x | x | x | x |   |
-| `fastmob/fastmob/privacy/_home_work.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/privacy/_engine.py` | x | x | x | x | x | x | x |
+| `fastmob/fastmob/privacy/_home_work.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/privacy/frequency.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/privacy/location.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/social/__init__.py` | x | x | x | x | x | x | x |
@@ -149,7 +149,7 @@ What a tick means:
 | `fastmob/fastmob/social/recast.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/tessellation/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/tessellation/_utils.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/tessellation/tilers.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/tessellation/tilers.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/trajectory/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/trajectory/_distance.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/trajectory/_interpolate.py` | x | x | x | x | x | x | x |
@@ -158,9 +158,9 @@ What a tick means:
 | `fastmob/fastmob/trajectory/_smooth.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/utils/__init__.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/utils/_arrow_io.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/utils/_common.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/utils/_common.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/utils/_distance.py` | x | x | x | x | x | x | x |
-| `fastmob/fastmob/utils/_local_time.py` | x | x | x | x | x | x |   |
+| `fastmob/fastmob/utils/_local_time.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/utils/_profiling.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/utils/_user_ranges.py` | x | x | x | x | x | x | x |
 | `fastmob/fastmob/vis.py` | x | x | x | x | x | x | x |
@@ -185,6 +185,7 @@ What a tick means:
 | `fastmob/fastmob-py/src/measures/fitting/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/fitting/truncated_powerlaw.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/activity.rs` | x | x | x | x | x | x | x |
+| `fastmob/fastmob-py/src/measures/individual/checked.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/diversity.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/entropy.rs` | x | x | x | x | x | x | x |
 | `fastmob/fastmob-py/src/measures/individual/factorization.rs` | x | x | x | x | x | x | x |
@@ -269,22 +270,23 @@ What a tick means:
 | `fastmob-core/src/measures/fitting/truncated_powerlaw.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/fitting/visitation_law.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/activity.rs` | x | x | x | x | x | x | x |
+| `fastmob-core/src/measures/individual/checked.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/diversity.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/entropy.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/home_location.rs` | x | x | x | x | x | x | x |
-| `fastmob-core/src/measures/individual/individual_mobility_network.rs` | x | x | x | x | x | x |   |
-| `fastmob-core/src/measures/individual/jump_lengths.rs` | x | x | x | x | x | x |   |
+| `fastmob-core/src/measures/individual/individual_mobility_network.rs` | x | x | x | x | x | x | x |
+| `fastmob-core/src/measures/individual/jump_lengths.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/k_radius_of_gyration.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/location_frequency.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/max_distance_from_point.rs` | x | x | x | x | x | x | x |
-| `fastmob-core/src/measures/individual/maximum_distance.rs` | x | x | x | x | x | x |   |
-| `fastmob-core/src/measures/individual/mod.rs` | x | x | x | x | x | x |   |
+| `fastmob-core/src/measures/individual/maximum_distance.rs` | x | x | x | x | x | x | x |
+| `fastmob-core/src/measures/individual/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/motifs.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/radius_of_gyration.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/recency_rank.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/spatial_counts.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/time_ordering.rs` | x | x | x | x | x | x | x |
-| `fastmob-core/src/measures/individual/total_distance.rs` | x | x | x | x | x | x |   |
+| `fastmob-core/src/measures/individual/total_distance.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/uncorrelated_entropy.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/individual/waiting_times.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/measures/mod.rs` | x | x | x | x | x | x | x |
@@ -302,6 +304,7 @@ What a tick means:
 | `fastmob-core/src/models/sts_epr.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/network/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/network/road_graph.rs` | x | x | x | x | x | x | x |
+| `fastmob-core/src/network/segment_search.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/cdr.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/clustering.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/compress_traj.rs` | x | x | x | x | x | x | x |
@@ -331,7 +334,7 @@ What a tick means:
 | `fastmob-core/src/preprocessing/stay_locations.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/stay_locations_rs.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/preprocessing/trajectory_od.rs` | x | x | x | x | x | x | x |
-| `fastmob-core/src/privacy.rs` | x | x | x | x | x | x |   |
+| `fastmob-core/src/privacy.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/social/co_presence_network.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/social/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/social/recast_persistence.rs` | x | x | x | x | x | x | x |
@@ -342,9 +345,10 @@ What a tick means:
 | `fastmob-core/src/trajectory/shape_cluster.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/trajectory/shape_signature.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/trajectory/smooth.rs` | x | x | x | x | x | x | x |
+| `fastmob-core/src/utils/grouping.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/utils/haversine.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/utils/helpers.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/utils/mod.rs` | x | x | x | x | x | x | x |
 | `fastmob-core/src/valid_rows_tests.rs` | x | x | x | x | x | x | x |
 
-Progress: 306/332 files fully audited.
+Progress: 336/336 files fully audited.
