@@ -64,8 +64,10 @@ def _uid_arrow(df: nw.DataFrame, uid_col: str | None) -> pa.Array | pa.ChunkedAr
     return None if uid_col is None else _as_arrow(df.get_column(uid_col))
 
 
-def _already_sorted(df: nw.DataFrame, uid_col: str, datetime_col: str) -> bool:
+def _already_sorted(df: nw.DataFrame, uid_col: str | None, datetime_col: str) -> bool:
     """Tell whether sorting by ``[uid_col, datetime_col]``, ties kept in input order, would move no row.
+
+    Without a uid column the sort is by ``datetime_col`` alone.
 
     A sort by two columns keeps tied rows of already sorted input where they are on pandas, Polars and PyArrow, so a
     caller can skip it. False whenever that is not certain: another backend, a datetime column that is not parsed, a
@@ -78,7 +80,7 @@ def _already_sorted(df: nw.DataFrame, uid_col: str, datetime_col: str) -> bool:
     ----------
     df : narwhals.DataFrame
         Rows without null datetimes.
-    uid_col : str
+    uid_col : str or None
         User-ID column.
     datetime_col : str
         Datetime column.
@@ -98,20 +100,23 @@ def _already_sorted(df: nw.DataFrame, uid_col: str, datetime_col: str) -> bool:
     False
     """
     backends = (nw.Implementation.POLARS, nw.Implementation.PANDAS, nw.Implementation.PYARROW)
-    if df.implementation not in backends or uid_col not in df.columns or datetime_col not in df.columns:
+    if df.implementation not in backends or datetime_col not in df.columns:
         return False
     if not isinstance(df.schema[datetime_col], nw.Datetime):
         return False
-    uids = df.get_column(uid_col)
-    if not (uids.dtype.is_integer() or uids.dtype == nw.String) or uids.null_count():
-        return False
-    grouped = _build_presorted_user_ends(
-        len(df), _as_arrow(uids), _timestamp_arrow(df, datetime_col), check_grouped=True
-    )
+    uids = None
+    if uid_col is not None:
+        if uid_col not in df.columns:
+            return False
+        uids = df.get_column(uid_col)
+        if not (uids.dtype.is_integer() or uids.dtype == nw.String) or uids.null_count():
+            return False
+        uids = _as_arrow(uids)
+    grouped = _build_presorted_user_ends(len(df), uids, _timestamp_arrow(df, datetime_col), check_grouped=True)
     if grouped is None:
         return False
     labels = grouped[0]
-    if len(labels) < 2:
+    if labels is None or len(labels) < 2:
         return True
     return pc.all(pc.greater(labels.slice(1), labels.slice(0, len(labels) - 1))).as_py()
 

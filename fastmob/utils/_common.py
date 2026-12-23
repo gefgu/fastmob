@@ -1472,26 +1472,27 @@ def _prepare_trajectory(
     ([0.0, 1.0], None)
     """
     from fastmob.core.base import unwrap_native
+    from fastmob.utils._user_ranges import _already_sorted
 
     df = nw.from_native(unwrap_native(traj), eager_only=True)
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
 
-    if sort:
-        df = df.with_row_index(ROW_ORDER_COL)
     df = _plain_ids(_with_datetime_column(df, datetime_col), uid_col)
     df = _drop_null_datetimes(df, datetime_col)
     # pandas copies the whole frame to drop nothing.
     with_nulls = [column for column in (lat_col, lng_col) if df.get_column(column).null_count()]
     if with_nulls:
         df = df.drop_nulls(subset=with_nulls)
-    if sort:
+    # Sorting rows that are already in order moves nothing, and costs seconds in pandas.
+    if sort and not _already_sorted(df, uid_col, datetime_col):
         sort_cols = [uid_col, datetime_col, ROW_ORDER_COL] if uid_col else [datetime_col, ROW_ORDER_COL]
-        df = df.sort(*sort_cols)
+        df = df.with_row_index(ROW_ORDER_COL).sort(*sort_cols).drop(ROW_ORDER_COL)
+    elif sort and df.implementation.is_pandas_like():
+        # The sort also gave the result its own memory: without a copy, writing into it would write into the input.
+        df = nw.from_native(df.to_native().copy(), eager_only=True)
     df = df.with_columns(nw.col(lat_col).cast(nw.Float64), nw.col(lng_col).cast(nw.Float64))
-    if sort:
-        df = df.drop(ROW_ORDER_COL)
 
     return df, datetime_col, lat_col, lng_col, uid_col
 

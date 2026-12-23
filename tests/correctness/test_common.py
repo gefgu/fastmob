@@ -897,3 +897,18 @@ def test_timestamps_in_milliseconds_round_down_and_keep_nulls(unit, time_zone):
     for frame in frames:
         df = nw.from_native(frame, eager_only=True)
         assert _timestamp_arrow(df, "t", as_ms=True).to_pylist() == expected
+
+
+def test_preparing_ordered_pandas_rows_does_not_share_memory_with_the_input():
+    """Rows already in order are not sorted; the result still has its own memory."""
+    from fastmob.utils._common import _prepare_trajectory
+
+    rows = pd.DataFrame(
+        {"uid": [1, 1, 2], "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-01"]), "lat": 1.0, "lng": 2.0}
+    )
+    before = rows.copy()
+    result = _prepare_trajectory(rows)[0].to_native()
+    result.loc[:, "lat"] = -1.0
+
+    pd.testing.assert_frame_equal(rows, before)
+    assert result["uid"].tolist() == [1, 1, 2]
