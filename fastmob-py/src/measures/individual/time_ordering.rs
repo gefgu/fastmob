@@ -4,12 +4,13 @@ use arrow_array::types::{
     UInt32Type, UInt64Type,
 };
 use arrow_array::{
-    Array, PrimitiveArray, TimestampMicrosecondArray, TimestampMillisecondArray,
-    TimestampNanosecondArray, TimestampSecondArray,
+    Array, LargeStringArray, PrimitiveArray, StringArray, TimestampMicrosecondArray,
+    TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray,
 };
 use arrow_schema::{DataType, TimeUnit};
 use fastmob_core::measures::individual::time_ordering::{
-    presorted_ranges_for_u32_codes, run_boundaries, run_boundaries_i64, split_ordered_index_ranges,
+    grouped_string_run_boundaries, presorted_ranges_for_u32_codes, run_boundaries,
+    run_boundaries_i64, split_ordered_index_ranges, string_run_boundaries,
     time_ordered_indices_for_u32_codes, time_ordered_indices_single_user,
     validate_non_decreasing_timestamps, validate_non_decreasing_within_ends,
 };
@@ -145,8 +146,8 @@ fn grouped_boundaries<T: Eq + std::hash::Hash>(
     (starts, ends, Some(true))
 }
 
-/// Scan `array` for runs of equal adjacent values. `None` when the type is not
-/// a flat primitive this scan handles.
+/// Scan `array` for runs of equal adjacent values. `None` when the type is neither
+/// a flat primitive nor a string this scan handles.
 fn scan_runs(py: Python<'_>, array: &dyn Array, check_grouped: bool) -> Option<RunScan> {
     macro_rules! scan_as {
         ($arrow_type:ty, $scan:path) => {
@@ -178,14 +179,37 @@ fn scan_runs(py: Python<'_>, array: &dyn Array, check_grouped: bool) -> Option<R
     scan_as!(TimestampMillisecondType, run_boundaries);
     scan_as!(TimestampMicrosecondType, run_boundaries);
     scan_as!(TimestampNanosecondType, run_boundaries);
+
+    macro_rules! scan_strings {
+        ($array_type:ty) => {
+            if let Some(typed) = array.as_any().downcast_ref::<$array_type>() {
+                let offsets = typed.value_offsets();
+                let data = typed.value_data();
+                return Some(py.detach(|| {
+                    if check_grouped {
+                        match grouped_string_run_boundaries(offsets, data) {
+                            Some((starts, ends)) => (starts, ends, Some(true)),
+                            None => (Vec::new(), Vec::new(), Some(false)),
+                        }
+                    } else {
+                        let (starts, ends) = string_run_boundaries(offsets, data);
+                        (starts, ends, None)
+                    }
+                }));
+            }
+        };
+    }
+
+    scan_strings!(StringArray);
+    scan_strings!(LargeStringArray);
     None
 }
 
 /// `(starts, ends)` of each maximal run of equal adjacent values.
 ///
-/// Only integer, date and timestamp columns without nulls are handled: their runs
+/// Only integer, date, timestamp and string columns without nulls are handled: their runs
 /// are found by comparing adjacent elements, an order of magnitude cheaper than
-/// `run_end_encode`. Anything else (floats, strings, dictionaries, nulls) returns
+/// `run_end_encode`. Anything else (floats, string views, dictionaries, nulls) returns
 /// `None` so the caller can fall back rather than get a subtly different grouping.
 #[pyfunction]
 pub fn value_run_boundaries(

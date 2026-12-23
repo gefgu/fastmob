@@ -358,3 +358,21 @@ def test_entropies_read_grouped_rows_in_place(monkeypatch, name):
 
     assert taken == [f"{prefix}_presorted", f"{prefix}_indexed"]
     _assert_frames_equivalent(grouped, interleaved)
+
+
+@pytest.mark.parametrize("kind", ["string", "large_string"])
+@pytest.mark.parametrize("values", [[], ["a"], ["a", "a", "ab", "b", "b", "", "", "é", "e"], ["x", "y", "x"]])
+def test_string_uid_runs_match_arrow(kind, values):
+    """The Rust scan of a string column finds the runs Arrow finds, also in a slice of one."""
+    pa = pytest.importorskip("pyarrow")
+    pc = pytest.importorskip("pyarrow.compute")
+    from fastmob._core import value_run_boundaries, value_run_boundaries_checked
+
+    for array in (pa.array(values, type=kind), pa.array(["z", *values, "z"], type=kind).slice(1, len(values))):
+        encoded = pc.run_end_encode(array)
+        starts, ends = value_run_boundaries(array)
+        grouped = value_run_boundaries_checked(array)[2]
+
+        assert pa.array(ends).to_pylist() == encoded.run_ends.to_pylist()
+        assert array.take(pa.array(starts)).to_pylist() == encoded.values.to_pylist()
+        assert grouped == (len(set(encoded.values.to_pylist())) == len(encoded.values))

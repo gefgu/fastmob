@@ -194,9 +194,9 @@ def _build_presorted_user_ends(
     elif n_rows == 0:
         labels, ends = uid_values.slice(0, 0), pa.array([], type=pa.uint64())
     else:
-        # Comparing adjacent elements of a flat primitive buffer in Rust measured ~15x cheaper than
-        # `run_end_encode` at 4M rows. The scan returns None for anything whose runs are not simply "adjacent values
-        # compare equal" (strings, dictionaries, nulls), which then takes the Arrow route.
+        # Comparing adjacent elements of the column's buffers in Rust measured ~15x cheaper than `run_end_encode`
+        # at 4M rows. The scan returns None for types it does not read (floats, string views) and for nulls, which
+        # then take the Arrow route.
         scan = value_run_boundaries_checked if check_grouped else value_run_boundaries
         # A dictionary (categorical) column is scanned by its codes, which Arrow has no run kernel for otherwise, and
         # the labels are taken from the column itself so they keep its type.
