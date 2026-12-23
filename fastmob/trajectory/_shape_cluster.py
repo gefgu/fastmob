@@ -22,7 +22,14 @@ import numpy as np
 from fastmob._core import cluster_trajectory_shape_signatures, trajectory_shape_signatures
 from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.trajectory._distance import _single_sequence
-from fastmob.utils._common import _from_native, _plain_ids, _restore_ids
+from fastmob.utils._common import (
+    _arrow_series,
+    _as_arrow,
+    _from_native,
+    _grouping_array,
+    _plain_ids,
+    _restore_ids,
+)
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
@@ -173,13 +180,20 @@ def cluster_trajectory_shapes_from_segments(
     group_cols = [uid_col, segment_col] if uid_col else [segment_col]
     source = nw_df
     nw_df = _plain_ids(nw_df, *group_cols)
-    keys = nw_df.select(group_cols).unique(maintain_order=True)
+    # Polars compares a column with few list or struct values: match those users by code instead.
+    match_col = uid_col
+    if uid_col and isinstance(nw_df.schema[uid_col], (nw.Struct, nw.List)):
+        match_col = "__uid_code__"
+        codes = _grouping_array(_as_arrow(nw_df.get_column(uid_col)))
+        nw_df = nw_df.with_columns(_arrow_series(nw_df, match_col, codes))
+    match_cols = [match_col, segment_col] if uid_col else [segment_col]
+    keys = nw_df.select(list(dict.fromkeys([*group_cols, *match_cols]))).unique(subset=match_cols, maintain_order=True)
 
     trajectories = []
     for row in keys.iter_rows(named=True):
         mask = nw.col(segment_col) == row[segment_col]
         if uid_col:
-            mask = mask & (nw.col(uid_col) == row[uid_col])
+            mask = mask & (nw.col(match_col) == row[match_col])
         trajectories.append(nw_df.filter(mask).to_native())
 
     labels = cluster_trajectory_shapes(
@@ -192,7 +206,7 @@ def cluster_trajectory_shapes_from_segments(
         datetime_col=datetime_col,
     )
     result = keys.with_columns(nw.new_series("shape_cluster", np.asarray(labels), backend=keys.implementation))
-    return _restore_ids(result.to_native(), source, *group_cols)
+    return _restore_ids(result.select([*group_cols, "shape_cluster"]).to_native(), source, *group_cols)
 
 
 cluster_trajectory_shapes_from_segments.__module__ = "fastmob.trajectory"

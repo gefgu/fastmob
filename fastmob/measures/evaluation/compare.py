@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING
 
 import narwhals as nw
 
-from fastmob.utils._common import _detect_required_column, _finite_arrow_array, _from_native
+from fastmob.utils._common import (
+    _arrow_series,
+    _as_arrow,
+    _detect_required_column,
+    _finite_arrow_array,
+    _from_native,
+    _nested_keys,
+)
 
 from .metrics import wasserstein_distance
 
@@ -45,6 +52,21 @@ class ComparisonResult:
 
     overall: float
     groups: list[tuple[Hashable, float]] | None = None
+
+
+def _text_groups(df: nw.DataFrame, column: str, originals: dict[str, Hashable]) -> nw.DataFrame:
+    """Replace a struct or list ``column`` by the text of its values, adding each text's value to ``originals``.
+
+    >>> import narwhals as nw, pyarrow as pa
+    >>> originals = {}
+    >>> df = nw.from_native(pa.table({"uid": [["a"]]}), eager_only=True)
+    >>> _text_groups(df, "uid", originals).get_column("uid").to_list(), originals
+    (["('a',)"], {"('a',)": ['a']})
+    """
+    values = _as_arrow(df.get_column(column))
+    texts = _nested_keys(values)
+    originals.update(zip(texts.to_pylist(), values.to_pylist()))
+    return df.with_columns(_arrow_series(df, column, texts))
 
 
 def compare_to(
@@ -105,6 +127,10 @@ def compare_to(
 
     for frame in (n1, n2):
         _detect_required_column(frame, group_col, [])
+    # Structs and lists cannot be collected into a set or compared with a column: group by their text.
+    originals: dict[str, Hashable] = {}
+    if isinstance(n1.schema[group_col], (nw.Struct, nw.List)):
+        n1, n2 = (_text_groups(frame, group_col, originals) for frame in (n1, n2))
     labels1 = set(n1.get_column(group_col).unique().to_list())
     labels2 = set(n2.get_column(group_col).unique().to_list())
     labels = sorted((labels1 & labels2) - {None}, key=str)
@@ -114,7 +140,7 @@ def compare_to(
         v1 = _finite_arrow_array(n1.filter(nw.col(group_col) == label).get_column(value_col))
         v2 = _finite_arrow_array(n2.filter(nw.col(group_col) == label).get_column(value_col))
         if len(v1) and len(v2):
-            groups.append((label, float(metric(v1, v2))))
+            groups.append((originals.get(label, label), float(metric(v1, v2))))
 
     if not groups:
         return ComparisonResult(overall=float("nan"), groups=None)

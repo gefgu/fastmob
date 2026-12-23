@@ -20,7 +20,7 @@
 ## Unreleased
 
 Several functions gave wrong results without saying so. Fixing them changes what you get back, so check this list
-before upgrading. Needs `fastmob-core` 0.3.1.
+before upgrading. Needs `fastmob-core` 0.4.0.
 
 **Rows with missing values**
 
@@ -57,7 +57,7 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 **Column types**
 
 - `fastmob` now needs `narwhals` 2.16 or newer. Older versions read a time-zone-aware, Arrow-backed pandas column
-  as a time of day, so results that depend on local time were wrong.
+  as a time of day in some zones, such as `America/New_York`, so results that depend on local time were wrong.
 - Polars datetime columns that hold strings are parsed; waiting times and other results were null or empty.
 - On pandas, an integer POI or event id next to a point with no match has the nullable `Int64` or `UInt64` type,
   so no id is rounded.
@@ -68,8 +68,12 @@ before upgrading. Needs `fastmob-core` 0.3.1.
   `Categorical` and `Enum` user ids.
 - UUID user ids of PyArrow tables work, and come back as UUIDs.
 - Decimal user ids work, as do the large and fixed-size binary ids that `daily_motifs` failed on.
-- Struct and list user ids work on Polars and PyArrow, and come back as they were given. They used to fail with an
-  Arrow error. On PyArrow, results sorted by such an id are sorted by its text, as pandas sorts them.
+- Dictionary columns of decimal or fixed-size binary ids work too.
+- Struct and list user ids work on Polars and PyArrow, also in `compare_to` and the clustering of trajectory
+  shapes. They used to fail with an Arrow error. On PyArrow, results sorted by such an id are sorted by its text.
+  Inside such an id, every NaN is the same value and `-0.0` equals `0.0`.
+- With a Polars dataframe, older Polars releases cannot join some of these columns: struct and list ids need
+  Polars 1.27 or newer, and decimal ids 1.33 or newer.
 - `location_time_risk` parses datetime strings.
 - Stays and a `Locations` catalogue can come from different dataframe libraries.
 - `load_dataset(..., drop_columns=True)` works for the trajectory datasets instead of raising `TypeError`.
@@ -88,6 +92,8 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 - `home_location`, and the functions built on it, read a night window with `start_night < end_night` as a
   same-day window (1 to 5 is 01:00 to 05:00); equal hours raise `ValueError`.
 - `home_work_risk` attacks each person's detected home and work instead of their two least visited places.
+- The privacy risk functions assess a user whose id is NaN, as the other measures count it; they used to leave
+  that user out.
 - `diversity` reads each user's visits in time order.
 - `daily_motifs` no longer merges large location ids; `carry_over_previous_night=True` starts a day where the
   previous one ended.
@@ -137,8 +143,7 @@ before upgrading. Needs `fastmob-core` 0.3.1.
 
 **Visitation law**
 
-- `fit_visitation_law` raises when every point it fits has the same `rf`, where a slope is undefined; it used to
-  return an arbitrary one. The fit itself runs in Rust, with the same results.
+- `fit_visitation_law` fits in Rust, with the same results.
 
 **Internal**
 

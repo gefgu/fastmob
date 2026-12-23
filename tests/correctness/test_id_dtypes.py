@@ -9,6 +9,7 @@ import dataclasses
 import sys
 import uuid
 import warnings
+from decimal import Decimal
 from functools import cached_property, partial
 from typing import get_args
 
@@ -21,9 +22,11 @@ from fastmob import preprocessing, privacy, social
 from fastmob.core import Staypoints, TrajDataFrame
 from fastmob.core.base import BaseDataFrame
 from fastmob.measures import individual
+from fastmob.measures.evaluation import compare_to
 from fastmob.measures.individual.mobility_profiling import COLD_START_STRATEGIES
 from fastmob.models import NextLocationPredictor
 from fastmob.network import RoadNetwork
+from fastmob.trajectory import cluster_trajectory_shapes_from_segments
 from fastmob.utils._common import _grouping_array, _nested_keys
 
 from tests.golden import snapshot
@@ -458,9 +461,11 @@ def test_nested_ids_stay_with_their_rows_when_earlier_users_are_dropped(kind):
 @pytest.mark.parametrize("backend", ["polars", "pyarrow"])
 def test_privacy_targets_can_be_nested_ids(backend, kind, given):
     data = _NestedFrames(backend, kind).dwell
-    wanted = data["uid"].unique().to_list()[:2] if backend == "polars" else data.column("uid").to_pylist()[:1]
+    ids = data["uid"].to_list() if backend == "polars" else data.column("uid").to_pylist()
+    # Not `Series.unique`: an older Polars has none for lists.
+    wanted = [value for row, value in enumerate(ids) if value not in ids[:row]][: 2 if backend == "polars" else 1]
     if given == "frame":
-        targets = data.filter(pl.col("uid").is_in(pl.Series(wanted))) if backend == "polars" else data.slice(0, 1)
+        targets = data[[ids.index(value) for value in wanted]] if backend == "polars" else data.slice(0, 1)
     else:
         targets = wanted
 
@@ -626,3 +631,190 @@ def test_call_accepts_decimal_ids(name, backend):
     actual = _call(lambda data: _map_tables(fn(data), _as_integers), decimal.dwell if dwell else decimal)
 
     assert _without_types(actual) == _without_types(expected)
+
+
+# Floats inside a struct or list id: NaN names one user, and so do the two signed zeros.
+def _float_id_table(kind: str, values: list[float]) -> pa.Table:
+    ids = [{"x": value} for value in values] if kind == "struct" else [[value] for value in values]
+    positions = [float(row) for row in range(len(ids))]
+    return pa.table(
+        {"uid": ids, "datetime": _hours(0), "lat": positions, "lng": positions, "location_id": [1, 1, 2, 3, 4, 5]}
+    )
+
+
+def _hours(minute: int) -> pd.DatetimeIndex:
+    """Six rows' times, the first one missing."""
+    return pd.to_datetime([None, *(f"2020-01-01 {hour:02}:{minute:02}" for hour in (9, 10, 12, 13, 14))])
+
+
+ODD_FLOATS = {"nan": [float("nan")] * 4 + [1.0] * 2, "signed zeros": [-0.0, 0.0, 0.0, 0.0, 1.0, 1.0]}
+
+
+def _frame_of(table: pa.Table, backend: str):
+    return pl.from_arrow(table) if backend == "polars" else table
+
+
+def _column_list(result, name: str) -> list:
+    result = getattr(result, "df", result)
+    return result.column(name).to_pylist() if isinstance(result, pa.Table) else result.get_column(name).to_list()
+
+
+@pytest.mark.parametrize("zone", ODD_FLOATS)
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_float_inside_a_nested_id_names_one_user(backend, kind, zone):
+    data = _frame_of(_float_id_table(kind, ODD_FLOATS[zone]), backend)
+
+    assert len(_column_list(privacy.location_risk(data, knowledge_length=1), "uid")) == 2
+    for measure in (individual.intermittance_and_degree_of_return, individual.trajectory_entropy):
+        ids = _column_list(measure(data), "uid")
+        assert len(ids) == 2
+        assert None not in ids
+
+
+@pytest.mark.parametrize("zone", ODD_FLOATS)
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_cdr_tables_keep_a_nested_float_id(backend, kind, zone):
+    table = _float_id_table(kind, ODD_FLOATS[zone])
+    stays = pa.table(
+        {
+            "user_id": table["uid"],
+            "area": [1, 2, 3, 4, 5, 6],
+            "lat": table["lat"],
+            "lon": table["lng"],
+            "start_timestamp": table["datetime"],
+            "end_timestamp": _hours(10),
+            "purpose": ["a"] * 6,
+        }
+    )
+    records = pa.table(
+        {
+            "user_id": table["uid"],
+            "venueId": [1, 2, 3, 4, 5, 6],
+            "timestamp": table["datetime"],
+            "lat": table["lat"],
+            "long": table["lng"],
+        }
+    )
+
+    trips = preprocessing.cdr_to_trips_df(_frame_of(stays, backend))
+    visits = preprocessing.cdr_to_visitation_df(_frame_of(records, backend))
+
+    # The first row has no time: the first user has three rows left, so two trips, and the second user one.
+    assert sorted(_column_list(trips, "trip_number")) == [1, 1, 2]
+    assert None not in _column_list(trips, "user_id")
+    assert None not in _column_list(visits, "user_id")
+
+
+@pytest.mark.parametrize("target", [0.0, -0.0])
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_privacy_target_matches_either_signed_zero(backend, kind, target):
+    data = _frame_of(_float_id_table(kind, ODD_FLOATS["signed zeros"]), backend)
+    wanted = {"x": target} if kind == "struct" else [target]
+
+    result = privacy.location_risk(data, knowledge_length=1, targets=[wanted])
+
+    assert len(_column_list(result, "uid")) == 1
+
+
+@pytest.mark.parametrize("with_polars", [True, False])
+@pytest.mark.parametrize("kind", NESTED)
+def test_nested_float_ids_are_coded_with_and_without_polars(kind, with_polars, monkeypatch):
+    values = [float("nan"), -0.0, 2.0, None, float("nan"), 0.0]
+    ids = pa.array([{"x": value} for value in values] if kind == "struct" else [[value] for value in values])
+    if not with_polars:
+        monkeypatch.setitem(sys.modules, "polars", None)
+
+    codes = _grouping_array(ids).to_pylist()
+    keys = _nested_keys(ids).to_pylist()
+
+    for coded in (codes, keys):
+        assert coded[0] == coded[4]
+        assert coded[1] == coded[5]
+        assert len(set(coded)) == 4
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_privacy_assesses_a_nan_user_as_other_measures_count_it(backend):
+    nan = float("nan")
+    columns = {
+        "uid": [nan] * 3 + [1.0] * 3,
+        "datetime": pd.date_range("2020-01-01", periods=6, freq="h"),
+        "lat": [float(row) for row in range(6)],
+        "lng": [1.0] * 6,
+    }
+    makers = {"pandas": pd.DataFrame, "polars": partial(pl.DataFrame, nan_to_null=False), "pyarrow": pa.table}
+    data = makers[backend](columns)
+
+    risk = privacy.location_risk(data, knowledge_length=1)
+    visits = individual.number_of_visits(data)
+
+    assert len(risk) == len(visits) == 2
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "1.12.0"])
+def test_nested_ids_are_coded_in_python_with_an_old_polars(version, monkeypatch):
+    """Polars panics when it ranks lists before 1.17, and 1.0 gives a null struct a code."""
+
+    def panic(*args, **kwargs):
+        raise AssertionError("an old Polars must not be asked")
+
+    monkeypatch.setattr(pl, "__version__", version)
+    monkeypatch.setattr(pl, "from_arrow", panic)
+
+    assert _grouping_array(pa.array([["b"], None, ["a"]])).to_pylist() == [1, None, 0]
+
+
+@pytest.mark.parametrize("ids", [[[], ["a"]], [[{"a": 1}], [{"a": 2}]], [{"a": []}, {"a": ["b"]}]])
+def test_shape_clusters_of_segments_accept_any_nested_id(ids):
+    traj = pl.DataFrame(
+        {
+            "uid": pl.Series([ids[0]] * 3 + [ids[1]] * 3, strict=False),
+            "segment_id": [0, 0, 0, 1, 1, 1],
+            "lat": [0.0, 1.0, 2.0, 10.0, 11.0, 12.0],
+            "lng": [0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+            "datetime": pd.date_range("2020-01-01", periods=6, freq="h"),
+        }
+    )
+
+    result = cluster_trajectory_shapes_from_segments(
+        traj, uid_col="uid", segment_col="segment_id", depth=2, epsilon=0.1
+    )
+
+    assert result.columns == ["uid", "segment_id", "shape_cluster"]
+    assert result["uid"].to_list() == ids
+    assert result["shape_cluster"].to_list() == [0, 0]
+
+
+@pytest.mark.parametrize("kind", NESTED)
+@pytest.mark.parametrize("backend", ["polars", "pyarrow"])
+def test_compare_to_groups_by_a_nested_id(backend, kind):
+    ids = [{"x": name} if kind == "struct" else [name] for name in "aabb"]
+    left = _frame_of(pa.table({"uid": ids, "minutes": [1.0, 2.0, 3.0, 4.0]}), backend)
+    right = _frame_of(pa.table({"uid": ids, "minutes": [2.0, 3.0, 3.0, 4.0]}), backend)
+
+    result = compare_to(left, right, "minutes", group_col="uid")
+
+    assert result.groups == [(ids[0], 1.0), (ids[2], 0.0)]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pa.array([Decimal(1), Decimal(2)], pa.decimal128(10, 0)),
+        pa.array([b"a" * 16, b"b" * 16], pa.binary(16)),
+        pa.array([[1], [2]]),
+    ],
+    ids=["decimal", "fixed binary", "list"],
+)
+def test_unsorted_dictionary_ids(values):
+    ids = pa.DictionaryArray.from_arrays(pa.array([0, 1, 0, 1]), values)
+    times = pd.date_range("2020-01-01", periods=4, freq="h")
+    traj = pa.table({"uid": ids, "datetime": times, "lat": [0.0, 1.0, 2.0, 3.0], "lng": [0.0, 1.0, 2.0, 3.0]})
+
+    result = individual.number_of_visits(traj)
+
+    assert result.column("uid").to_pylist() == values.to_pylist()
+    assert result.column("number_of_visits").to_pylist() == [2, 2]

@@ -9,6 +9,7 @@ A measure usually goes through this module in the same order:
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import sys
@@ -860,7 +861,7 @@ def _nested_keys(values: pa.Array | pa.ChunkedArray) -> pa.Array:
 
     >>> import pyarrow as pa
     >>> _nested_keys(pa.array([["b"], None, ["a"]])).to_pylist()
-    ["['b']", None, "['a']"]
+    ["('b',)", None, "('a',)"]
     """
     values = _storage_array(values)
     if isinstance(values, pa.ChunkedArray):
@@ -871,7 +872,7 @@ def _nested_keys(values: pa.Array | pa.ChunkedArray) -> pa.Array:
     present = codes.is_valid().to_numpy(zero_copy_only=False)
     rows = np.flatnonzero(present)
     _, first, inverse = np.unique(codes.drop_null().to_numpy(), return_index=True, return_inverse=True)
-    texts = [repr(value) for value in values.take(pa.array(rows[first], pa.int64())).to_pylist()]
+    texts = [repr(_hashable(value)) for value in values.take(pa.array(rows[first], pa.int64())).to_pylist()]
     of_row = np.zeros(len(values), dtype=np.int64)
     of_row[rows] = inverse
     return pa.array(texts, pa.large_string()).take(pa.array(of_row, mask=~present))
@@ -883,7 +884,7 @@ def _encode_nested(df: nw.DataFrame, *columns: str | None) -> nw.DataFrame:
     >>> import narwhals as nw, pyarrow as pa
     >>> frame = nw.from_native(pa.table({"uid": [["b"], ["a"]]}), eager_only=True)
     >>> _encode_nested(frame, "uid").to_native().column("uid").to_pylist()
-    ["['b']", "['a']"]
+    ["('b',)", "('a',)"]
     """
     table = df.to_native()
     for column in dict.fromkeys(columns):
@@ -896,7 +897,7 @@ def _decode_nested(keys: pa.ChunkedArray, values: pa.ChunkedArray) -> pa.Array:
     """Return the struct or list of ``values`` that each of the ``keys`` of `_nested_keys` was written from.
 
     >>> import pyarrow as pa
-    >>> _decode_nested(pa.chunked_array([["['b']", "['a']"]]), pa.chunked_array([[["a"], ["b"]]])).to_pylist()
+    >>> _decode_nested(pa.chunked_array([["('b',)", "('a',)"]]), pa.chunked_array([[["a"], ["b"]]])).to_pylist()
     [['b'], ['a']]
     """
     values = values.combine_chunks()
@@ -997,8 +998,8 @@ def _grouping_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.Chunked
     An extension array gives its storage (see `_storage_array`), and the kernels read the fixed-size binary storage of
     a UUID as variable-length binary. They cannot read decimals, and neither they nor PyArrow can group structs or
     lists: these give one integer code per row, so that equal values share a code, codes follow the values' order and
-    a null stays null. Polars computes the codes of structs and lists when it is installed; without it they are
-    computed in Python, about ten times slower.
+    a null stays null. Polars 1.17 or newer computes the codes of structs and lists when it is installed; otherwise
+    they are computed in Python, about ten times slower.
 
     >>> import pyarrow as pa
     >>> codes = _grouping_array(pa.array([[2], [1], None, [2]])).to_pylist()
@@ -1016,6 +1017,9 @@ def _grouping_array(values: pa.Array | pa.ChunkedArray) -> pa.Array | pa.Chunked
     try:
         import polars as pl
     except ImportError:
+        return _nested_codes(values)
+    # Before 1.17 Polars panics when it ranks lists, and 1.0 gives a null struct a code.
+    if tuple(int(part) for part in pl.__version__.split(".")[:2]) < (1, 17):
         return _nested_codes(values)
     # Through a table: given the array itself, Polars corrupts a list of strings (see `_from_dict`).
     ids = pl.from_arrow(pa.table({"ids": values})).get_column("ids")
@@ -1038,6 +1042,9 @@ def _nested_codes(values: pa.Array | pa.ChunkedArray) -> pa.Array:
             return (False, tuple(key(item) for item in value.values()))
         if isinstance(value, (list, tuple)):
             return (False, tuple(key(item) for item in value))
+        if isinstance(value, float):
+            # NaN neither equals nor orders: it gets a place of its own, after the numbers.
+            return (False, math.isnan(value), 0.0 if math.isnan(value) else value)
         return (False, value)
 
     keys = [None if value is None else key(value) for value in values.to_pylist()]
@@ -1223,13 +1230,20 @@ def _from_dict(columns: Mapping[str, Any], backend: nw.Implementation) -> nw.Dat
 def _hashable(value: Any) -> Hashable:
     """A dictionary key for a user id, which for a struct or list column is a dict or a list.
 
-    >>> _hashable({"a": [1, 2]}), _hashable("u1")
-    ((('a', (1, 2)),), 'u1')
+    Equal ids give equal keys with equal text: a float NaN becomes `math.nan`, one object that dictionaries find again,
+    and ``-0.0`` becomes ``0.0``.
+
+    >>> _hashable({"a": [1, -0.0]}), _hashable("u1")
+    ((('a', (1, 0.0)),), 'u1')
+    >>> _hashable(float("nan")) is _hashable(float("-nan"))
+    True
     """
     if isinstance(value, dict):
         return tuple((name, _hashable(item)) for name, item in value.items())
     if isinstance(value, list):
         return tuple(map(_hashable, value))
+    if isinstance(value, float):
+        return math.nan if math.isnan(value) else value + 0.0
     return value
 
 
@@ -1348,11 +1362,14 @@ def _factorize_arrow_values(values: ColumnLike, *, sort: bool, labels: bool = Tr
         values = values.combine_chunks()
     # An empty or all-missing object column arrives as Arrow `null`, which the kernel rejects; as int64 it keeps its
     # meaning (zero rows, or one missing group).
-    encodable = values.cast(pa.int64()) if pa.types.is_null(values.type) else _grouping_array(values)
     # The kernel reads string dictionaries; other categorical values are factorized decoded. Labels come from
     # ``values``, so they keep the dictionary or extension type.
-    if pa.types.is_dictionary(values.type) and values.type.value_type not in (pa.string(), pa.large_string()):
-        encodable = values.dictionary_decode()
+    if pa.types.is_null(values.type):
+        encodable = values.cast(pa.int64())
+    elif pa.types.is_dictionary(values.type) and values.type.value_type not in (pa.string(), pa.large_string()):
+        encodable = _grouping_array(values.dictionary_decode())
+    else:
+        encodable = _grouping_array(values)
     raw_codes, raw_representatives = factorize_arrow(encodable, sort)
     distinct = pc.take(values, _as_arrow(raw_representatives)) if labels else None
     return _as_arrow(raw_codes), distinct

@@ -80,7 +80,8 @@ def _target_indices(
             if pa.types.is_nested(kind):
                 target_uids = _nested_keys(pa.array(targets, kind)).to_pylist()
     else:
-        target_uids = _plain_ids(_from_native(targets), uid_col).get_column(uid_col).unique().sort().to_list()
+        wanted = _plain_ids(_from_native(targets), uid_col).select(uid_col).unique().sort(uid_col)
+        target_uids = wanted.get_column(uid_col).to_list()
     positions = {_hashable(value): index for index, value in enumerate(uid_values.to_pylist())}
     found = [positions[key] for key in map(_hashable, target_uids) if key in positions]
     return pa.array(found, type=pa.uint64())

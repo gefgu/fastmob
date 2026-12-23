@@ -223,7 +223,10 @@ def _read_by_value(values: pa.Array | pa.ChunkedArray | None) -> bool:
     if isinstance(values, pa.ChunkedArray):
         values = values.combine_chunks()
     dictionary = values.dictionary
-    return pa.types.is_floating(dictionary.type) or len(pc.unique(dictionary)) != len(dictionary)
+    # PyArrow cannot look for repeated structs or lists in a dictionary: read those by value too.
+    if pa.types.is_floating(dictionary.type) or pa.types.is_nested(dictionary.type):
+        return True
+    return len(pc.unique(dictionary)) != len(dictionary)
 
 
 def _build_presorted_user_ends(
