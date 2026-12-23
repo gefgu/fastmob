@@ -199,8 +199,8 @@ def _encode_purposes(purposes: nw.Series) -> tuple[pa.Array, int, int]:
     """
     source = purposes.to_native()
     if not hasattr(source, "__arrow_c_stream__"):
-        source = pa.chunked_array([_as_arrow(purposes)])
-    if isinstance(source, pa.ChunkedArray) and pa.types.is_null(source.type):
+        source = _as_arrow(purposes)  # a ChunkedArray of PyArrow before 16 has no stream interface
+    if isinstance(source, (pa.Array, pa.ChunkedArray)) and pa.types.is_null(source.type):
         source = source.cast(pa.string())  # pandas exports an empty string column without a type
     codes, home_code, unmatched_code = _core.encode_motif_purposes(source)
     return pa.array(_as_arrow(codes)), home_code, unmatched_code

@@ -271,6 +271,15 @@ class TestArrowFactorization:
 
 
 class TestMotifPurposeEncoding:
+    def test_accepts_a_single_array(self):
+        """PyArrow before 16 has no stream interface on a ChunkedArray, so one array is passed instead."""
+        import pyarrow as pa
+        from fastmob._core import encode_motif_purposes
+
+        codes, home_code, _ = encode_motif_purposes(pa.array(["WORK", "HOME"]))
+
+        assert pa.array(codes).to_pylist()[1] == home_code
+
     def test_encodes_nullable_arrow_chunks_in_first_seen_order(self):
         import pyarrow as pa
         from fastmob._core import encode_motif_purposes

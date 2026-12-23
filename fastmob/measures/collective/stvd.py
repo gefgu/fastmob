@@ -48,8 +48,8 @@ def _hhmm(minutes: pa.Array) -> pa.Array:
     hours = pc.divide(minutes, 60)
     remainder = pc.subtract(minutes, pc.multiply(hours, 60))
     return pc.binary_join_element_wise(
-        pc.utf8_zfill(pc.cast(hours, pa.string()), 2),
-        pc.utf8_zfill(pc.cast(remainder, pa.string()), 2),
+        pc.utf8_lpad(pc.cast(hours, pa.string()), 2, padding="0"),
+        pc.utf8_lpad(pc.cast(remainder, pa.string()), 2, padding="0"),
         ":",
     )
 

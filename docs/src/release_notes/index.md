@@ -75,6 +75,7 @@ before upgrading. Needs `fastmob-core` 0.4.0.
 - With a Polars dataframe, older Polars releases cannot join some of these columns: struct and list ids need
   Polars 1.27 or newer, and decimal ids 1.33 or newer.
 - `location_time_risk` parses datetime strings.
+- `mean_area_volume`, `build_stvd` and `daily_motifs` work with PyArrow 14, the oldest version `fastmob` declares.
 - Stays and a `Locations` catalogue can come from different dataframe libraries.
 - `load_dataset(..., drop_columns=True)` works for the trajectory datasets instead of raising `TypeError`.
 - `string_view` and `binary_view` columns no longer crash the process. They are read, and returned, as

@@ -8,7 +8,8 @@ use fastmob_core::measures::individual::motifs::{
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::{PyArray as ArrowPyArray, PyChunkedArray};
+use pyo3_arrow::PyArray as ArrowPyArray;
+use pyo3_arrow::input::AnyArray;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -161,7 +162,8 @@ where
 /// - `unmatched_code` is one past the last assigned code, for the joined kernels to use
 ///   when a location has no purpose.
 #[pyfunction]
-pub fn encode_motif_purposes(values: PyChunkedArray) -> PyResult<(ArrowPyArray, u16, u16)> {
+pub fn encode_motif_purposes(values: AnyArray) -> PyResult<(ArrowPyArray, u16, u16)> {
+    let values = values.into_chunked_array()?;
     let chunks: Vec<PurposeChunk> = values
         .chunks()
         .iter()
