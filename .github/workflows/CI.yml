@@ -160,7 +160,7 @@ jobs:
 
   macos-wheels:
     name: macOS wheels (aarch64)
-    runs-on: macos-14
+    runs-on: macos-15
     needs: test
     if: startsWith(github.ref, 'refs/tags/fastmob-v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'macos'))
     steps:
@@ -243,7 +243,8 @@ jobs:
           enable-cache: true
 
       - name: Build sdist
-        run: uv run --with maturin maturin sdist --out dist
+        # --no-project: an sdist needs only maturin, not the development dependencies.
+        run: uv run --no-project --with maturin maturin sdist --out dist
 
       - name: Upload sdist
         uses: actions/upload-artifact@v4
