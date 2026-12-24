@@ -13,27 +13,35 @@ use crate::adapters::trajectory::{
 };
 use crate::utils::f64_results_into_arrow;
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
+/// `(latitudes, longitudes, is_valid)`.
+type InterpolateAtOutput<'py> = (ArrowPyArray, ArrowPyArray, Bound<'py, PyArray1<bool>>);
+
+fn interpolate_at_into_py(
+    py: Python<'_>,
+    (lats, lngs, valid): (Vec<f64>, Vec<f64>, Vec<bool>),
+) -> InterpolateAtOutput<'_> {
+    (
+        f64_results_into_arrow(lats),
+        f64_results_into_arrow(lngs),
+        valid.into_pyarray(py),
+    )
 }
 
-type InterpolateAtOutput<'py> = (Py<PyAny>, Py<PyAny>, Bound<'py, PyArray1<bool>>);
-
+/// Position of every user at each of the query times (seconds).
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn interpolate_at_indexed<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    sorted_indices: ArrowPyArray,
+    ends: ArrowPyArray,
     query_times_s: PyReadonlyArray1<'py, f64>,
     method: &str,
 ) -> PyResult<InterpolateAtOutput<'py>> {
     let query_times_s = query_times_s.as_slice()?;
     let method = PositionQueryMethod::from_str(method).map_err(PyValueError::new_err)?;
-    let (out_lats, out_lngs, out_valid) = run_indexed_timed_coordinate_arrow_ms(
+    let positions = run_indexed_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -54,26 +62,23 @@ pub fn interpolate_at_indexed<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    Ok((
-        arrow_f64_output(py, out_lats)?,
-        arrow_f64_output(py, out_lngs)?,
-        out_valid.into_pyarray(py),
-    ))
+    Ok(interpolate_at_into_py(py, positions))
 }
 
+/// [`interpolate_at_indexed`] when rows are grouped by user and time-ordered.
 #[pyfunction]
 pub fn interpolate_at_presorted<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
     query_times_s: PyReadonlyArray1<'py, f64>,
     method: &str,
 ) -> PyResult<InterpolateAtOutput<'py>> {
     let query_times_s = query_times_s.as_slice()?;
     let method = PositionQueryMethod::from_str(method).map_err(PyValueError::new_err)?;
-    let (out_lats, out_lngs, out_valid) = run_presorted_timed_coordinate_arrow_ms(
+    let positions = run_presorted_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -91,9 +96,5 @@ pub fn interpolate_at_presorted<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    Ok((
-        arrow_f64_output(py, out_lats)?,
-        arrow_f64_output(py, out_lngs)?,
-        out_valid.into_pyarray(py),
-    ))
+    Ok(interpolate_at_into_py(py, positions))
 }

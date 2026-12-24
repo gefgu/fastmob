@@ -3,13 +3,13 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::utils::{
-    arrow_i64_values, arrow_values, as_f64_array, as_i64_array, f64_results_into_arrow,
-    i64_results_into_arrow,
-};
+use super::{AgentPoints, agent_points_into_arrow};
+use crate::utils::{arrow_values, as_complete_f64_array, as_f64_array, as_i64_array};
 
+/// Exploration and preferential return (EPR) agents.
+///
+/// Returns `(agent_ids, latitudes, longitudes, timestamps)`.
 #[pyfunction]
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 #[pyo3(signature = (
     latitudes, longitudes, relevances,
     rho, gamma, beta, tau, xmin,
@@ -17,8 +17,7 @@ use crate::utils::{
     deterrence_type, deterrence_arg, origin_exp, destination_exp,
     n_agents, random_state=None, starting_locs=None
 ))]
-pub fn model_epr_simulate_agents_arrow<'py>(
-    py: Python<'py>,
+pub fn model_epr_simulate_agents_arrow(
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     relevances: ArrowPyArray,
@@ -36,10 +35,10 @@ pub fn model_epr_simulate_agents_arrow<'py>(
     n_agents: usize,
     random_state: Option<u64>,
     starting_locs: Option<ArrowPyArray>,
-) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
+) -> PyResult<AgentPoints> {
     let lats = as_f64_array(latitudes, "latitudes")?;
     let lons = as_f64_array(longitudes, "longitudes")?;
-    let rels = as_f64_array(relevances, "relevances")?;
+    let rels = as_complete_f64_array(relevances, "relevances")?;
     let starts = starting_locs
         .map(|values| as_i64_array(values, "starting_locs"))
         .transpose()?;
@@ -60,13 +59,10 @@ pub fn model_epr_simulate_agents_arrow<'py>(
         end_ts,
         n_agents,
         random_state,
-        starts.as_ref().map(arrow_i64_values),
+        starts.as_ref().map(arrow_values),
     )
     .map_err(PyValueError::new_err)?;
-    Ok((
-        Py::new(py, i64_results_into_arrow(out_agents))?.into_any(),
-        Py::new(py, f64_results_into_arrow(out_lats))?.into_any(),
-        Py::new(py, f64_results_into_arrow(out_lons))?.into_any(),
-        Py::new(py, i64_results_into_arrow(out_ts))?.into_any(),
+    Ok(agent_points_into_arrow(
+        out_agents, out_lats, out_lons, out_ts,
     ))
 }

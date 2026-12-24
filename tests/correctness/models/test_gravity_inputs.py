@@ -93,3 +93,42 @@ def test_fit_accepts_duck_typed_flow_wrapper_and_dataframe_with_df_column():
     native.fit(table, locations=locations)
     assert wrapped.deterrence_func_args == pytest.approx(expected.deterrence_func_args)
     assert native.deterrence_func_args == pytest.approx(expected.deterrence_func_args)
+
+
+def test_sampled_flows_draw_origin_by_origin_in_increasing_order_whatever_the_row_order():
+    rng = np.random.default_rng(1)
+    origins = rng.permutation(np.repeat(np.arange(6), 5))
+    probabilities = rng.random(len(origins))
+    outflows = np.array([10, 0, 200, 3000, 5, 70])
+    expected, draws = np.zeros(len(origins)), np.random.default_rng(7)
+    for origin in range(6):
+        rows = origins == origin
+        expected[rows] = draws.multinomial(outflows[origin], probabilities[rows] / probabilities[rows].sum())
+
+    sampled = Gravity._sample_flows(origins, probabilities, outflows, 7)
+
+    np.testing.assert_array_equal(sampled, expected)
+    assert Gravity._sample_flows(origins[:0], probabilities[:0], outflows, 7).shape == (0,)
+
+
+def test_fit_leaves_out_pairs_of_places_with_the_same_coordinates():
+    places = pd.DataFrame(
+        {
+            "tile_id": range(6),
+            "lat": [45.0, 45.0, 45.3, 45.2, 45.6, 45.5],
+            "lng": [7.0, 7.0, 7.1, 7.9, 7.6, 7.2],
+            "relevance": [9_000, 7_000, 5_000, 3_000, 8_000, 6_000],
+        }
+    )
+    locations = Locations.from_tessellation(places, tile_id_col="tile_id", lat_col="lat", lng_col="lng")
+    flows = pd.DataFrame({"origin": [0, 0, 0, 2, 2, 2], "destination": [2, 3, 4, 3, 4, 5], "flow": [9, 7, 5, 3, 8, 2]})
+    same_place = pd.DataFrame({"origin": [0, 1], "destination": [1, 0], "flow": [100, 100]})
+    without, with_them = Gravity(), Gravity()
+
+    without.fit(flows, locations=locations, include_zeros=False)
+    with_them.fit(pd.concat([same_place, flows]), locations=locations, include_zeros=False)
+
+    assert with_them.fit_statistics() == without.fit_statistics()
+    assert with_them.fit_statistics()["n_observations"] == len(flows)
+    with pytest.raises(ValueError, match="no usable"):
+        Gravity().fit(same_place, locations=locations)

@@ -72,16 +72,25 @@ class TestTimestampExtraction:
             [pd.Timestamp("2020-01-01"), "2020-01-01 00:01:00"],
         ],
     )
-    def test_extract_timestamps_normalizes_non_datetime_pandas_columns(self, values):
+    def test_timestamp_arrow_parses_non_datetime_pandas_columns(self, values):
         import narwhals as nw
-        from fastmob.utils._common import _extract_timestamp_arrow, _extract_timestamps
+        from fastmob.utils._common import _timestamp_arrow
 
         df = nw.from_native(pd.DataFrame({"datetime": values}), eager_only=True)
-        timestamps = _extract_timestamps(df, "datetime").to_list()
-        arrow_timestamps = _extract_timestamp_arrow(df, "datetime")
+        timestamps = _timestamp_arrow(df, "datetime", as_ms=True).to_pylist()
+        arrow_timestamps = _timestamp_arrow(df, "datetime")
 
         assert timestamps == [1577836800000, 1577836860000]
         assert str(arrow_timestamps.type).startswith("timestamp[")
+
+    def test_timestamp_arrow_parses_polars_strings(self):
+        import narwhals as nw
+        from fastmob.utils._common import _timestamp_arrow
+
+        pl = pytest.importorskip("polars", reason="Polars not installed")
+        df = nw.from_native(pl.DataFrame({"datetime": ["2020-01-01 00:00:00"]}), eager_only=True)
+
+        assert _timestamp_arrow(df, "datetime", as_ms=True).to_pylist() == [1577836800000]
 
 
 # ---------------------------------------------------------------------------
@@ -91,27 +100,27 @@ class TestTimestampExtraction:
 
 class TestPickExistingColumn:
     def test_returns_first_match(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["lat", "latitude"], ["lat", "latitude"]) == "lat"
 
     def test_skips_absent_candidates(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["latitude"], ["lat", "latitude"]) == "latitude"
 
     def test_returns_none_when_no_match(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["x", "y"], ["lat", "latitude"]) is None
 
     def test_empty_columns(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column([], ["lat"]) is None
 
     def test_empty_candidates(self):
-        from fastmob.measures._common import _pick_existing_column
+        from fastmob.utils._common import _pick_existing_column
 
         assert _pick_existing_column(["lat"], []) is None
 
@@ -262,6 +271,15 @@ class TestArrowFactorization:
 
 
 class TestMotifPurposeEncoding:
+    def test_accepts_a_single_array(self):
+        """PyArrow before 16 has no stream interface on a ChunkedArray, so one array is passed instead."""
+        import pyarrow as pa
+        from fastmob._core import encode_motif_purposes
+
+        codes, home_code, _ = encode_motif_purposes(pa.array(["WORK", "HOME"]))
+
+        assert pa.array(codes).to_pylist()[1] == home_code
+
     def test_encodes_nullable_arrow_chunks_in_first_seen_order(self):
         import pyarrow as pa
         from fastmob._core import encode_motif_purposes
@@ -300,7 +318,7 @@ class TestDetectTrajectoryColumns:
         return nw.from_native(pd.DataFrame(data), eager_only=True)
 
     def test_detects_standard_columns(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat", "lng", "uid"])
         dt, lat, lng, uid = _detect_trajectory_columns(nw_df)
@@ -310,14 +328,14 @@ class TestDetectTrajectoryColumns:
         assert uid == "uid"
 
     def test_uid_is_none_when_absent(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat", "lng"])
         _dt, _lat, _lng, uid = _detect_trajectory_columns(nw_df)
         assert uid is None
 
     def test_explicit_override_used(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["ts", "y", "x", "person"])
         dt, lat, lng, uid = _detect_trajectory_columns(
@@ -333,21 +351,21 @@ class TestDetectTrajectoryColumns:
         assert uid == "person"
 
     def test_raises_on_missing_required_column(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat"])  # missing lng
         with pytest.raises(ValueError, match="longitude"):
             _detect_trajectory_columns(nw_df)
 
     def test_error_message_lists_candidates(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["datetime", "lat"])
         with pytest.raises(ValueError, match="lng"):
             _detect_trajectory_columns(nw_df)
 
     def test_detects_alternative_column_names(self):
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         nw_df = self._make_nw_df(["check-in_time", "latitude", "longitude", "user"])
         dt, lat, lng, uid = _detect_trajectory_columns(nw_df)
@@ -375,11 +393,11 @@ class TestPrepareTrajectory:
 
     def _prepare(self, df_in, **kwargs):
         import narwhals as nw
-        from fastmob.measures._common import _detect_trajectory_columns, _prepare_trajectory
+        from fastmob.utils._common import _detect_trajectory_columns, _prepare_trajectory
 
         nw_df = nw.from_native(df_in, eager_only=True)
         datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(nw_df)
-        df = _prepare_trajectory(
+        df, *_ = _prepare_trajectory(
             nw_df,
             datetime_col=datetime_col,
             lat_col=lat_col,
@@ -391,10 +409,10 @@ class TestPrepareTrajectory:
 
     def test_returns_dataframe(self):
         import narwhals as nw
-        from fastmob.measures._common import _prepare_trajectory
+        from fastmob.utils._common import _prepare_trajectory
 
         nw_df = nw.from_native(self._make_df(), eager_only=True)
-        result = _prepare_trajectory(
+        result, *_ = _prepare_trajectory(
             nw_df,
             datetime_col="datetime",
             lat_col="lat",
@@ -437,7 +455,7 @@ class TestPrepareTrajectory:
         assert df.get_column("lat").to_list() == [2.0, 1.0]
 
     def test_sorted_by_uid_then_datetime(self):
-        from fastmob.measures._common import _ROW_ORDER_COL
+        from fastmob.constants import ROW_ORDER_COL
 
         df_in = pd.DataFrame(
             {
@@ -448,7 +466,7 @@ class TestPrepareTrajectory:
             }
         )
         df, _, _, _, uid_col = self._prepare(df_in)
-        assert _ROW_ORDER_COL not in df.columns
+        assert ROW_ORDER_COL not in df.columns
         uids = df.get_column(uid_col).to_list()
         # All "a" rows come before all "b" rows
         a_indices = [i for i, u in enumerate(uids) if u == "a"]
@@ -457,7 +475,7 @@ class TestPrepareTrajectory:
 
     def test_sort_false_preserves_row_order_after_dropping_nulls(self):
         import narwhals as nw
-        from fastmob.measures._common import _ROW_ORDER_COL
+        from fastmob.constants import ROW_ORDER_COL
 
         df_in = pd.DataFrame(
             {
@@ -469,19 +487,15 @@ class TestPrepareTrajectory:
         )
         df, _, lat_col, lng_col, uid_col = self._prepare(df_in, sort=False)
 
-        assert _ROW_ORDER_COL not in df.columns
+        assert ROW_ORDER_COL not in df.columns
         assert df.get_column(uid_col).to_list() == ["b", "a", "a"]
         assert df.get_column(lat_col).to_list() == [0.0, 1.0, 3.0]
         assert df.get_column(lat_col).dtype == nw.Float64
         assert df.get_column(lng_col).dtype == nw.Float64
 
-    def test_drop_nulls_false_preserves_null_coordinate_rows(self):
-        df, *_ = self._prepare(self._make_df(), sort=False, drop_nulls=False)
-        assert len(df) == 4
-
     def test_detect_raises_on_missing_column_before_prepare(self):
         import narwhals as nw
-        from fastmob.measures._common import _detect_trajectory_columns
+        from fastmob.utils._common import _detect_trajectory_columns
 
         df_in = pd.DataFrame({"datetime": [], "lat": []})
         nw_df = nw.from_native(df_in, eager_only=True)
@@ -492,7 +506,8 @@ class TestPrepareTrajectory:
 class TestBuildTimeOrderedUserRanges:
     def test_pandas_string_uids_use_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges, _extract_timestamp_arrow
+        from fastmob.utils._common import _timestamp_arrow
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(
             {
@@ -510,11 +525,11 @@ class TestBuildTimeOrderedUserRanges:
             }
         )
         nw_df = nw.from_native(df, eager_only=True)
-        timestamps = _extract_timestamp_arrow(nw_df, "datetime")
+        timestamps = _timestamp_arrow(nw_df, "datetime")
 
         uid_values, indices, ends = _build_indexed_user_ranges(
-            nw_df,
-            "uid",
+            len(nw_df),
+            _uid_arrow(nw_df, "uid"),
             timestamps,
         )
 
@@ -524,7 +539,8 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_polars_string_uids_use_first_seen_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges, _extract_timestamp_arrow
+        from fastmob.utils._common import _timestamp_arrow
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         pl = pytest.importorskip("polars", reason="Polars not installed")
         df = pl.DataFrame(
@@ -541,11 +557,11 @@ class TestBuildTimeOrderedUserRanges:
             }
         ).with_columns(pl.col("datetime").str.to_datetime())
         nw_df = nw.from_native(df, eager_only=True)
-        timestamps = _extract_timestamp_arrow(nw_df, "datetime")
+        timestamps = _timestamp_arrow(nw_df, "datetime")
 
         uid_values, indices, ends = _build_indexed_user_ranges(
-            nw_df,
-            "uid",
+            len(nw_df),
+            _uid_arrow(nw_df, "uid"),
             timestamps,
         )
 
@@ -555,7 +571,8 @@ class TestBuildTimeOrderedUserRanges:
 
     def test_equal_timestamps_keep_original_row_order(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges, _extract_timestamp_arrow
+        from fastmob.utils._common import _timestamp_arrow
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = pd.DataFrame(
             {
@@ -564,9 +581,9 @@ class TestBuildTimeOrderedUserRanges:
             }
         )
         nw_df = nw.from_native(df, eager_only=True)
-        timestamps = _extract_timestamp_arrow(nw_df, "datetime")
+        timestamps = _timestamp_arrow(nw_df, "datetime")
 
-        uid_values, indices, ends = _build_indexed_user_ranges(nw_df, "uid", timestamps)
+        uid_values, indices, ends = _build_indexed_user_ranges(len(nw_df), _uid_arrow(nw_df, "uid"), timestamps)
 
         assert uid_values.to_pylist() == ["b", "a"]
         assert indices.to_pylist() == [0, 2, 1, 3]
@@ -576,14 +593,14 @@ class TestBuildTimeOrderedUserRanges:
 class TestBuildIndexedUserRangesFast:
     def test_pandas_string_uids_use_first_seen_numpy_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         df = nw.from_native(
             pd.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}),
             eager_only=True,
         )
 
-        uid_values, indices, ends = _build_indexed_user_ranges(df, "uid")
+        uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["b", "a", "c"]
         assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -591,7 +608,7 @@ class TestBuildIndexedUserRangesFast:
 
     def test_polars_string_uids_use_first_seen_arrow_rust_path(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_indexed_user_ranges
+        from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
         pl = pytest.importorskip("polars", reason="Polars not installed")
         df = nw.from_native(
@@ -599,7 +616,7 @@ class TestBuildIndexedUserRangesFast:
             eager_only=True,
         )
 
-        uid_values, indices, ends = _build_indexed_user_ranges(df, "uid")
+        uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["b", "a", "c"]
         assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -614,25 +631,25 @@ class TestBuildIndexedUserRangesFast:
 class TestBuildPresortedUserEnds:
     def test_builds_ends_from_pandas_contiguous_uid_groups(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pd.DataFrame({"uid": ["a", "a", "b", "b", "b", "c"]}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["a", "b", "c"]
         assert ends.to_pylist() == [2, 5, 6]
 
     def test_builds_ends_from_pandas_uint64_uid_groups(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(
             pd.DataFrame({"uid": pd.Series([1, 1, 3, 3, 9], dtype="uint64")}),
             eager_only=True,
         )
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == [1, 3, 9]
         assert ends.to_pylist() == [2, 4, 5]
@@ -645,45 +662,65 @@ class TestBuildPresortedUserEnds:
             ([1] * 256 + [2, 2], True),
             ([1] * 257 + [2, 2], True),
             ([1] * 255 + [2, 1], False),
-            (["a", "a", "b", "a"], None),
+            (["a", "a", "b", "b"], True),
+            (["a", "a", "b", "a"], False),
         ],
     )
-    def test_reports_whether_uids_are_grouped_only_when_the_scan_can_tell(self, uids, grouped):
+    def test_check_grouped_returns_none_when_a_uid_has_two_runs(self, uids, grouped):
         import narwhals as nw
-        from fastmob.utils._common import _presorted_user_ends_and_grouped
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pd.DataFrame({"uid": uids}), eager_only=True)
 
-        labels, ends, checked = _presorted_user_ends_and_grouped(df, "uid", check_grouped=True)
-        unchecked_labels, unchecked_ends, unchecked = _presorted_user_ends_and_grouped(df, "uid")
+        checked = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"), check_grouped=True)
+        unchecked_labels, unchecked_ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
-        assert checked is grouped
-        assert unchecked is None
-        if grouped is False:
-            assert labels is None
-            assert ends is None
-        else:
+        if grouped:
+            labels, ends = checked
             assert labels.equals(unchecked_labels)
             assert ends.equals(unchecked_ends)
+        else:
+            assert checked is None
+
+    @pytest.mark.parametrize(
+        ("seconds", "latitudes", "qualifies"),
+        [
+            ([0, 1, 0, 1], [0.0, 0.0, 0.0, 0.0], True),
+            ([1, 0, 0, 1], [0.0, 0.0, 0.0, 0.0], False),
+            ([0, 1, 0, 1], [0.0, float("nan"), 0.0, 0.0], False),
+        ],
+    )
+    def test_returns_none_for_rows_out_of_time_order_or_without_coordinates(self, seconds, latitudes, qualifies):
+        import pyarrow as pa
+        from fastmob.utils._user_ranges import _build_presorted_user_ends
+
+        result = _build_presorted_user_ends(
+            4,
+            pa.array([1, 1, 2, 2]),
+            pa.array(seconds, type=pa.timestamp("s")),
+            coordinates=(pa.array(latitudes), pa.array([0.0] * 4)),
+        )
+
+        assert (result is not None) is qualifies
 
     def test_builds_empty_ends_for_empty_uid_dataframe(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pd.DataFrame({"uid": []}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == []
         assert ends.to_pylist() == []
 
     def test_builds_single_end_without_uid_column(self):
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends
 
         df = nw.from_native(pd.DataFrame({"lat": [1.0, 2.0, 3.0]}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, None)
+        uid_values, ends = _build_presorted_user_ends(len(df), None)
 
         assert uid_values is None
         assert ends.to_pylist() == [3]
@@ -691,11 +728,11 @@ class TestBuildPresortedUserEnds:
     def test_builds_ends_from_polars_contiguous_uid_groups(self):
         pl = pytest.importorskip("polars", reason="Polars not installed")
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(pl.DataFrame({"uid": ["a", "a", "b", "b", "c"]}), eager_only=True)
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == ["a", "b", "c"]
         assert ends.to_pylist() == [2, 4, 5]
@@ -703,61 +740,209 @@ class TestBuildPresortedUserEnds:
     def test_builds_ends_from_polars_uint64_uid_groups(self):
         pl = pytest.importorskip("polars", reason="Polars not installed")
         import narwhals as nw
-        from fastmob.measures._common import _build_presorted_user_ends
+        from fastmob.utils._user_ranges import _build_presorted_user_ends, _uid_arrow
 
         df = nw.from_native(
             pl.DataFrame({"uid": [1, 1, 3, 3, 9]}, schema={"uid": pl.UInt64}),
             eager_only=True,
         )
 
-        uid_values, ends = _build_presorted_user_ends(df, "uid")
+        uid_values, ends = _build_presorted_user_ends(len(df), _uid_arrow(df, "uid"))
 
         assert uid_values.to_pylist() == [1, 3, 9]
         assert ends.to_pylist() == [2, 4, 5]
 
 
-class TestFloatArrow:
-    """`_float_arrow` shares NumPy float buffers; NaN must stay a value, never become a null."""
+class TestAsArrow:
+    """`_as_arrow` keeps NaN a value, never a null, and shares NumPy float buffers."""
 
     def test_numpy_backed_pandas_shares_the_buffer_and_keeps_nan_as_a_value(self):
         import narwhals as nw
         import numpy as np
-        from fastmob.utils._common import _float_arrow
+        from fastmob.utils._common import _as_arrow
 
         values = np.array([1.0, np.nan, 3.0, np.inf])
         native = pd.DataFrame({"x": values})
         series = nw.from_native(native, eager_only=True).get_column("x")
 
-        out = _float_arrow(series)
+        out = _as_arrow(series)
 
         assert out.null_count == 0
         assert out.buffers()[1].address == native["x"].to_numpy().ctypes.data
         assert np.array_equal(out.to_numpy(), values, equal_nan=True)
 
-    def test_regular_conversion_turns_nan_into_null_so_the_helper_differs_on_purpose(self):
+    @pytest.mark.parametrize("dtype", ["float32", "float64"])
+    def test_nan_stays_a_value_where_the_backend_conversion_would_make_it_null(self, dtype):
         import narwhals as nw
         import numpy as np
-        from fastmob.utils._common import _float_arrow
+        from fastmob.utils._common import _as_arrow
 
-        series = nw.from_native(pd.DataFrame({"x": [1.0, np.nan]}), eager_only=True).get_column("x")
+        native = pd.Series(np.array([1.0, np.nan], dtype=dtype))
+        series = nw.from_native(native, series_only=True)
 
         assert series.to_arrow().null_count == 1
-        assert _float_arrow(series).null_count == 0
+        assert _as_arrow(series).null_count == 0
+        assert _as_arrow(native).null_count == 0
 
-    @pytest.mark.parametrize("backend", ["polars", "arrow_pandas", "float32"])
-    def test_other_inputs_keep_the_regular_conversion(self, backend):
+    @pytest.mark.parametrize("backend", ["polars", "arrow_pandas", "masked_pandas", "pyarrow"])
+    def test_nulls_stay_nulls(self, backend):
         import narwhals as nw
-        import numpy as np
         import pyarrow as pa
-        from fastmob.utils._common import _float_arrow
+        from fastmob.utils._common import _as_arrow
 
         if backend == "polars":
             pl = pytest.importorskip("polars", reason="Polars not installed")
             native = pl.DataFrame({"x": [1.0, None, 3.0]})
         elif backend == "arrow_pandas":
             native = pd.DataFrame({"x": pd.array([1.0, None, 3.0], dtype=pd.ArrowDtype(pa.float64()))})
+        elif backend == "masked_pandas":
+            native = pd.DataFrame({"x": pd.array([1.0, None, 3.0], dtype="Float64")})
         else:
-            native = pd.DataFrame({"x": np.array([1.0, np.nan, 3.0], dtype=np.float32)})
+            native = pa.table({"x": [1.0, None, 3.0]})
         series = nw.from_native(native, eager_only=True).get_column("x")
 
-        assert _float_arrow(series).to_pylist() == series.to_arrow().to_pylist()
+        assert _as_arrow(series).to_pylist() == [1.0, None, 3.0]
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+    def test_several_columns_keep_nan_as_a_value(self, backend):
+        import narwhals as nw
+        from fastmob.utils._common import _to_arrow_columns
+
+        data = {"x": [1.0, float("nan")], "y": [1, 2]}
+        if backend == "pandas":
+            native = pd.DataFrame(data)
+        elif backend == "polars":
+            native = pytest.importorskip("polars", reason="Polars not installed").DataFrame(data)
+        else:
+            native = pytest.importorskip("pyarrow").table(data)
+
+        columns = _to_arrow_columns(nw.from_native(native, eager_only=True), ["x", "y"])
+
+        assert columns["x"].null_count == 0
+        assert columns["y"].to_pylist() == [1, 2]
+
+
+# ---------------------------------------------------------------------------
+# _already_sorted
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("uids", "days", "expected"),
+    [
+        ([1, 1, 2], [1, 2, 1], True),
+        ([1, 1, 2], [1, 1, 1], True),
+        (["a", "a", "b"], [1, 2, 1], True),
+        ([7], [1], True),
+        ([2, 2, 1], [1, 2, 1], False),
+        (["b", "a", "a"], [1, 1, 2], False),
+        ([1, 2, 1], [1, 1, 2], False),
+        ([1, 1, 2], [2, 1, 1], False),
+        ([1.0, 1.0, 2.0], [1, 2, 1], False),
+        (["a", None, "b"], [1, 2, 1], False),
+    ],
+)
+def test_already_sorted_is_true_only_when_a_sort_would_move_no_row(uids, days, expected):
+    import narwhals as nw
+    from fastmob.utils._user_ranges import _already_sorted
+
+    frame = pd.DataFrame({"uid": uids, "datetime": pd.to_datetime([f"2020-01-0{day}" for day in days])})
+    assert _already_sorted(nw.from_native(frame, eager_only=True), "uid", "datetime") is expected
+
+
+def test_already_sorted_is_false_for_unparsed_or_missing_columns():
+    import narwhals as nw
+    from fastmob.utils._user_ranges import _already_sorted
+
+    df = nw.from_native(pd.DataFrame({"uid": [1], "datetime": ["2020-01-01"]}), eager_only=True)
+    assert _already_sorted(df, "uid", "datetime") is False
+    assert _already_sorted(df, "user", "datetime") is False
+
+
+@pytest.mark.parametrize("name", ["filter", "simplify", "compress", "stay_locations"])
+def test_preprocessing_in_place_matches_the_indexed_path(name):
+    """Sorted rows are read in place; the same rows with the users interleaved go through row numbers."""
+    import numpy as np
+    from fastmob import preprocessing
+
+    rng = np.random.default_rng(4)
+    n = 600
+    rows = pd.DataFrame(
+        {
+            "uid": np.repeat([1, 2, 3], n // 3),
+            "datetime": pd.Timestamp("2020-01-01") + pd.to_timedelta(np.tile(np.arange(n // 3) * 600, 3), unit="s"),
+            "lat": np.repeat(rng.normal(45, 0.01, n // 12), 12),
+            "lng": np.repeat(rng.normal(3, 0.01, n // 12), 12) + rng.normal(0, 1e-5, n),
+        }
+    )
+    # A stable sort by time interleaves the users and keeps each one's order.
+    interleaved = rows.sort_values("datetime", kind="stable")
+    function = getattr(preprocessing, name)
+    expected = function(rows).sort_values(["uid", "datetime"]).reset_index(drop=True)
+    result = function(interleaved).sort_values(["uid", "datetime"]).reset_index(drop=True)
+
+    assert len(expected) > 0
+    pd.testing.assert_frame_equal(result, expected)
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+@pytest.mark.parametrize("time_zone", [None, "America/Sao_Paulo"])
+def test_timestamps_in_milliseconds_round_down_and_keep_nulls(unit, time_zone):
+    """Ticks before 1970 round down to the millisecond, a null becomes the sentinel, a time zone keeps the instant."""
+    import narwhals as nw
+    import numpy as np
+    import polars as pl
+    import pyarrow as pa
+    from fastmob.utils._common import _timestamp_arrow
+
+    ticks = np.array([-1500, -1000, -1, 0, 1, 1500], dtype="int64")
+    per_second = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}[unit]
+    expected = [int(tick) * 1000 // per_second for tick in ticks] + [np.iinfo("int64").min]
+    values = pa.array([*ticks.tolist(), None], pa.timestamp(unit, time_zone))
+    frames = [pd.DataFrame({"t": values.to_pandas()}), pa.table({"t": values})]
+    if unit != "s":
+        frames.append(pl.DataFrame({"t": pl.from_arrow(values)}))
+
+    for frame in frames:
+        df = nw.from_native(frame, eager_only=True)
+        assert _timestamp_arrow(df, "t", as_ms=True).to_pylist() == expected
+
+
+def test_preparing_ordered_pandas_rows_does_not_share_memory_with_the_input():
+    """Rows already in order are not sorted; the result still has its own memory."""
+    from fastmob.utils._common import _prepare_trajectory
+
+    rows = pd.DataFrame(
+        {
+            "uid": [1, 1, 2],
+            "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-01"]),
+            "lat": 1.0,
+            "lng": 2.0,
+        }
+    )
+    before = rows.copy()
+    result = _prepare_trajectory(rows)[0].to_native()
+    result.loc[:, "lat"] = -1.0
+
+    pd.testing.assert_frame_equal(rows, before)
+    assert result["uid"].tolist() == [1, 1, 2]
+
+
+@pytest.mark.parametrize("time_zone", [None, "Asia/Kathmandu"])
+def test_local_hours_and_weekdays_match_pandas(time_zone):
+    """Hours and weekdays follow the local clock, before 1970 too, on every backend."""
+    import narwhals as nw
+    import polars as pl
+    import pyarrow as pa
+    from fastmob.utils._common import _hour_of_day, _iso_weekday
+
+    times = pd.Series(pd.to_datetime([-400_000, -1, 0, 86_399, 90_061, 1_700_000_000], unit="s"))
+    if time_zone:
+        times = times.dt.tz_localize("UTC").dt.tz_convert(time_zone)
+    local = times.dt.tz_localize(None) if time_zone else times
+    frame = pd.DataFrame({"t": times})
+
+    for native in (frame, pl.from_pandas(frame), pa.Table.from_pandas(frame)):
+        df = nw.from_native(native, eager_only=True)
+        assert _hour_of_day(df, "t").to_list() == local.dt.hour.tolist()
+        assert _iso_weekday(df, "t").to_list() == (local.dt.weekday + 1).tolist()

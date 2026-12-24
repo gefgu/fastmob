@@ -5,7 +5,9 @@ from __future__ import annotations
 import math
 
 import narwhals as nw
+import numpy as np
 import pandas as pd
+import pytest
 
 
 def _with_location_ids(df):
@@ -27,22 +29,32 @@ EXPECTED_ENTROPY: float = math.log2(5)
 
 
 def _kontoyiannis_entropy(sequence: list) -> float:
-    """Reference implementation of the Kontoyiannis estimator."""
+    """``n log2(n) / sum(L)``, computed straight from the definition.
+
+    ``L`` at position ``i`` is the length of the shortest stretch starting at ``i`` that does not occur within the
+    first ``i`` visits, or one more than the visits that are left when every stretch does.
+    """
     n = len(sequence)
     if n <= 1:
         return 0.0
 
-    col_max = [1] * n
-    prev_row = [1] * n
-    for i in range(1, n):
-        curr_row = [1] * n
-        for j in range(i + 1, n):
-            if sequence[i - 1] == sequence[j - 1]:
-                curr_row[j] = prev_row[j - 1] + 1
-            col_max[j] = max(col_max[j], curr_row[j])
-        prev_row = curr_row
+    def occurred(stretch: list, i: int) -> bool:
+        return any(sequence[j : j + len(stretch)] == stretch for j in range(i - len(stretch) + 1))
 
-    return float((n / sum(col_max)) * math.log2(n))
+    total = 0
+    for i in range(n):
+        length = 1
+        while i + length <= n and occurred(sequence[i : i + length], i):
+            length += 1
+        total += length
+    return n * math.log2(n) / total
+
+
+def _visits(places: list) -> pd.DataFrame:
+    """One user's visits to ``places``, an hour apart."""
+    return pd.DataFrame(
+        {"uid": 1, "datetime": pd.date_range("2020-01-01", periods=len(places), freq="h"), "location_id": places}
+    )
 
 
 def _to_dict(df) -> dict:
@@ -176,3 +188,32 @@ def test_real_entropy_output_backend_matches_input(synthetic_tdf):
 
     result = real_entropy(_with_location_ids(synthetic_tdf))
     assert isinstance(result, pd.DataFrame), f"Expected pandas DataFrame, got {type(result)}"
+
+
+@pytest.mark.parametrize(
+    ("places", "expected"),
+    [
+        ("AAAA", 1.0),  # L = 1, 2, 3, 2
+        ("AAAB", 4 * 2 / 6),  # L = 1, 2, 2, 1: the last visit counts
+        ("ABABAB", 6 * math.log2(6) / 13),  # L = 1, 1, 3, 3, 3, 2
+    ],
+)
+def test_real_entropy_follows_its_definition(places, expected):
+    """Values worked out by hand; a repeat must lie entirely before the position it is counted at."""
+    from fastmob.measures.individual.real_entropy import real_entropy
+
+    result = real_entropy(_visits(list(places)))
+
+    assert result["real_entropy"].iloc[0] == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("n_places", [1, 2, 5, 50])
+def test_real_entropy_of_long_sequences_follows_its_definition(n_places):
+    """Sequences long enough for the kernel's linear-time path."""
+    from fastmob.measures.individual.real_entropy import real_entropy
+
+    places = np.random.default_rng(3).integers(0, n_places, 300).tolist()
+
+    result = real_entropy(_visits(places))
+
+    assert result["real_entropy"].iloc[0] == pytest.approx(_kontoyiannis_entropy(places), rel=1e-12)

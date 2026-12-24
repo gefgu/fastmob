@@ -1,15 +1,19 @@
 """Regression loss functions for comparing predicted vs. true mobility flows.
 
-All functions operate on plain Python sequences or numpy arrays; they do not
-accept DataFrame inputs and do not use the Narwhals API.
+All functions take array-likes (sequences, NumPy arrays, columns), not dataframes.
 """
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
-def r_squared(true, pred) -> float:
+
+def r_squared(true: ArrayLike, pred: ArrayLike) -> float:
     """Return the coefficient of determination R².
 
     \\[
@@ -24,15 +28,16 @@ def r_squared(true, pred) -> float:
 
     Parameters
     ----------
-    true:
+    true : array-like
         Ground truth target values.
-    pred:
-        Estimated target values.
+    pred : array-like
+        Estimated target values, one per true value.
 
     Returns
     -------
     float
-        R² score. Best possible value is 1.0; can be negative.
+        R² score. Best possible value is 1.0; can be negative. When all true values are equal it is 1.0 for an
+        exact prediction and 0.0 otherwise.
 
     Examples
     --------
@@ -51,15 +56,15 @@ def r_squared(true, pred) -> float:
     return float(1.0 - ss_res / ss_tot)
 
 
-def mse(true, pred) -> float:
+def mse(true: ArrayLike, pred: ArrayLike) -> float:
     """Return the mean squared error between true and predicted values.
 
     Parameters
     ----------
-    true:
+    true : array-like
         Ground truth target values.
-    pred:
-        Estimated target values.
+    pred : array-like
+        Estimated target values, one per true value.
 
     Returns
     -------
@@ -79,15 +84,15 @@ def mse(true, pred) -> float:
     return float(np.mean((t - p) ** 2))
 
 
-def rmse(true, pred) -> float:
+def rmse(true: ArrayLike, pred: ArrayLike) -> float:
     """Return the root mean squared error between true and predicted values.
 
     Parameters
     ----------
-    true:
+    true : array-like
         Ground truth target values.
-    pred:
-        Estimated target values.
+    pred : array-like
+        Estimated target values, one per true value.
 
     Returns
     -------
@@ -105,20 +110,20 @@ def rmse(true, pred) -> float:
     return float(np.sqrt(mse(true, pred)))
 
 
-def nrmse(true, pred) -> float:
+def nrmse(true: ArrayLike, pred: ArrayLike) -> float:
     """Return the normalized root mean squared error (RMSE / sum(true)).
 
     Parameters
     ----------
-    true:
+    true : array-like
         Ground truth target values.
-    pred:
-        Estimated target values.
+    pred : array-like
+        Estimated target values, one per true value.
 
     Returns
     -------
     float
-        Non-negative NRMSE; 0.0 is the best possible value.
+        Non-negative NRMSE; 0.0 is the best possible value, and also the result when ``true`` sums to 0.
 
     Examples
     --------
@@ -135,15 +140,15 @@ def nrmse(true, pred) -> float:
     return rmse(true, pred) / total
 
 
-def max_error(true, pred) -> float:
+def max_error(true: ArrayLike, pred: ArrayLike) -> float:
     """Return the maximum signed error max(true_i - pred_i).
 
     Parameters
     ----------
-    true:
+    true : array-like
         Ground truth target values.
-    pred:
-        Estimated target values.
+    pred : array-like
+        Estimated target values, one per true value.
 
     Returns
     -------

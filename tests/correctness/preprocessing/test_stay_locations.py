@@ -244,3 +244,31 @@ def test_stay_locations_matches_cached_reference(comparison_skmob_reference):
     # than requiring bit-for-bit agreement with a library using a different
     # tie-breaking rule.
     assert abs(len(our_result) - cached_count) <= max(5, round(0.01 * cached_count))
+
+
+@pytest.mark.parametrize("rows", [0, 2], ids=["empty input", "no stop"])
+def test_empty_result_has_the_same_column_types_as_a_full_one(rows):
+    from fastmob import Positionfixes
+
+    traj = pd.DataFrame(
+        {
+            "uid": pd.Series([1, 1], dtype="int64"),
+            "datetime": pd.to_datetime(["2020-01-01 00:00", "2020-01-01 00:01"]),
+            "lat": [0.0, 1.0],
+            "lng": [0.0, 1.0],
+        }
+    ).iloc[:rows]
+
+    stops = stay_locations(traj)
+
+    assert len(stops) == 0
+    assert {name: dtype.kind for name, dtype in stops.dtypes.items()} == {
+        "lat": "f",
+        "lng": "f",
+        "datetime": "M",
+        "uid": "i",
+        "leaving_datetime": "M",
+    }
+    fixes = Positionfixes(traj)
+    triplegs = fixes.generate_triplegs(fixes.generate_staypoints())
+    assert triplegs.df["started_at"].dtype.kind == "M"

@@ -182,3 +182,63 @@ def test_trajectory_predictability_column_autodetection():
     result = trajectory_predictability(df)
     assert "user_id" in result.columns
     assert len(result) == 2
+
+
+def _timed_visits(uid_order):
+    """Each user's visits in time order, users in ``uid_order``; "b" has two visits at the same time."""
+    visits = {
+        "a": [(0, "h"), (1, "w"), (2, "h"), (3, "w"), (4, "h")],
+        "b": [(0, "x"), (1, "y"), (1, "z"), (2, "x")],
+        "c": [(0, "p"), (1, "p"), (2, "p")],
+    }
+    rows = [(uid, hour, location) for uid in uid_order for hour, location in visits[uid]]
+    uids, hours, locations = zip(*rows)
+    return {
+        "uid": list(uids),
+        "datetime": pd.Timestamp("2020-01-01") + pd.to_timedelta(hours, unit="h"),
+        "location_id": list(locations),
+    }
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+@pytest.mark.parametrize("measure", ["trajectory_entropy", "trajectory_predictability", "diversity"])
+def test_sorted_visits_read_in_place_match_visits_that_are_sorted_first(backend, measure):
+    """Users already in ascending order skip the sort; users in another order are sorted. Both give the same table."""
+    from fastmob.measures import individual
+
+    def run(uid_order):
+        frame = pd.DataFrame(_timed_visits(uid_order))
+        if backend == "polars":
+            frame = pytest.importorskip("polars").from_pandas(frame)
+        elif backend == "pyarrow":
+            frame = pytest.importorskip("pyarrow").Table.from_pandas(frame, preserve_index=False)
+        result = getattr(individual, measure)(frame)
+        if backend == "polars":
+            return result.to_dicts()
+        return result.to_pylist() if backend == "pyarrow" else result.to_dict("records")
+
+    in_place = run(["a", "b", "c"])
+    assert [row["uid"] for row in in_place] == ["a", "b", "c"]
+    assert run(["c", "a", "b"]) == in_place
+
+
+@pytest.mark.parametrize("function", ["trajectory_entropy", "trajectory_predictability", "diversity"])
+def test_empty_pandas_visits_give_numeric_columns(function):
+    """An empty input is typed like any other: value columns built from no values must not become ``object``."""
+    from fastmob.measures import individual
+
+    function = getattr(individual, function)
+    visits = pd.DataFrame(
+        {
+            "uid": pd.Series([], dtype="object"),
+            "datetime": pd.Series([], dtype="datetime64[ns]"),
+            "location_id": pd.Series([], dtype="int64"),
+        }
+    )
+
+    result = function(visits)
+
+    assert len(result) == 0
+    assert {name: dtype.kind for name, dtype in result.dtypes.drop("uid").items()} == {
+        name: "i" if name.startswith("n_") else "f" for name in result.columns.drop("uid")
+    }

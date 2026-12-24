@@ -9,7 +9,9 @@ from unittest.mock import Mock
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from fastmob.constants import DEFAULT_RAIL_CLASSES
 from fastmob.network import builder
+from fastmob.network.builder import _access, _overture, _rail, _road
 
 duckdb = pytest.importorskip("duckdb")
 
@@ -85,7 +87,7 @@ def segments(tmp_path_factory):
 
 @pytest.fixture
 def local_source(segments, monkeypatch):
-    monkeypatch.setattr(builder, "_segment_source", lambda release: segments)
+    monkeypatch.setattr(_overture, "_segment_source", lambda release: segments)
 
 
 BOX = (-1.0, -1.0, 1.0, 1.0)
@@ -182,9 +184,9 @@ def test_invalid_mode_is_rejected():
 def test_walk_access_respects_heading_and_extent():
     deny = {"access_type": "denied", "between": [0.2, 0.4]}
     allow = {"access_type": "allowed", "when": {"mode": ["foot"], "heading": "forward"}}
-    assert builder._walk_direction([deny, allow], 0.0, 0.5) == "forward"
-    assert builder._walk_direction([deny, allow], 0.5, 1.0) == "both"
-    assert builder._walk_direction([deny, {**allow, "between": [0.2, 0.3]}], 0.0, 0.5) is None
+    assert _access._walk_direction([deny, allow], 0.0, 0.5) == "forward"
+    assert _access._walk_direction([deny, allow], 0.5, 1.0) == "both"
+    assert _access._walk_direction([deny, {**allow, "between": [0.2, 0.3]}], 0.0, 0.5) is None
 
 
 def test_bbox_includes_crossing_road_and_rail(local_source):
@@ -207,8 +209,8 @@ def test_equal_connector_positions_create_no_road_edge(local_source, mode):
 def road_cache(local_source, tmp_path, monkeypatch):
     nodes = tmp_path / "nodes.parquet"
     edges = tmp_path / "edges.parquet"
-    fetch = Mock(wraps=builder.fetch_road_network)
-    monkeypatch.setattr(builder, "fetch_road_network", fetch)
+    fetch = Mock(wraps=_road.fetch_road_network)
+    monkeypatch.setattr(_road, "fetch_road_network", fetch)
     request = {
         **dict(zip(("min_lon", "min_lat", "max_lon", "max_lat"), BOX)),
         "overture_release": "test",
@@ -280,3 +282,46 @@ def test_road_cache_rebuilds_invalid_files(road_cache, invalid_cache):
     rebuilds_before = fetch.call_count
     builder.build_road_graph(**request)
     assert fetch.call_count == rebuilds_before + 1
+
+
+@pytest.fixture
+def rail_cache(local_source, tmp_path, monkeypatch):
+    fetch = Mock(wraps=_rail.fetch_rail_network)
+    monkeypatch.setattr(_rail, "fetch_rail_network", fetch)
+    request = {
+        **dict(zip(("min_lon", "min_lat", "max_lon", "max_lat"), BOX)),
+        "overture_release": "test",
+        "nodes_output": tmp_path / "nodes.parquet",
+        "edges_output": tmp_path / "edges.parquet",
+    }
+    return request, fetch
+
+
+def test_rail_cache_reuses_equivalent_request(rail_cache):
+    request, fetch = rail_cache
+    graph = builder.build_rail_graph(**request)
+    assert builder.build_rail_graph(**request, classes=list(reversed(DEFAULT_RAIL_CLASSES))) == graph
+    assert fetch.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "changed_value"),
+    [
+        ("classes", ["tram"]),
+        ("speed_kmh_by_class", {"tram": 45}),
+        ("default_speed_kmh", 10.0),
+        ("min_lon", -0.2),
+        ("overture_release", "other"),
+    ],
+)
+def test_rail_cache_invalidates_when_one_setting_changes(rail_cache, setting, changed_value):
+    request, fetch = rail_cache
+    builder.build_rail_graph(**request)
+    builder.build_rail_graph(**{**request, setting: changed_value})
+    assert fetch.call_count == 2
+
+
+def test_rail_cache_rejects_one_path_for_both_files(rail_cache):
+    request, _ = rail_cache
+    with pytest.raises(ValueError, match="different paths"):
+        builder.build_rail_graph(**{**request, "edges_output": request["nodes_output"]})

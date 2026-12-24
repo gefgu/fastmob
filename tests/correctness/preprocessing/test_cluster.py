@@ -103,6 +103,16 @@ def test_h3_cluster_kernel_labels_null_and_nan_coordinates_as_noise():
         assert labels == [0, -1, 0, 1]
 
 
+def test_h3_cluster_kernel_rejects_columns_of_different_lengths():
+    """A short column that holds a null is an error, not a panic."""
+    import pyarrow as pa
+    from fastmob._core import h3_cluster_labels_arrow
+
+    ends = pa.array([3], type=pa.uint64())
+    with pytest.raises(ValueError, match="same length"):
+        h3_cluster_labels_arrow(pa.array([1.0, 2.0, 3.0]), pa.array([1.0, None], pa.float64()), ends, 9, 2)
+
+
 def test_cluster_wrapper_drops_rows_with_null_coordinates_and_still_clusters():
     """Rows without a coordinate are not part of the output; the remaining rows cluster normally."""
     df = pd.DataFrame(

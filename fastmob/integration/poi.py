@@ -9,34 +9,54 @@ aggregating the trajectory into a per-user summary like the measures under
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 
+from fastmob._core import coordinates_all_finite
 from fastmob.core.base import unwrap_native
-from fastmob.utils._common import LAT_CANDIDATES, LNG_CANDIDATES, _pick_existing_column
+from fastmob.integration._columns import _matched_series
+from fastmob.utils._common import _arrow_series, _coordinate_arrow, _detect_trajectory_columns, _from_native, _own_data
 
 from ..network._nearest import nearest_candidate
 
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
-def _detect_lat_lng(df: nw.DataFrame, lat_col: str | None, lng_col: str | None) -> tuple[str, str]:
-    if lat_col is None:
-        lat_col = _pick_existing_column(df.columns, LAT_CANDIDATES)
-    if lng_col is None:
-        lng_col = _pick_existing_column(df.columns, LNG_CANDIDATES)
-    missing = [name for name, col in [("latitude", lat_col), ("longitude", lng_col)] if col is None]
-    if missing:
-        raise ValueError(
-            f"Could not detect required column(s): {missing}. Available columns: {df.columns}. "
-            "Pass the column name(s) explicitly."
-        )
-    return lat_col, lng_col
+    from fastmob.core.base import BaseDataFrame
+
+
+def _query_points(
+    traj: IntoDataFrame | BaseDataFrame, lat_col: str | None, lng_col: str | None
+) -> tuple[nw.DataFrame, pa.Array, pa.Array]:
+    """Return the trajectory as a Narwhals dataframe with its latitudes and longitudes (NaN where missing)."""
+    df = _from_native(unwrap_native(traj))
+    _, lat_col, lng_col, _ = _detect_trajectory_columns(
+        df, lat_col=lat_col, lng_col=lng_col, require_datetime=False, source=traj
+    )
+    return df, _coordinate_arrow(df, lat_col), _coordinate_arrow(df, lng_col)
+
+
+def _missing_points(query_lat: pa.Array, query_lng: pa.Array) -> np.ndarray:
+    """True for the points without finite coordinates, which get no POI and no distance."""
+    if coordinates_all_finite(query_lat, query_lng):
+        return np.zeros(len(query_lat), dtype=bool)
+    return ~pc.and_(pc.is_finite(query_lat), pc.is_finite(query_lng)).to_numpy(zero_copy_only=False)
+
+
+def _distance_series(df: nw.DataFrame, name: str, distances_m: pa.Array, missing: np.ndarray) -> nw.Series:
+    """Return the distances as a series of ``df``'s backend, null for the points without coordinates."""
+    if missing.any():
+        distances_m = pc.if_else(pa.array(missing), pa.scalar(None, pa.float64()), distances_m)
+    return _arrow_series(df, name, distances_m)
 
 
 def join_with_pois(
-    traj: Any,
-    pois_df: Any,
+    traj: IntoDataFrame | BaseDataFrame,
+    pois_df: IntoDataFrame,
     *,
     lat_col: str | None = None,
     lng_col: str | None = None,
@@ -44,7 +64,7 @@ def join_with_pois(
     poi_lng_col: str = "lng",
     poi_id_col: str = "id",
     poi_name_col: str = "name_poi",
-) -> Any:
+) -> IntoDataFrame:
     """Join each trajectory point with its single nearest point of interest.
 
     Mirrors PyMove's ``join_with_pois``: an unconditional single-nearest
@@ -52,66 +72,66 @@ def join_with_pois(
     `fastmob.network.snap_locations_to_graph`, which reports
     "unsnapped" past `max_distance_m`).
 
+    1. Reads both sets of coordinates as Arrow arrays, and the ids and names as NumPy arrays.
+    2. Finds each point's nearest POI in Rust.
+    3. Adds ``id_poi``, ``dist_poi`` and ``name_poi`` columns. A point with missing (null, NaN or infinite)
+       coordinates gets null in all three. With no POI to match, the id and name are null and the distance is
+       ``inf``.
+
     Parameters
     ----------
-    traj:
+    traj : dataframe
         Trajectory dataframe; any Narwhals-compatible eager backend.
-    pois_df:
-        Points of interest; any Narwhals-compatible eager backend, with
-        `poi_lat_col`/`poi_lng_col` columns and, unless overridden,
-        `poi_id_col`/`poi_name_col` columns.
-    lat_col
-        Explicit trajectory column overrides; auto-detected when None.
-    lng_col
-        Explicit trajectory column overrides; auto-detected when None.
-    poi_lat_col
-        Column names on `pois_df`.
-    poi_lng_col
-        Column names on `pois_df`.
-    poi_id_col
-        Column names on `pois_df`.
-    poi_name_col
-        Column names on `pois_df`.
+    pois_df : dataframe
+        Points of interest; any Narwhals-compatible eager backend.
+    lat_col : str or None, optional
+        Trajectory latitude column; auto-detected when None.
+    lng_col : str or None, optional
+        Trajectory longitude column; auto-detected when None.
+    poi_lat_col : str, optional
+        Latitude column of ``pois_df``.
+    poi_lng_col : str, optional
+        Longitude column of ``pois_df``.
+    poi_id_col : str, optional
+        Id column of ``pois_df``.
+    poi_name_col : str, optional
+        Name column of ``pois_df``.
 
     Returns
     -------
     DataFrame
-        `traj`'s columns plus ``id_poi``, ``dist_poi``, ``name_poi``, in
-        the same backend as `traj`. A `pois_df` with zero rows produces
-        ``None``/``inf``/``None`` for every trajectory point.
+        ``traj``'s columns plus ``id_poi``, ``dist_poi``, ``name_poi``, in
+        the same backend as ``traj``.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({"lat": [0.0], "lng": [0.0]})
+    >>> pois = pd.DataFrame({"lat": [1.0, 0.0], "lng": [0.0, 0.0], "id": [1, 2], "name_poi": ["far", "here"]})
+    >>> join_with_pois(traj, pois)[["id_poi", "dist_poi", "name_poi"]].values.tolist()
+    [[2, 0.0, 'here']]
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    lat_col, lng_col = _detect_lat_lng(df, lat_col, lng_col)
+    df, query_lat, query_lng = _query_points(traj, lat_col, lng_col)
 
-    pois = nw.from_native(pois_df, eager_only=True)
-    poi_lat = pois.get_column(poi_lat_col).to_numpy().astype(np.float64)
-    poi_lng = pois.get_column(poi_lng_col).to_numpy().astype(np.float64)
-    poi_id = pois.get_column(poi_id_col).to_numpy()
-    poi_name = pois.get_column(poi_name_col).to_numpy()
+    pois = _from_native(pois_df)
+    poi_lat = _coordinate_arrow(pois, poi_lat_col)
+    poi_lng = _coordinate_arrow(pois, poi_lng_col)
+    poi_ids = pois.get_column(poi_id_col)
+    poi_names = pois.get_column(poi_name_col)
 
-    query_lat = df.get_column(lat_col).to_numpy().astype(np.float64)
-    query_lng = df.get_column(lng_col).to_numpy().astype(np.float64)
-
-    nearest_idx, dist_m = nearest_candidate(query_lat, query_lng, poi_lat, poi_lng)
-
-    if len(poi_id) == 0:
-        id_poi = np.full(len(query_lat), None, dtype=object)
-        name_poi = np.full(len(query_lat), None, dtype=object)
-    else:
-        id_poi = poi_id[nearest_idx]
-        name_poi = poi_name[nearest_idx]
-
+    rows, distances_m = nearest_candidate(query_lat, query_lng, poi_lat, poi_lng)
+    missing = _missing_points(query_lat, query_lng)
     result = df.with_columns(
-        nw.new_series("id_poi", id_poi, backend=df.implementation),
-        nw.new_series("dist_poi", dist_m, backend=df.implementation),
-        nw.new_series("name_poi", name_poi, backend=df.implementation),
+        _matched_series(df, "id_poi", poi_ids, rows),
+        _distance_series(df, "dist_poi", distances_m, missing),
+        _matched_series(df, "name_poi", poi_names, rows),
     )
-    return result.to_native()
+    return _own_data(result.to_native(), "id_poi", "dist_poi", "name_poi")
 
 
 def join_with_pois_by_category(
-    traj: Any,
-    pois_df: Any,
+    traj: IntoDataFrame | BaseDataFrame,
+    pois_df: IntoDataFrame,
     *,
     lat_col: str | None = None,
     lng_col: str | None = None,
@@ -119,48 +139,73 @@ def join_with_pois_by_category(
     poi_lng_col: str = "lng",
     poi_id_col: str = "id",
     category_col: str = "type_poi",
-) -> Any:
+) -> IntoDataFrame:
     """Join each trajectory point with its nearest POI in each category.
 
-    Mirrors PyMove's ``join_with_pois_by_category``: for every distinct
-    value in ``pois_df[category_col]``, adds an ``id_<category>``/
-    ``dist_<category>`` column pair holding the nearest POI *of that
-    category* to each trajectory point (unlike `join_with_pois`,
-    which only reports the single nearest POI overall).
+    Mirrors PyMove's ``join_with_pois_by_category``; unlike `join_with_pois`,
+    which only reports the single nearest POI overall.
+
+    1. Reads both sets of coordinates as Arrow arrays.
+    2. For each distinct value of ``pois_df[category_col]``, in sorted order, searches only the POIs of that category.
+       A NaN or NaT category matches no POI, so its id column is None and its distance ``inf``.
+    3. Adds an ``id_<category>``/``dist_<category>`` column pair per category. A point with missing (null, NaN or
+       infinite) coordinates gets null in both.
+
+    Parameters
+    ----------
+    traj : dataframe
+        Trajectory dataframe; any Narwhals-compatible eager backend.
+    pois_df : dataframe
+        Points of interest; any Narwhals-compatible eager backend.
+    lat_col : str or None, optional
+        Trajectory latitude column; auto-detected when None.
+    lng_col : str or None, optional
+        Trajectory longitude column; auto-detected when None.
+    poi_lat_col : str, optional
+        Latitude column of ``pois_df``.
+    poi_lng_col : str, optional
+        Longitude column of ``pois_df``.
+    poi_id_col : str, optional
+        Id column of ``pois_df``.
+    category_col : str, optional
+        Category column of ``pois_df``.
 
     Returns
     -------
     DataFrame
-        `traj`'s columns plus one ``id_<category>``/``dist_<category>``
-        column pair per distinct category value present in `pois_df`, in
-        the same backend as `traj`.
+        ``traj``'s columns plus one ``id_<category>``/``dist_<category>``
+        column pair per distinct category value present in ``pois_df``, in
+        the same backend as ``traj``.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({"lat": [0.0], "lng": [0.0]})
+    >>> pois = pd.DataFrame({"lat": [1.0, 0.0], "lng": [0.0, 0.0], "id": [1, 2], "type_poi": ["shop", "park"]})
+    >>> join_with_pois_by_category(traj, pois)[["id_park", "id_shop"]].values.tolist()
+    [[2, 1]]
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    lat_col, lng_col = _detect_lat_lng(df, lat_col, lng_col)
-    query_lat = df.get_column(lat_col).to_numpy().astype(np.float64)
-    query_lng = df.get_column(lng_col).to_numpy().astype(np.float64)
+    df, query_lat, query_lng = _query_points(traj, lat_col, lng_col)
 
-    pois = nw.from_native(pois_df, eager_only=True)
-    poi_lat_all = pois.get_column(poi_lat_col).to_numpy().astype(np.float64)
-    poi_lng_all = pois.get_column(poi_lng_col).to_numpy().astype(np.float64)
-    poi_id_all = pois.get_column(poi_id_col).to_numpy()
-    poi_category_all = pois.get_column(category_col).to_numpy()
+    pois = _from_native(pois_df)
+    poi_lat = _coordinate_arrow(pois, poi_lat_col)
+    poi_lng = _coordinate_arrow(pois, poi_lng_col)
+    poi_ids = pois.get_column(poi_id_col)
+    categories = pois.get_column(category_col).to_numpy()
 
-    new_series = []
-    for category in np.unique(poi_category_all):
-        mask = poi_category_all == category
-        cat_lat = poi_lat_all[mask]
-        cat_lng = poi_lng_all[mask]
-        cat_id = poi_id_all[mask]
+    missing = _missing_points(query_lat, query_lng)
+    columns = []
+    for category in np.unique(categories):
+        # A missing category (NaN, NaT) equals nothing, itself included, so its pair of columns stays empty.
+        members = np.flatnonzero(categories == category)
+        rows, distances_m = nearest_candidate(
+            query_lat, query_lng, pc.take(poi_lat, members), pc.take(poi_lng, members)
+        )
+        columns.append(_matched_series(df, f"id_{category}", poi_ids[members], rows))
+        columns.append(_distance_series(df, f"dist_{category}", distances_m, missing))
 
-        nearest_idx, dist_m = nearest_candidate(query_lat, query_lng, cat_lat, cat_lng)
-        id_col = cat_id[nearest_idx] if len(cat_id) else np.full(len(query_lat), None, dtype=object)
-
-        new_series.append(nw.new_series(f"id_{category}", id_col, backend=df.implementation))
-        new_series.append(nw.new_series(f"dist_{category}", dist_m, backend=df.implementation))
-
-    result = df.with_columns(*new_series)
-    return result.to_native()
+    result = df.with_columns(*columns)
+    return _own_data(result.to_native(), *(column.name for column in columns))
 
 
 join_with_pois.__module__ = "fastmob.integration"

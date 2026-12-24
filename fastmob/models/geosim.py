@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-import secrets
-
-import narwhals as nw
-import pyarrow as pa
-import pyarrow.compute as pc
+import datetime
+from collections.abc import Hashable
 
 from fastmob import _core
 from fastmob.core import Locations, TrajDataFrame
 
-from ._validation import require_positive_finite
+from ._outputs import _trajectory_frame
+from ._social import _build_social_graph
+from ._validation import epoch_seconds, require_model_locations, require_positive_finite
 
 
 class GeoSim:
@@ -67,7 +66,7 @@ class GeoSim:
     beta : float, optional
         Waiting-time tail exponent :math:`\\beta`. The default is ``0.8``
         [SKWB2010].
-    tau : int, optional
+    tau : float, optional
         Waiting-time scale :math:`\\tau` in hours. The default is ``17``
         [SKWB2010].
     min_wait_time_hours : float, optional
@@ -85,18 +84,31 @@ class GeoSim:
         The social influence probability :math:`\\alpha`.
     beta : float
         The waiting-time tail exponent :math:`\\beta`.
-    tau : int
+    tau : float
         The waiting-time scale :math:`\\tau` (in hours).
     min_wait_time_hours : float
         Minimum waiting time in hours.
 
     Notes
     -----
-    ``spatial_tessellation`` accepts any pandas-compatible eager dataframe. It must
-    contain either a ``geometry`` column or explicit ``lat`` / ``lng`` columns.
-    When ``social_graph="random"`` a random geometric graph is generated
-    automatically; alternatively, pass an edge list to define specific social
-    connections.
+    The places are given as a global ``Locations`` catalogue (``Locations.from_tessellation`` builds one from a
+    table with a tile id and a latitude and longitude, or a geometry column).
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Locations
+    >>> from fastmob.models import GeoSim
+    >>> places = pd.DataFrame({"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1]})
+    >>> trajectory = GeoSim().generate(
+    ...     pd.Timestamp("2020-01-01"),
+    ...     pd.Timestamp("2020-01-08"),
+    ...     Locations.from_tessellation(places),
+    ...     social_graph=[("ann", "bob"), ("bob", "cat")],
+    ...     random_state=0,
+    ... )
+    >>> sorted(set(trajectory["uid"]))
+    ['ann', 'bob', 'cat']
 
     References
     ----------
@@ -117,14 +129,14 @@ class GeoSim:
 
     def __init__(
         self,
-        name="GeoSim",
-        rho=0.6,
-        gamma=0.21,
-        alpha=0.2,
-        beta=0.8,
-        tau=17,
-        min_wait_time_hours=1,
-    ):
+        name: str = "GeoSim",
+        rho: float = 0.6,
+        gamma: float = 0.21,
+        alpha: float = 0.2,
+        beta: float = 0.8,
+        tau: float = 17,
+        min_wait_time_hours: float = 1,
+    ) -> None:
         require_positive_finite("tau", tau)
         require_positive_finite("min_wait_time_hours", min_wait_time_hours)
         self.name = name
@@ -137,34 +149,36 @@ class GeoSim:
 
     def generate(
         self,
-        start_date,
-        end_date,
-        spatial_tessellation,
-        social_graph="random",
-        n_agents=500,
-        dt_update_mobSim=24 * 7,
-        indipendency_window=0.5,
-        random_state=None,
-    ):
+        start_date: datetime.datetime,
+        end_date: datetime.datetime,
+        spatial_tessellation: Locations,
+        social_graph: str | list[tuple[Hashable, Hashable]] = "random",
+        n_agents: int = 500,
+        dt_update_mobSim: float = 24 * 7,
+        indipendency_window: float = 0.5,
+        random_state: int | None = None,
+    ) -> TrajDataFrame:
         """Simulate a socially connected population from ``start_date`` to ``end_date``.
+
+        1. Take the coordinates of the locations.
+        2. Build the friendship graph (`fastmob.models._social`).
+        3. Simulate all agents in Rust (``fastmob-core/src/models/geosim.rs``).
+        4. Name the agents after the users of the edge list and sort by user and time.
 
         Parameters
         ----------
         start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
+            Start time of the simulation. A naive one is read as UTC.
         end_date : pandas.Timestamp or datetime
-            End time of the simulation.
-        spatial_tessellation : DataFrame or GeoDataFrame
-            Division of the territory into locations. Must include either a
-            ``geometry`` column or explicit ``lat`` / ``lng`` columns. Must contain
-            at least 2 tiles.
+            End time of the simulation. A naive one is read as UTC.
+        spatial_tessellation : Locations
+            Global catalogue of at least 2 locations.
         social_graph : ``"random"`` or list of (uid, uid) tuples, optional
             Social network for the simulated agents.
 
-            - ``"random"`` — a random geometric graph on ``n_agents`` nodes is
-              generated automatically.
-            - A list of ``(uid_a, uid_b)`` edge tuples — the number of agents is
-              inferred from the unique node set; ``n_agents`` is ignored.
+            - ``"random"``: a random geometric graph on ``n_agents`` agents.
+            - A list of ``(uid_a, uid_b)`` edge tuples: there is one agent per distinct uid and
+              ``n_agents`` is ignored (but must still be positive).
 
             The default is ``"random"``.
         n_agents : int, optional
@@ -177,70 +191,61 @@ class GeoSim:
             other agents' social choices. The default is ``0.5``.
         random_state : int or None, optional
             Random seed for reproducibility. The default is ``None``.
+
         Returns
         -------
-        DataFrame
+        TrajDataFrame
             Synthetic trajectories with columns ``uid``, ``datetime``, ``lat``,
-            and ``lng``.
+            and ``lng``, in the backend of the locations.
 
         Raises
         ------
         ValueError
-            If ``n_agents <= 0``, ``start_date > end_date``,
-            ``social_graph`` is an empty list, or ``social_graph`` is a string other
-            than ``"random"``.
+            If ``n_agents <= 0``, ``start_date > end_date``, there are fewer than 2 locations,
+            ``social_graph`` is an empty list, or it is a string other than ``"random"``.
         TypeError
-            If ``social_graph`` is neither a string nor a list.
+            If ``spatial_tessellation`` is not a ``Locations`` catalogue, or ``social_graph`` is neither a
+            string nor a list.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import GeoSim
+        >>> places = pd.DataFrame(
+        ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1], "relevance": [5, 3, 2]}
+        ... )
+        >>> locations = Locations.from_tessellation(places)
+
+        >>> trajectory = GeoSim().generate(
+        ...     pd.Timestamp("2020-01-01"), pd.Timestamp("2020-01-08"), locations, n_agents=4, random_state=0
+        ... )
+        >>> trajectory["uid"].nunique()
+        4
         """
         if n_agents <= 0:
             raise ValueError("Argument 'n_agents' must be > 0.")
         if start_date > end_date:
             raise ValueError("Argument 'start_date' must be prior to 'end_date'.")
 
-        if not isinstance(spatial_tessellation, Locations):
-            raise TypeError(
-                "Spatial generation models require Locations(scope='global'); use Locations.from_tessellation(...) for legacy inputs"
-            )
-        prepared = spatial_tessellation.model_input()
-        tessellation = prepared.frame
-        if len(tessellation) < 2:
+        prepared = require_model_locations(spatial_tessellation)
+        if len(prepared.frame) < 2:
             raise ValueError("Argument `spatial_tessellation` must contain at least 2 tiles.")
         lats = prepared.latitudes
         lngs = prepared.longitudes
 
-        start_ts = int(start_date.timestamp())
-        end_ts = int(end_date.timestamp())
+        start_ts = epoch_seconds(start_date)
+        end_ts = epoch_seconds(end_date)
         indipendency_window_s = int(indipendency_window * 3600)
         dt_update_s = int(dt_update_mobSim * 3600)
         seed = int(random_state) if random_state is not None else None
 
-        map_ids = False
-        dict_gid_to_uid: dict = {}
-
-        if isinstance(social_graph, str):
-            if social_graph != "random":
-                raise ValueError("When `social_graph` is a str it must be 'random'.")
-            rng_seed = seed if seed is not None else secrets.randbits(31)
-            neighbor_starts, neighbors = _core.model_social_graph_random_geometric_arrow(n_agents, 0.5, rng_seed)
-        elif isinstance(social_graph, list):
-            if len(social_graph) == 0:
-                raise ValueError("Argument `social_graph` cannot be an empty list.")
-            user_ids = sorted({uid for edge in social_graph for uid in edge})
-            dict_uid_to_gid = {uid: gid for gid, uid in enumerate(user_ids)}
-            dict_gid_to_uid = {gid: uid for uid, gid in dict_uid_to_gid.items()}
-            n_agents = len(user_ids)
-            map_ids = True
-            srcs = pa.array([dict_uid_to_gid[a] for a, _ in social_graph], type=pa.int64())
-            dsts = pa.array([dict_uid_to_gid[b] for _, b in social_graph], type=pa.int64())
-            neighbor_starts, neighbors = _core.model_social_graph_edges_to_csr_arrow(srcs, dsts, n_agents)
-        else:
-            raise TypeError("Argument `social_graph` should be a string or a list.")
-
+        graph = _build_social_graph(social_graph, n_agents, seed)
         agent_ids, lats_out, lngs_out, timestamps = _core.model_geosim_simulate_agents_arrow(
             lats,
             lngs,
-            neighbor_starts,
-            neighbors,
+            graph.neighbor_starts,
+            graph.neighbors,
             float(self.rho),
             float(self.gamma),
             float(self.alpha),
@@ -251,26 +256,9 @@ class GeoSim:
             end_ts,
             indipendency_window_s,
             dt_update_s,
-            n_agents,
+            graph.n_agents,
             seed,
         )
-
-        agent_values = agent_ids.to_pylist()
-        if map_ids:
-            uid_out = [dict_gid_to_uid[int(g) - 1] for g in agent_values]
-        else:
-            uid_out = agent_values
-        return TrajDataFrame(
-            nw.from_dict(
-                {
-                    "uid": uid_out,
-                    "lat": pa.array(lats_out),
-                    "lng": pa.array(lngs_out),
-                    "datetime": pc.cast(pa.array(timestamps), pa.timestamp("s")),
-                },
-                backend=tessellation.implementation,
-            )
-            .sort(["uid", "datetime"])
-            .select(["uid", "datetime", "lat", "lng"])
-            .to_native()
+        return _trajectory_frame(
+            graph.agent_uids(agent_ids), lats_out, lngs_out, timestamps, prepared.frame.implementation
         )

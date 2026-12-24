@@ -1,74 +1,86 @@
-"""Location-based privacy risk measures."""
+"""Privacy risk when the attacker knows visits: places, their order or their time."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 from ._engine import assess_risk
 
+if TYPE_CHECKING:
+    from collections.abc import Hashable
+
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.base import BaseDataFrame
+    from fastmob.core.locations_dataframe import Locations
+
 
 def location_risk(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     knowledge_length: int,
     *,
-    targets: Any = None,
+    targets: list[Hashable] | IntoDataFrame | None = None,
     force_instances: bool = False,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
     h3_resolution: int = 12,
-    locations: Any = None,
+    locations: Locations | None = None,
     location_id_col: str = "location_id",
-) -> Any:
+) -> IntoDataFrame:
     """Assess re-identification risk from visited locations.
 
-    The attacker knows ``knowledge_length`` places a person visited, without knowing how often or when,
-    and looks for the users who visited all of them. The candidate knowledge sets are enumerated over
-    visit records: a place visited three times is three records, so it appears as three instances.
-    Use ``unique_location_risk`` to enumerate distinct places instead.
+    The attacker knows ``knowledge_length`` visits of a person as places only, and looks for the users who visited
+    all of them. The visits are picked from the visit records, so a place visited three times can be known up to
+    three times, and a user then has to have visited it that often. Use `fastmob.privacy.unique_location_risk` to
+    know distinct places instead.
+
+    The risk is relative to the other users in ``traj``: with few users almost any knowledge identifies a person.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory table (any eager dataframe) with latitude and longitude columns.
-        A user column is required: the risk is computed for each user against all the others.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend, with latitude and longitude columns. Without a user column the
+        whole table is one user, reported as ``uid`` 1 with risk 1.
     knowledge_length : int
-        How many places of a person's history the attacker knows (at least 1).
-    targets : array-like, optional
-        Users to assess; ``None`` assesses every user.
+        How many visits the attacker knows. At least 1; users with fewer are assessed with all.
+    targets : list or dataframe, optional
+        Users to assess, as a list of ids or a dataframe with the user column; None assesses every user. Every user
+        of ``traj`` can still be confused with them.
     force_instances : bool, optional
-        If ``False`` (default) return one row per user with ``risk``, the highest probability over all
-        possible attacker knowledge sets of this size. If ``True`` return one row per knowledge
-        instance with its probability ``prob``.
+        Return every knowledge instance instead of one risk per user. Default False.
     lat_col : str, optional
-        Column names; auto-detected when ``None``.
+        Latitude column; auto-detected when None.
     lng_col : str, optional
-        Column names; auto-detected when ``None``.
+        Longitude column; auto-detected when None.
     uid_col : str, optional
-        Column names; auto-detected when ``None``.
+        User column; auto-detected when None.
     h3_resolution : int, optional
-        H3 resolution (0 to 15) used to turn coordinates into places. Coarser cells (lower values)
-        make people harder to tell apart. Default 12 (about 10 m). Ignored when ``locations`` is given.
-    locations : optional
-        A global ``Locations`` catalogue and the column of ``traj`` holding its location ids, to use
-        your own places instead of H3 cells.
-    location_id_col : optional
-        A global ``Locations`` catalogue and the column of ``traj`` holding its location ids, to use
-        your own places instead of H3 cells.
+        H3 resolution, 0 to 15, that turns coordinates into places. Coarser cells (lower values) make people harder
+        to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
+    locations : Locations, optional
+        A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
+        ``location_id_col``. Not supported with ``force_instances``.
+    location_id_col : str, optional
+        Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 
     Returns
     -------
     DataFrame
-        With ``force_instances=False``: columns ``uid`` and ``risk`` (a probability between 0 and 1;
-        1 means some knowledge set of this size matches only that user). With ``force_instances=True``:
-        one row per knowledge instance with ``uid``, ``instance``, the known element(s) and ``prob``. Known
-        places are given as ``lat`` and ``lng`` of the H3 cell centre.
-        The result is in the input's dataframe type.
+        By default one row per user, sorted by user, with the user column (``uid`` if there is none) and ``risk``: 1
+        divided by the fewest users compatible with anything the attacker can know about them.
+        With ``force_instances=True``, one row per element of every knowledge instance: the latitude and longitude
+        columns (centre of the place's H3 cell), the user column, ``instance``, ``instance_elem`` and ``prob``.
+        Users without a row that has coordinates are left out. The dataframe type is the input's.
 
-    Notes
-    -----
-    The risk is relative to the other users in ``traj``: with few users almost any knowledge identifies
-    a person. Risk is 1 divided by the number of users whose history is compatible with the knowledge.
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> traj = pd.DataFrame({"uid": ["a", "a", "a", "b", "b"],
+    ...                      "lat": [0.0, 0.0, 1.0, 0.0, 1.0], "lng": [0.0] * 5})
+    >>> from fastmob.privacy import location_risk
+    >>> location_risk(traj, 2)["risk"].tolist()  # only "a" went twice to the same place
+    [1.0, 0.5]
     """
     return assess_risk(
         traj,
@@ -86,65 +98,73 @@ def location_risk(
 
 
 def location_sequence_risk(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     knowledge_length: int,
     *,
-    targets: Any = None,
+    targets: list[Hashable] | IntoDataFrame | None = None,
     force_instances: bool = False,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
     h3_resolution: int = 12,
-    locations: Any = None,
+    locations: Locations | None = None,
     location_id_col: str = "location_id",
-) -> Any:
+) -> IntoDataFrame:
     """Assess re-identification risk from ordered location sequences.
 
-    The attacker knows ``knowledge_length`` consecutive places in the order the person visited them.
+    The attacker knows ``knowledge_length`` places a person visited and the order of the visits. A user matches when
+    they visited those places in that order, with any number of other visits in between.
+
+    The risk is relative to the other users in ``traj``: with few users almost any knowledge identifies a person.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory table (any eager dataframe) with latitude and longitude columns, and a datetime column.
-        A user column is required: the risk is computed for each user against all the others.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend, with latitude and longitude and datetime columns. Without a user
+        column the whole table is one user, reported as ``uid`` 1 with risk 1.
     knowledge_length : int
-        How many consecutive places of a person's history the attacker knows (at least 1).
-    targets : array-like, optional
-        Users to assess; ``None`` assesses every user.
+        How many visits the attacker knows. At least 1; users with fewer are assessed with all.
+    targets : list or dataframe, optional
+        Users to assess, as a list of ids or a dataframe with the user column; None assesses every user. Every user
+        of ``traj`` can still be confused with them.
     force_instances : bool, optional
-        If ``False`` (default) return one row per user with ``risk``, the highest probability over all
-        possible attacker knowledge sets of this size. If ``True`` return one row per knowledge
-        instance with its probability ``prob``.
+        Return every knowledge instance instead of one risk per user. Default False.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
     lat_col : str, optional
-        Column names; auto-detected when ``None``.
+        Latitude column; auto-detected when None.
     lng_col : str, optional
-        Column names; auto-detected when ``None``.
+        Longitude column; auto-detected when None.
     uid_col : str, optional
-        Column names; auto-detected when ``None``.
+        User column; auto-detected when None.
     h3_resolution : int, optional
-        H3 resolution (0 to 15) used to turn coordinates into places. Coarser cells (lower values)
-        make people harder to tell apart. Default 12 (about 10 m). Ignored when ``locations`` is given.
-    locations : optional
-        A global ``Locations`` catalogue and the column of ``traj`` holding its location ids, to use
-        your own places instead of H3 cells.
-    location_id_col : optional
-        A global ``Locations`` catalogue and the column of ``traj`` holding its location ids, to use
-        your own places instead of H3 cells.
+        H3 resolution, 0 to 15, that turns coordinates into places. Coarser cells (lower values) make people harder
+        to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
+    locations : Locations, optional
+        A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
+        ``location_id_col``. Not supported with ``force_instances``.
+    location_id_col : str, optional
+        Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 
     Returns
     -------
     DataFrame
-        With ``force_instances=False``: columns ``uid`` and ``risk`` (a probability between 0 and 1;
-        1 means some knowledge set of this size matches only that user). With ``force_instances=True``:
-        one row per knowledge instance with ``uid``, ``instance``, the known element(s) and ``prob``. Known
-        places are given as ``lat`` and ``lng`` of the H3 cell centre.
-        The result is in the input's dataframe type.
+        By default one row per user, sorted by user, with the user column (``uid`` if there is none) and ``risk``: 1
+        divided by the fewest users compatible with anything the attacker can know about them.
+        With ``force_instances=True``, one row per element of every knowledge instance: the latitude and longitude
+        columns (centre of the place's H3 cell), the datetime column, the user column, ``instance``,
+        ``instance_elem`` and ``prob``.
+        Users without a row that has coordinates are left out. The dataframe type is the input's.
 
-    Notes
-    -----
-    The risk is relative to the other users in ``traj``: with few users almost any knowledge identifies
-    a person. Risk is 1 divided by the number of users whose history is compatible with the knowledge.
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.privacy import location_sequence_risk
+    >>> traj = pd.DataFrame({"uid": ["a", "a", "b", "b"], "lat": [0.0, 1.0, 1.0, 0.0], "lng": [0.0] * 4,
+    ...                      "datetime": pd.date_range("2020-01-01", periods=4, freq="h")})
+    >>> location_sequence_risk(traj, 2)["risk"].tolist()  # same places, opposite order
+    [1.0, 1.0]
     """
     return assess_risk(
         traj,
@@ -164,68 +184,79 @@ def location_sequence_risk(
 
 
 def location_time_risk(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     knowledge_length: int,
     *,
     time_precision: str = "Hour",
-    targets: Any = None,
+    targets: list[Hashable] | IntoDataFrame | None = None,
     force_instances: bool = False,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
     h3_resolution: int = 12,
-    locations: Any = None,
+    locations: Locations | None = None,
     location_id_col: str = "location_id",
-) -> Any:
+) -> IntoDataFrame:
     """Assess re-identification risk from locations and the time of the visit.
 
-    The attacker knows ``knowledge_length`` (place, time) pairs, with time given at ``time_precision``.
+    The attacker knows ``knowledge_length`` visits of a person as (place, time) pairs, the time given at
+    ``time_precision``. A user matches when they have all of those pairs.
+
+    The risk is relative to the other users in ``traj``: with few users almost any knowledge identifies a person.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory table (any eager dataframe) with latitude and longitude columns, and a datetime column.
-        A user column is required: the risk is computed for each user against all the others.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend, with latitude and longitude and datetime columns. Without a user
+        column the whole table is one user, reported as ``uid`` 1 with risk 1.
     knowledge_length : int
-        How many (place, time) pairs of a person's history the attacker knows (at least 1).
+        How many visits the attacker knows. At least 1; users with fewer are assessed with all.
     time_precision : str, optional
-        Time resolution of the known visits, for example ``"Hour"`` or ``"Day"``. Default ``"Hour"``.
-    targets : array-like, optional
-        Users to assess; ``None`` assesses every user.
+        How precisely the attacker knows the time of a visit: ``"Year"``, ``"Month"``, ``"Day"``, ``"Hour"``
+        (default), ``"Minute"`` or ``"Second"``.
+    targets : list or dataframe, optional
+        Users to assess, as a list of ids or a dataframe with the user column; None assesses every user. Every user
+        of ``traj`` can still be confused with them.
     force_instances : bool, optional
-        If ``False`` (default) return one row per user with ``risk``, the highest probability over all
-        possible attacker knowledge sets of this size. If ``True`` return one row per knowledge
-        instance with its probability ``prob``.
+        Return every knowledge instance instead of one risk per user. Default False.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
     lat_col : str, optional
-        Column names; auto-detected when ``None``.
+        Latitude column; auto-detected when None.
     lng_col : str, optional
-        Column names; auto-detected when ``None``.
+        Longitude column; auto-detected when None.
     uid_col : str, optional
-        Column names; auto-detected when ``None``.
+        User column; auto-detected when None.
     h3_resolution : int, optional
-        H3 resolution (0 to 15) used to turn coordinates into places. Coarser cells (lower values)
-        make people harder to tell apart. Default 12 (about 10 m). Ignored when ``locations`` is given.
-    locations : optional
-        A global ``Locations`` catalogue and the column of ``traj`` holding its location ids, to use
-        your own places instead of H3 cells.
-    location_id_col : optional
-        A global ``Locations`` catalogue and the column of ``traj`` holding its location ids, to use
-        your own places instead of H3 cells.
+        H3 resolution, 0 to 15, that turns coordinates into places. Coarser cells (lower values) make people harder
+        to tell apart. Default 12 (cell edges about 10 m). Not used when ``locations`` is given.
+    locations : Locations, optional
+        A global catalogue of your own places, used instead of H3 cells. ``traj`` must hold their ids in
+        ``location_id_col``. Not supported with ``force_instances``.
+    location_id_col : str, optional
+        Column of ``traj`` with the ids of ``locations``. Default ``"location_id"``.
 
     Returns
     -------
     DataFrame
-        With ``force_instances=False``: columns ``uid`` and ``risk`` (a probability between 0 and 1;
-        1 means some knowledge set of this size matches only that user). With ``force_instances=True``:
-        one row per knowledge instance with ``uid``, ``instance``, the known element(s) and ``prob``. Known
-        places are given as ``lat`` and ``lng`` of the H3 cell centre.
-        The result is in the input's dataframe type.
+        By default one row per user, sorted by user, with the user column (``uid`` if there is none) and ``risk``: 1
+        divided by the fewest users compatible with anything the attacker can know about them.
+        With ``force_instances=True``, one row per element of every knowledge instance: the latitude and longitude
+        columns (centre of the place's H3 cell), the datetime column, the user column, ``instance``,
+        ``instance_elem`` and ``prob``.
+        Users without a row that has coordinates are left out. The dataframe type is the input's.
 
-    Notes
-    -----
-    The risk is relative to the other users in ``traj``: with few users almost any knowledge identifies
-    a person. Risk is 1 divided by the number of users whose history is compatible with the knowledge.
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.privacy import location_time_risk
+    >>> traj = pd.DataFrame({"uid": ["a", "b"], "lat": [0.0, 0.0], "lng": [0.0, 0.0],
+    ...                      "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00"])})
+    >>> location_time_risk(traj, 1)["risk"].tolist()
+    [1.0, 1.0]
+    >>> location_time_risk(traj, 1, time_precision="Day")["risk"].tolist()
+    [0.5, 0.5]
     """
     return assess_risk(
         traj,
@@ -245,4 +276,8 @@ def location_time_risk(
     )
 
 
-__all__ = ["location_risk", "location_sequence_risk", "location_time_risk"]
+__all__ = [
+    "location_risk",
+    "location_sequence_risk",
+    "location_time_risk",
+]

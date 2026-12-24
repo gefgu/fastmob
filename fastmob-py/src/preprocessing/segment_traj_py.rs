@@ -1,3 +1,4 @@
+use arrow_array::Array;
 use std::str::FromStr;
 
 use fastmob_core::preprocessing::segment::{
@@ -9,10 +10,13 @@ use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::adapters::trajectory::{
-    run_indexed_timed_coordinate_arrow_raw_ms, run_presorted_timed_coordinate_arrow_raw_ms,
+    run_indexed_timed_coordinate_arrow_ms, run_presorted_timed_coordinate_arrow_ms,
 };
-use crate::utils::{arrow_i64_values, as_i64_array, u32_results_into_arrow};
+use crate::utils::{
+    arrow_values, as_i64_array, ranges_from_cumulative_ends, u32_results_into_arrow,
+};
 
+/// Settings of trajectory segmentation; each `method` reads only some of them.
 #[pyclass(name = "SegmentConfig", from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PySegmentConfig(pub CoreSegmentConfig);
@@ -20,7 +24,6 @@ pub struct PySegmentConfig(pub CoreSegmentConfig);
 #[pymethods]
 impl PySegmentConfig {
     #[new]
-    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (
         method="value_change",
         min_angle_deg=45.0,
@@ -145,33 +148,29 @@ impl PySegmentConfig {
     }
 }
 
-fn arrow_u32_output(py: Python<'_>, values: Vec<u32>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, u32_results_into_arrow(values))?.into_any())
-}
-
-/// Contiguous counterpart of [`segment_trajectory_indexed`]: every user's rows are one slice, and
-/// `ends` holds the cumulative end of each user's slice.
+/// Segment id of every row, when rows are grouped by user; `ends` are each user's cumulative
+/// end.
 ///
-/// There is no per-row validity test here -- rows are read as they are -- so the caller must only use
-/// this on data the indexed path would not have filtered (no nulls, non-finite coordinates or null
-/// timestamps; see `coordinates_all_finite` and `timestamps_ms_all_valid`). The adapter rejects null
-/// Arrow values outright, but it cannot see NaN/infinite coordinates or the null-timestamp sentinel.
+/// Rows are read as they are, with no per-row validity test, so the caller must only use this
+/// on data the indexed path would not have filtered: no nulls, non-finite coordinates (see
+/// `coordinates_all_finite`) or null timestamps. Arrow nulls
+/// are rejected here, but NaN coordinates and the null-timestamp sentinel are not seen.
 #[pyfunction]
 #[pyo3(signature = (latitudes, longitudes, timestamps_ms, ends, config, bucket_ids=None))]
-pub fn segment_trajectory_presorted<'py>(
-    py: Python<'py>,
+pub fn segment_trajectory_presorted(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
     config: PySegmentConfig,
     bucket_ids: Option<ArrowPyArray>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<ArrowPyArray> {
     let bucket_ids = bucket_ids
         .map(|ids| as_i64_array(ids, "bucket_ids"))
         .transpose()?;
-    let bucket_slice = bucket_ids.as_ref().map(arrow_i64_values);
-    let segment_ids = run_presorted_timed_coordinate_arrow_raw_ms(
+    let bucket_slice = bucket_ids.as_ref().map(arrow_values);
+    let segment_ids = run_presorted_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -185,15 +184,7 @@ pub fn segment_trajectory_presorted<'py>(
             if bucket_slice.is_some_and(|ids| ids.len() != n) {
                 return Err("bucket_ids must have one value per row".to_string());
             }
-            let mut start = 0usize;
-            let ranges: Vec<(usize, usize)> = ends
-                .iter()
-                .map(|&end| {
-                    let range = (start, end);
-                    start = end;
-                    range
-                })
-                .collect();
+            let ranges = ranges_from_cumulative_ends(ends);
             Ok(segment_trajectory_impl(
                 view.latitudes,
                 view.longitudes,
@@ -205,27 +196,32 @@ pub fn segment_trajectory_presorted<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    arrow_u32_output(py, segment_ids)
+    Ok(u32_results_into_arrow(segment_ids))
 }
 
+/// [`segment_trajectory_presorted`] for rows reached through `sorted_indices`.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (latitudes, longitudes, timestamps_ms, sorted_indices, ends, config, bucket_ids=None))]
-pub fn segment_trajectory_indexed<'py>(
-    py: Python<'py>,
+pub fn segment_trajectory_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    sorted_indices: ArrowPyArray,
+    ends: ArrowPyArray,
     config: PySegmentConfig,
     bucket_ids: Option<ArrowPyArray>,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<ArrowPyArray> {
     let bucket_ids = bucket_ids
         .map(|ids| as_i64_array(ids, "bucket_ids"))
         .transpose()?;
-    let bucket_slice = bucket_ids.as_ref().map(arrow_i64_values);
-    let segment_ids = run_indexed_timed_coordinate_arrow_raw_ms(
+    let bucket_slice = bucket_ids.as_ref().map(arrow_values);
+    if bucket_slice.is_some_and(|ids| ids.len() != latitudes.as_ref().len()) {
+        return Err(PyValueError::new_err(
+            "bucket_ids must have one value per row",
+        ));
+    }
+    let segment_ids = run_indexed_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -245,5 +241,5 @@ pub fn segment_trajectory_indexed<'py>(
             )
         },
     )?;
-    arrow_u32_output(py, segment_ids)
+    Ok(u32_results_into_arrow(segment_ids))
 }

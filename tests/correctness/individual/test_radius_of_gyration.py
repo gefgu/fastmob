@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
+from fastmob._core import radius_of_gyration_grouped, radius_of_gyration_try_presorted
 
 # Expected RoG for the synthetic 3-user fixture (user_a/b/c, 5 pts each).
 EXPECTED_ROG: dict[str, float] = {
@@ -39,6 +41,19 @@ _SKMOB_TEST_DTS = [
     "2013-01-05 05:29:12",
     "2013-01-15 00:29:12",
 ]
+
+
+def _radius_of_gyration_in_place(latitudes, longitudes, ends):
+    """The kernel over rows already grouped by user."""
+    return radius_of_gyration_try_presorted(latitudes, longitudes, ends)
+
+
+def _grouped(latitudes, longitudes, codes, num_groups):
+    """The kernel over rows in any order, each labelled with its user's code."""
+    codes = None if codes is None else pa.array(codes, pa.uint32())
+    return radius_of_gyration_grouped(
+        pa.array(latitudes, pa.float64()), pa.array(longitudes, pa.float64()), codes, num_groups
+    )
 
 
 def _haversine_km_py(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -385,11 +400,11 @@ def test_build_indexed_user_ranges_sorts_stable_row_indices():
     """Indexed grouping keeps original row order within each sorted uid group."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     import narwhals as nw
-    from fastmob.measures._common import _build_indexed_user_ranges
+    from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
     df = nw.from_native(pd.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}), eager_only=True)
 
-    uid_values, indices, ranges = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ranges = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
     assert uid_values.to_pylist() == ["b", "a", "c"]
     assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -400,11 +415,11 @@ def test_build_indexed_user_ranges_handles_empty_dataframe():
     """Indexed grouping handles empty inputs without touching backend sort."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     import narwhals as nw
-    from fastmob.measures._common import _build_indexed_user_ranges
+    from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
     df = nw.from_native(pd.DataFrame({"uid": []}), eager_only=True)
 
-    uid_values, indices, ends = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
     assert uid_values.to_pylist() == []
     assert indices.to_pylist() == []
     assert ends.to_pylist() == []
@@ -449,11 +464,11 @@ def test_build_indexed_user_ranges_uses_arrow_for_polars_strings():
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pl = pytest.importorskip("polars", reason="Polars not installed")
     import narwhals as nw
-    from fastmob.measures._common import _build_indexed_user_ranges
+    from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
     df = nw.from_native(pl.DataFrame({"uid": ["b", "a", "b", "c", "a", "c"]}), eager_only=True)
 
-    uid_values, indices, ranges = _build_indexed_user_ranges(df, "uid")
+    uid_values, indices, ranges = _build_indexed_user_ranges(len(df), _uid_arrow(df, "uid"))
 
     assert uid_values.to_pylist() == ["b", "a", "c"]
     assert indices.to_pylist() == [0, 2, 1, 4, 3, 5]
@@ -463,13 +478,12 @@ def test_build_indexed_user_ranges_uses_arrow_for_polars_strings():
 def test_radius_of_gyration_presorted_numpy_matches_batch_helper():
     """Zero-copy presorted helper computes each contiguous group."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_presorted
 
     lats = _SKMOB_TEST_LATS_LNGS[:, 0].astype(np.float64)
     lngs = _SKMOB_TEST_LATS_LNGS[:, 1].astype(np.float64)
     ends = np.array([5, 8, 9], dtype=np.uintp)
 
-    result, validity = radius_of_gyration_presorted(lats, lngs, ends)
+    result, validity = _radius_of_gyration_in_place(lats, lngs, ends)
     expected = [
         _expected_rog(_SKMOB_TEST_LATS_LNGS[0:5]),
         _expected_rog(_SKMOB_TEST_LATS_LNGS[5:8]),
@@ -483,189 +497,92 @@ def test_radius_of_gyration_presorted_numpy_matches_batch_helper():
 def test_radius_of_gyration_presorted_arrow_matches_numpy_helper():
     """Arrow helper must match the numpy helper."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    pa = pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import radius_of_gyration_presorted
 
     lats_np = _SKMOB_TEST_LATS_LNGS[:, 0].astype(np.float64)
     lngs_np = _SKMOB_TEST_LATS_LNGS[:, 1].astype(np.float64)
     ends = np.array([5, 8, 9], dtype=np.uintp)
 
-    result_arrow, validity_arrow = radius_of_gyration_presorted(
+    result_arrow, validity_arrow = _radius_of_gyration_in_place(
         pa.array(lats_np, type=pa.float64()),
         pa.array(lngs_np, type=pa.float64()),
         ends,
     )
-    result_numpy, validity_numpy = radius_of_gyration_presorted(lats_np, lngs_np, ends)
+    result_numpy, validity_numpy = _radius_of_gyration_in_place(lats_np, lngs_np, ends)
 
     assert validity_arrow.tolist() == validity_numpy.tolist() == [True, True, True]
     np.testing.assert_allclose(result_arrow, result_numpy, rtol=0.0, atol=1e-12)
 
 
-def test_radius_of_gyration_indexed_matches_presorted_for_numpy_backend():
-    """Indexed helper must match contiguous helper when indexes encode the groups."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_indexed, radius_of_gyration_presorted
+def test_radius_of_gyration_grouped_matches_presorted_for_interleaved_rows():
+    lats = [10.0, 0.0, 11.0, 20.0, 1.0, 21.0]
+    lngs = [30.0, 0.0, 31.0, 40.0, 1.0, 41.0]
 
-    lats = np.array([10.0, 0.0, 11.0, 20.0, 1.0, 21.0], dtype=np.float64)
-    lngs = np.array([30.0, 0.0, 31.0, 40.0, 1.0, 41.0], dtype=np.float64)
-    indices = np.array([1, 4, 0, 2, 3, 5], dtype=np.uintp)
-    ends = np.array([2, 4, 6], dtype=np.uintp)
-
-    result, validity = radius_of_gyration_indexed(lats, lngs, indices, ends)
+    result, validity = _grouped(lats, lngs, [1, 0, 1, 2, 0, 2], 3)
     expected_lats = np.array([0.0, 1.0, 10.0, 11.0, 20.0, 21.0], dtype=np.float64)
     expected_lngs = np.array([0.0, 1.0, 30.0, 31.0, 40.0, 41.0], dtype=np.float64)
-    expected, expected_validity = radius_of_gyration_presorted(expected_lats, expected_lngs, ends)
+    ends = np.array([2, 4, 6], dtype=np.uintp)
+    expected, expected_validity = _radius_of_gyration_in_place(expected_lats, expected_lngs, ends)
 
     assert validity.tolist() == expected_validity.tolist() == [True, True, True]
-    np.testing.assert_allclose(result, expected, rtol=0.0, atol=1e-12)
-
-
-def test_radius_of_gyration_indexed_matches_numpy_backend_for_arrow_backend():
-    """Arrow indexed helper must match the NumPy indexed helper."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    pa = pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import radius_of_gyration_indexed
-
-    lats = np.array([10.0, 0.0, 11.0, 20.0, 1.0, 21.0], dtype=np.float64)
-    lngs = np.array([30.0, 0.0, 31.0, 40.0, 1.0, 41.0], dtype=np.float64)
-    indices = np.array([1, 4, 0, 2, 3, 5], dtype=np.uintp)
-    ends = np.array([2, 4, 6], dtype=np.uintp)
-
-    result_arrow, validity_arrow = radius_of_gyration_indexed(
-        pa.array(lats, type=pa.float64()),
-        pa.array(lngs, type=pa.float64()),
-        indices,
-        ends,
-    )
-    result_numpy, validity_numpy = radius_of_gyration_indexed(lats, lngs, indices, ends)
-
-    assert validity_arrow.tolist() == validity_numpy.tolist() == [True, True, True]
-    np.testing.assert_allclose(np.asarray(result_arrow), result_numpy, rtol=0.0, atol=1e-12)
-
-
-def test_radius_of_gyration_presorted_numpy_non_contiguous_raises():
-    """Non-contiguous numpy arrays must raise before copying."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_presorted
-
-    arr = np.array([0.0, 1.0, 2.0, 3.0], dtype=np.float64)
-    non_contig = arr[::2]
-
-    with pytest.raises((ValueError, BufferError, TypeError)):
-        radius_of_gyration_presorted(
-            non_contig,
-            non_contig,
-            np.array([len(non_contig)], dtype=np.uintp),
-        )
+    np.testing.assert_allclose(np.asarray(result), np.asarray(expected), rtol=0.0, atol=1e-12)
 
 
 def test_radius_of_gyration_presorted_numpy_mismatched_lengths_raise():
     """Latitude/longitude arrays must have matching lengths."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_presorted
 
     lats = np.array([0.0, 1.0], dtype=np.float64)
     lngs = np.array([0.0], dtype=np.float64)
 
     with pytest.raises(ValueError, match="same length"):
-        radius_of_gyration_presorted(lats, lngs, np.array([1], dtype=np.uintp))
+        _radius_of_gyration_in_place(lats, lngs, np.array([1], dtype=np.uintp))
 
 
-def test_radius_of_gyration_indexed_mismatched_lengths_raise():
-    """Indexed helper validates latitude/longitude lengths."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_indexed
-
-    lats = np.array([0.0, 1.0], dtype=np.float64)
-    lngs = np.array([0.0], dtype=np.float64)
-
+@pytest.mark.parametrize(("lngs", "codes"), [([0.0], [0, 0]), ([0.0, 1.0], [0])])
+def test_radius_of_gyration_grouped_mismatched_lengths_raise(lngs, codes):
     with pytest.raises(ValueError, match="same length"):
-        radius_of_gyration_indexed(
-            lats,
-            lngs,
-            np.array([0], dtype=np.uintp),
-            np.array([1], dtype=np.uintp),
-        )
+        _grouped([0.0, 1.0], lngs, codes, 1)
 
 
-def test_radius_of_gyration_indexed_range_bounds_raise():
-    """Indexed helper validates that ranges address the index array."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_indexed
-
+def test_radius_of_gyration_presorted_range_bounds_raise():
     arr = np.array([0.0, 1.0], dtype=np.float64)
 
-    with pytest.raises(ValueError, match="index array bounds"):
-        radius_of_gyration_indexed(
-            arr,
-            arr,
-            np.array([0], dtype=np.uintp),
-            np.array([2], dtype=np.uintp),
-        )
+    with pytest.raises(ValueError, match="array bounds"):
+        _radius_of_gyration_in_place(arr, arr, np.array([3], dtype=np.uintp))
 
 
-def test_radius_of_gyration_indexed_non_monotonic_ends_raise():
-    """Indexed helper validates that end boundaries are monotonic."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_indexed
-
+def test_radius_of_gyration_presorted_non_monotonic_ends_raise():
     arr = np.array([0.0, 1.0], dtype=np.float64)
 
     with pytest.raises(ValueError, match="monotonically"):
-        radius_of_gyration_indexed(
-            arr,
-            arr,
-            np.array([0, 1], dtype=np.uintp),
-            np.array([2, 1], dtype=np.uintp),
-        )
+        _radius_of_gyration_in_place(arr, arr, np.array([2, 1], dtype=np.uintp))
 
 
-def test_radius_of_gyration_indexed_index_bounds_raise():
-    """Indexed helper validates that each index addresses coordinates."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    from fastmob._core import radius_of_gyration_indexed
-
-    arr = np.array([0.0, 1.0], dtype=np.float64)
-
-    with pytest.raises(ValueError, match="coordinate array bounds"):
-        radius_of_gyration_indexed(
-            arr,
-            arr,
-            np.array([0, 2], dtype=np.uintp),
-            np.array([2], dtype=np.uintp),
-        )
+def test_radius_of_gyration_grouped_code_bounds_raise():
+    with pytest.raises(ValueError, match="less than num_groups"):
+        _grouped([0.0, 1.0], [0.0, 1.0], [0, 1], 1)
 
 
-def test_radius_of_gyration_indexed_filters_arrow_nulls():
-    """Arrow indexed helper skips null coordinates and reports group validity."""
-    pytest.importorskip("fastmob._core", reason="Run maturin develop first")
-    pa = pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import radius_of_gyration_indexed
+def test_radius_of_gyration_grouped_filters_arrow_nulls():
+    """Null coordinates are skipped, and each group reports whether it had any point."""
+    values, validity = _grouped([0.0, None, None], [0.0, 1.0, 2.0], [0, 0, 1], 2)
 
-    lats = pa.array([0.0, None], type=pa.float64())
-    lngs = pa.array([0.0, 1.0], type=pa.float64())
-    indices = np.array([0, 1], dtype=np.uintp)
-    ends = np.array([2], dtype=np.uintp)
-
-    values, validity = radius_of_gyration_indexed(lats, lngs, indices, ends)
-
-    assert validity.tolist() == [True]
-    np.testing.assert_allclose(np.asarray(values), [0.0], rtol=0.0, atol=1e-12)
+    assert validity.tolist() == [True, False]
+    assert values.to_pylist()[0] == 0.0
 
 
 def test_radius_of_gyration_presorted_accepts_mixed_coordinate_inputs():
     """The Arrow-only binding coerces NumPy coordinate arrays alongside Arrow ones."""
     pytest.importorskip("fastmob._core", reason="Run maturin develop first")
     pa = pytest.importorskip("pyarrow", reason="Install pyarrow to run this test")
-    from fastmob._core import radius_of_gyration_presorted
 
     lats = np.array([0.0, 1.0], dtype=np.float64)
     lngs_arrow = pa.array([0.0, 1.0], type=pa.float64())
     lngs_numpy = np.array([0.0, 1.0], dtype=np.float64)
     ends = np.array([2], dtype=np.uintp)
 
-    mixed_values, mixed_validity = radius_of_gyration_presorted(lats, lngs_arrow, ends)
-    numpy_values, numpy_validity = radius_of_gyration_presorted(lats, lngs_numpy, ends)
+    mixed_values, mixed_validity = _radius_of_gyration_in_place(lats, lngs_arrow, ends)
+    numpy_values, numpy_validity = _radius_of_gyration_in_place(lats, lngs_numpy, ends)
 
     np.testing.assert_allclose(np.asarray(mixed_values), np.asarray(numpy_values))
     np.testing.assert_array_equal(np.asarray(mixed_validity), np.asarray(numpy_validity))

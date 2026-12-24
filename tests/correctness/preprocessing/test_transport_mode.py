@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 
+import narwhals as nw
+import numpy as np
 import pandas as pd
 import pytest
 from fastmob.core.triplegs_dataframe import Triplegs
@@ -124,3 +126,20 @@ def test_polars_matches_pandas():
     result_pl = predict_transport_mode(pl.from_pandas(df)).to_pandas()
 
     assert result_pl["mode"].tolist() == result_pd["mode"].tolist()
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+def test_predict_transport_mode_leaves_a_missing_speed_unlabeled(backend):
+    legs = pd.DataFrame({"mean_speed_kmh": [np.nan, 5.0, None, 500.0]}, index=[7, 3, 9, 1])
+    if backend == "polars":
+        pl = pytest.importorskip("polars")
+        legs = pl.DataFrame({"mean_speed_kmh": [float("nan"), 5.0, None, 500.0]})
+    elif backend == "pyarrow":
+        pa = pytest.importorskip("pyarrow")
+        legs = pa.table({"mean_speed_kmh": [float("nan"), 5.0, None, 500.0]})
+
+    result = nw.from_native(predict_transport_mode(legs), eager_only=True)
+
+    assert result.columns == ["mean_speed_kmh", "mode"]
+    modes = [mode if isinstance(mode, str) else None for mode in result.get_column("mode").to_list()]
+    assert modes == [None, "slow_mobility", None, "fast_mobility"]

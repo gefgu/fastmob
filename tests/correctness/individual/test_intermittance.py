@@ -307,3 +307,27 @@ def test_impute_gaps_polars_backend_matches_input():
 
     assert isinstance(result, pl.DataFrame)
     assert result["mean_return"].to_list() == pytest.approx([2.0])
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_baseline_cold_start_counts_every_imputed_day(backend):
+    """Home, imputed on every night, is more relevant than a gym visited on three days.
+
+    A run of imputed slices used to keep only its first day, which made the gym the known place.
+    """
+    stays = [("home", "2020-01-01 02:00"), ("home", "2020-01-05 02:00")]
+    stays += [("gym", f"2020-01-0{day} 08:00") for day in (6, 7, 8)]
+    visits = pd.DataFrame(stays, columns=["location_id", "start_timestamp"])
+    visits["start_timestamp"] = pd.to_datetime(visits["start_timestamp"])
+    visits["end_timestamp"] = visits["start_timestamp"]
+    visits["user_id"] = "u1"
+    if backend == "polars":
+        visits = pytest.importorskip("polars").from_pandas(visits)
+
+    result = intermittance_and_degree_of_return(visits, cold_start_strategy="baseline", impute_gaps=True)
+
+    # Home fills the hours 2 to 5 of the eight nights, 48 slices each. Home being known, the only exploration is the
+    # gym's first slice, between a run of all the home slices and a run of its other two.
+    home_slices = 8 * 48
+    assert result["mean_exploration"].to_list() == [1.0]
+    assert result["mean_return"].to_list() == pytest.approx([(home_slices + 2) / 2])

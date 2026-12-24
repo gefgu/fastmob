@@ -9,7 +9,8 @@ shape as `fastmob/trajectory/_interpolate.py`.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -18,95 +19,73 @@ from fastmob._core import (
     smooth_trajectory_indexed,
     smooth_trajectory_presorted,
 )
-from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
-    _build_user_ranges_auto,
+    _as_arrow,
     _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
+    _drop_null_datetimes,
+    _from_native,
+    _narwhals_safe_value,
+    _own_data,
+    _timestamps_and_ms,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
 
-
-def _to_new_series_values(values: Any) -> Any:
-    """Coerce a NumPy or pyo3-arrow ``arro3`` result into a value narwhals'
-    ``new_series`` can safely add to a Polars frame.
-
-    ``arro3.core.Array`` (the type pyo3-arrow's ``PyArray`` unwraps to in
-    Python) implements ``__arrow_c_array__`` but not ``to_pyarrow``, so it
-    slips past ``_as_arrow``'s pyarrow-conversion check. Passing
-    it directly to ``nw.new_series`` triggers a narwhals/Polars bug where two
-    such nameless arrays added in the same ``with_columns`` call collide on
-    an empty default name (``the name '' passed to LazyFrame.with_columns is
-    duplicate``). Converting to NumPy first sidesteps it; lat/lng values are
-    already plain floats at this point, so no information is lost.
-    """
-    if hasattr(values, "to_numpy"):
-        return values.to_numpy()
-    return values
-
-
-# Bare extractor supplies numeric timestamps to the smoothing kernel.
-# Ordering receives the original Arrow timestamp array separately. lat/lng go
-# to Arrow unconditionally.
-# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 
 def _prepare_kalman_cv(
     process_noise_std_km: float = 0.05,
     measurement_noise_std_km: float = 0.1,
-    **_: Any,
-) -> tuple[str, dict]:
-    """Build Rust config params for the Kalman constant-velocity smoother.
-
-    @usedBy `smooth()` via `SMOOTH_METHODS["kalman_cv"]`.
-    """
+    **_: object,
+) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``method="kalman_cv"``."""
     return "kalman_cv", {
         "process_noise_std_km": process_noise_std_km,
         "measurement_noise_std_km": measurement_noise_std_km,
     }
 
 
-SMOOTH_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
+SMOOTH_METHODS: dict[str, Callable[..., tuple[str, dict[str, float]]]] = {
     "kalman_cv": _prepare_kalman_cv,
 }
 
 
 def smooth(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     method: str = "kalman_cv",
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-    **method_kwargs: Any,
-) -> Any:
+    **method_kwargs: float,
+) -> IntoDataFrame:
     """Smooth a trajectory's positions using a named algorithm.
 
-    Every row's ``(lat, lng)`` is replaced with a denoised estimate at its
-    original timestamp; row count and row order are unchanged (unlike
-    `fastmob.trajectory.interpolate`, which inserts new points).
+    1. Order each user's points by time.
+    2. Run a Kalman filter and backward smoother with a constant-velocity model on each user's track.
+    3. Replace every row's latitude and longitude with the estimate at its original time.
+
+    Row count and row order are unchanged (unlike `fastmob.trajectory.interpolate`, which inserts points).
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    method:
-        Name of the smoothing algorithm to run. Only ``"kalman_cv"`` is
-        shipped currently.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
-    **method_kwargs:
-        Method-specific parameters, forwarded to the matching
-        ``SMOOTH_METHODS[method]`` preparer.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    method : str, optional
+        Only ``"kalman_cv"`` is implemented.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+    **method_kwargs : float
+        Method settings; unknown keywords are ignored.
 
         - ``kalman_cv``: ``process_noise_std_km`` (default ``0.05``) --
           acceleration-noise standard deviation (km); higher values trust the
@@ -119,9 +98,9 @@ def smooth(
     -------
     DataFrame
         The trajectory with smoothed ``lat``/``lng`` values, same row count
-        and order as input, in the same backend as input. Rows with a null
-        latitude/longitude/datetime are left as null (excluded from
-        smoothing per Rule 2, not dropped).
+        and order as input, in the same backend as input. Rows with a missing
+        latitude, longitude or datetime are kept but left out of the smoothing;
+        their coordinates come back as ``NaN``.
 
     Examples
     --------
@@ -148,40 +127,38 @@ def smooth(
         raise ValueError(f"unknown smooth method: {method!r}; choose from {sorted(SMOOTH_METHODS)}")
     method_name, params = SMOOTH_METHODS[method](**method_kwargs)
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df = _from_native(unwrap_native(traj))
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
-
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    timestamps = _extract_timestamps(df, datetime_col)
-    timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
-    times_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
+    timestamp_arrow, times_data = _timestamps_and_ms(df, datetime_col)
 
     config = SmoothConfig(method=method_name, **params)
 
-    _, indices, ends = _build_user_ranges_auto(df, uid_col, timestamp_arrow, coordinates=(lats_data, lngs_data))
+    _, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), timestamp_arrow, coordinates=(lats_data, lngs_data)
+    )
     if indices is None:
         out_lats, out_lngs = smooth_trajectory_presorted(lats_data, lngs_data, times_data, ends, config)
     else:
         out_lats, out_lngs = smooth_trajectory_indexed(lats_data, lngs_data, times_data, indices, ends, config)
 
     result = df.with_columns(
-        nw.new_series(lat_col, _to_new_series_values(out_lats), backend=df.implementation),
-        nw.new_series(lng_col, _to_new_series_values(out_lngs), backend=df.implementation),
+        nw.new_series(lat_col, _narwhals_safe_value(_as_arrow(out_lats)), backend=df.implementation),
+        nw.new_series(lng_col, _narwhals_safe_value(_as_arrow(out_lngs)), backend=df.implementation),
     )
 
-    return result.to_native()
+    return _own_data(result.to_native(), lat_col, lng_col)
 
 
 smooth.__module__ = "fastmob.trajectory"

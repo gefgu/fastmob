@@ -1,26 +1,29 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
-from fastmob._core import mean_square_displacement_indexed
+from fastmob._core import mean_square_displacement_indexed, mean_square_displacement_try_presorted
 from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
 from fastmob.utils._common import (
-    _build_indexed_user_ranges,
+    _as_arrow,
     _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _extract_timestamps,
+    _drop_null_datetimes,
+    _from_native,
+    _timestamp_arrow,
 )
+from fastmob.utils._user_ranges import _run_in_place_or_indexed, _uid_arrow
 
-# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.core.trajectory_dataframe import TrajDataFrame
 
 
 def mean_square_displacement(
-    traj: Any,
+    traj: IntoDataFrame | TrajDataFrame,
     *,
     days: int = 0,
     hours: int = 1,
@@ -45,9 +48,16 @@ def mean_square_displacement(
     reference position (first recorded point) of individual :math:`i`, and
     :math:`r^{(i)}(t)` is their position at time offset :math:`t`.
 
+    1. Group the rows by user, in time order. Rows already stored that way are read in place
+       (``mean_square_displacement_try_presorted``); otherwise they are read through an index
+       (``mean_square_displacement_indexed``).
+    2. In Rust, take each user's first position and their last one at most ``t`` after it, skipping rows without a
+       time or a finite position.
+    3. Average the squared haversine distance between the two over the users that have such rows.
+
     Parameters
     ----------
-    traj : dataframe
+    traj : dataframe or TrajDataFrame
         Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
         polars, …).  Must have datetime, latitude, and longitude columns.
     days : int, optional
@@ -70,8 +80,7 @@ def mean_square_displacement(
     -------
     float
         Mean square displacement in km².  Returns 0.0 when the trajectory is
-        empty or every user's displacement window is trivially at the start.
-
+        empty or no user moves within the time offset.
 
     Examples
     --------
@@ -110,27 +119,28 @@ def mean_square_displacement(
     """
     delta_s = timedelta(days=days, hours=hours, minutes=minutes).total_seconds()
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
-        datetime_col=datetime_col,
-        lat_col=lat_col,
-        lng_col=lng_col,
-        uid_col=uid_col,
+        df, datetime_col=datetime_col, lat_col=lat_col, lng_col=lng_col, uid_col=uid_col, source=traj
     )
-    df = df.with_columns(
+    df = _drop_null_datetimes(df, datetime_col).with_columns(
         nw.col(lat_col).cast(nw.Float64),
         nw.col(lng_col).cast(nw.Float64),
     )
-
     if len(df) == 0:
         return 0.0
 
-    timestamps = _extract_timestamps(df, datetime_col)
-    timestamp_arrow = _extract_timestamp_arrow(df, datetime_col)
-    timestamps_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
-    _uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamp_arrow)
-
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    return mean_square_displacement_indexed(lats_data, lngs_data, timestamps_data, indices, ends, delta_s)
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    timestamps = _timestamp_arrow(df, datetime_col)
+    _, value = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
+        timestamps,
+        lambda ends: mean_square_displacement_try_presorted(lats, lngs, timestamps, ends, delta_s),
+        # This kernel reads milliseconds, which the one that reads in place derives from the timestamps itself.
+        lambda indices, ends: mean_square_displacement_indexed(
+            lats, lngs, _timestamp_arrow(df, datetime_col, as_ms=True), indices, ends, delta_s
+        ),
+    )
+    return value

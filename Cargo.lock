@@ -351,9 +351,9 @@ dependencies = [
 
 [[package]]
 name = "fastmob-core"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9c65589e0dbb2428c593196639cfbb8be97fb02b0aed9414f86b2aed4dc3a09"
+checksum = "508f314b100d8e2b9cf6b66037e713c07a3bad2a7d746008c2d6ab0259244327"
 dependencies = [
  "chrono",
  "fast_paths",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "fastmob-py"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "ahash",
  "arrow-array",

@@ -1,44 +1,126 @@
+"""Stay detection: find the places where someone stopped."""
+
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, NamedTuple
 
 import narwhals as nw
+import numpy as np
+import pyarrow as pa
 
-from fastmob._core import detect_stay_locations_batch_indexed, single_user_indices
-from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob._core import detect_stay_locations_batch_indexed
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
-    _extract_timestamps,
+    _drop_null_datetimes,
+    _from_native,
+    _restore_ids,
     _take_uid_values,
+    _timestamps_and_ms,
     _timestamps_ms_to_datetime_ns,
     _to_native,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.utils._common import ColumnLike
 
 
-def _unwrap_stay(_l: Any, _g: Any, _e: Any, _lv: Any, _r: Any) -> tuple:
-    return (
-        _as_arrow(_l),
-        _as_arrow(_g),
-        _as_arrow(_e),
-        _as_arrow(_lv),
-        _r,
+class _StayDetection(NamedTuple):
+    """Result of `_detect_stays`: one entry per stay in every field but ``uid_values``."""
+
+    uid_values: pa.Array | pa.ChunkedArray | None  # one per user, not per stay
+    lats: ColumnLike  # float64 arrow array from the kernel
+    lngs: ColumnLike  # float64 arrow array from the kernel
+    entry_ms: ColumnLike  # int64 arrow array, milliseconds since the epoch
+    leaving_ms: ColumnLike  # int64 arrow array, milliseconds since the epoch
+    user_ranges: np.ndarray  # position of the stay's user in ``uid_values``
+
+
+def _detect_stays(
+    df: nw.DataFrame,
+    datetime_col: str,
+    lat_col: str,
+    lng_col: str,
+    uid_col: str | None,
+    spatial_radius_km: float,
+    minutes_for_a_stop: float,
+    no_data_for_minutes: float,
+    min_speed_kmh: float,
+    include_last: bool,
+) -> _StayDetection:
+    """Run the stay-detection kernel over every user of a prepared dataframe.
+
+    1. Group the rows by user, each user in time order.
+    2. Run the Rust kernel over the groups, users in parallel.
+
+    Parameters
+    ----------
+    df : narwhals.DataFrame
+        Trajectory with a datetime column and ``Float64`` coordinates.
+    datetime_col : str
+        Datetime column.
+    lat_col : str
+        Latitude column.
+    lng_col : str
+        Longitude column.
+    uid_col : str or None
+        User column, or None for a single user.
+    spatial_radius_km : float
+        Radius of a stay.
+    minutes_for_a_stop : float
+        Shortest stay.
+    no_data_for_minutes : float
+        Longest gap inside a stay.
+    min_speed_kmh : float
+        Speed above which the last points of a stay are trimmed; ``inf`` trims nothing.
+    include_last : bool
+        Whether to emit a stay still open at the end of a user's track.
+
+    Returns
+    -------
+    _StayDetection
+        ``uid_values`` (one uid per user, or None for a single user) and, per stay, ``lats``, ``lngs``,
+        ``entry_ms``, ``leaving_ms`` and ``user_ranges`` (the position of its user in ``uid_values``).
+
+    Examples
+    --------
+    >>> import narwhals as nw, pandas as pd
+    >>> times = pd.to_datetime(["2020-01-01 00:00", "2020-01-01 00:30", "2020-01-01 01:00"])
+    >>> df = nw.from_native(pd.DataFrame({"datetime": times, "lat": [0.0, 0.0, 1.0], "lng": [0.0, 0.0, 0.0]}))
+    >>> stays = _detect_stays(df, "datetime", "lat", "lng", None, 0.2, 20.0, 1e12, float("inf"), False)
+    >>> _as_arrow(stays.lats).to_pylist()
+    [0.0]
+    """
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    timestamps, times_ms = _timestamps_and_ms(df, datetime_col)
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), timestamps, coordinates=(lats, lngs)
     )
-
-
-# Bare extractor supplies numeric timestamps to the stay-location kernel.
-# Ordering receives the original Arrow timestamp array separately. lat/lng go
-# to Arrow unconditionally.
-# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
+    del timestamps
+    stays = detect_stay_locations_batch_indexed(
+        lats,
+        lngs,
+        times_ms,
+        indices,
+        ends,
+        spatial_radius_km,
+        minutes_for_a_stop,
+        no_data_for_minutes,
+        min_speed_kmh,
+        include_last,
+    )
+    return _StayDetection(uid_values, *stays)
 
 
 def stay_locations(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     minutes_for_a_stop: float = 20.0,
     spatial_radius_km: float = 0.2,
     leaving_time: bool = True,
@@ -50,90 +132,70 @@ def stay_locations(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Detect stay locations (stops) in trajectory data.
 
-    A stop is detected when the individual stays within spatial_radius_km for
-    at least minutes_for_a_stop minutes. Stop coordinates are median lat/lng.
+    1. Order each user's points by time.
+    2. A stop starts where the following points stay within ``spatial_radius_km`` of its first point.
+    3. It counts when it lasts at least ``minutes_for_a_stop``.
+    4. Its coordinates are the median latitude and longitude of its points.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    minutes_for_a_stop:
-        Minimum duration (minutes) to qualify as a stop.
-    spatial_radius_km:
-        Radius (km) within which points are grouped into a stop.
-    leaving_time:
-        If True, add a 'leaving_datetime' column with the departure time.
-    no_data_for_minutes:
-        Gap threshold (minutes) above which data is treated as missing.
-    min_speed_kmh:
-        If set, trim trailing high-speed points from the end of each stop.
-    include_last:
-        Whether to close and emit the still-open stay at the end of a user's
-        track, i.e. one the user hadn't "stepped out of" yet when tracking
-        ended. Matches trackintel's ``generate_staypoints(include_last=...)``,
-        except trackintel defaults this to ``False``.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
+    traj : DataFrame or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    minutes_for_a_stop : float, optional
+        Shortest stop, in minutes. Default 20.
+    spatial_radius_km : float, optional
+        Radius of a stop, in kilometres. Default 0.2.
+    leaving_time : bool, optional
+        Whether to add a ``leaving_datetime`` column. Default True.
+    no_data_for_minutes : float, optional
+        A gap longer than this, in minutes, is missing data rather than time spent. Default 1e12 (never).
+    min_speed_kmh : float, optional
+        If given, trim the fast points at the end of each stop.
+    include_last : bool, optional
+        Whether to emit the stop still open at the end of a user's track. Default True; trackintel's
+        ``generate_staypoints`` defaults to False.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
 
     Returns
     -------
     DataFrame
-        Stop locations in the same backend as input.
-        Schema: [uid_col, lat_col, lng_col, datetime_col, (leaving_datetime)]
+        One row per stop, in the input backend, with the latitude, longitude, datetime (arrival) and user columns
+        under their input names, plus ``leaving_datetime`` when ``leaving_time``.
 
+    References
+    ----------
+    - Hariharan, R. and Toyama, K. (2004). Project Lachesis: parsing and modeling location histories. GIScience,
+      106-124. http://kentarotoyama.com/papers/Hariharan_2004_Project_Lachesis.pdf
+    - Zheng, Y. (2015). Trajectory data mining: an overview. ACM TIST 6(3).
+      https://dl.acm.org/citation.cfm?id=2743025
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob.preprocessing import stay_locations
-    >>> stops = stay_locations(df, spatial_radius_km=0.2, minutes_for_a_stop=20.0)
-    >>> print(len(stops))
-    3029
-    >>> print(stops.head().to_string(index=False))
-          lat         lng            datetime  uid    leaving_datetime
-    37.774929 -122.419415 2009-05-25 20:56:10    0 2009-05-25 21:35:28
-    37.600747 -122.382376 2009-05-25 21:35:28    0 2009-05-25 22:13:23
-    37.615223 -122.389979 2009-05-25 22:13:23    0 2009-05-26 02:21:12
-    39.878664 -104.682105 2009-05-26 02:21:12    0 2009-05-26 04:59:44
-    39.739154 -104.984703 2009-05-26 04:59:44    0 2009-05-26 16:43:59
-
-    References
-    ----------
-    - [RT2004] Ramaswamy, H. & Toyama, K. (2004) Project Lachesis: parsing and modeling location histories. In International Conference on Geographic Information Science, 106-124, <a href="http://kentarotoyama.com/papers/Hariharan_2004_Project_Lachesis.pdf">http://kentarotoyama.com/papers/Hariharan_2004_Project_Lachesis.pdf</a>
-    - [Z2015] Zheng, Y. (2015) Trajectory data mining: an overview. ACM Transactions on Intelligent Systems and Technology 6(3), <a href="https://dl.acm.org/citation.cfm?id=2743025">https://dl.acm.org/citation.cfm?id=2743025</a>
-
+    >>> traj = pd.DataFrame({
+    ...     "uid": "a",
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 08:30", "2020-01-01 09:00"]),
+    ...     "lat": [48.8566, 48.8567, 48.9],
+    ...     "lng": [2.3522, 2.3522, 2.4],
+    ... })
+    >>> stops = stay_locations(traj, include_last=False)
+    >>> list(stops.columns)
+    ['lat', 'lng', 'datetime', 'uid', 'leaving_datetime']
+    >>> str(stops["leaving_datetime"].iloc[0])
+    '2020-01-01 09:00:00'
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
     df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
@@ -141,66 +203,34 @@ def stay_locations(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
 
-    timestamps = _extract_timestamps(df, datetime_col)
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    timestamp_arrow = df.get_column(datetime_col).to_arrow()
-    uid_values_input = df.get_column(uid_col).to_arrow() if uid_col is not None else None
-    timestamps_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
-    del timestamps
-
-    effective_min_speed = min_speed_kmh if min_speed_kmh is not None else math.inf
-    uid_values, sorted_indices, ends = _build_user_ranges_auto(
+    detected = _detect_stays(
         df,
+        datetime_col,
+        lat_col,
+        lng_col,
         uid_col,
-        timestamp_arrow,
-        coordinates=(lats_data, lngs_data),
-        uid_values=uid_values_input,
-    )
-    del timestamp_arrow, uid_values_input
-    if sorted_indices is None:
-        sorted_indices, _ = single_user_indices(len(df))
-    _result = detect_stay_locations_batch_indexed(
-        lats_data,
-        lngs_data,
-        timestamps_data,
-        sorted_indices,
-        ends,
         spatial_radius_km,
         minutes_for_a_stop,
         no_data_for_minutes,
-        effective_min_speed,
+        math.inf if min_speed_kmh is None else min_speed_kmh,
         include_last,
     )
-    del lats_data, lngs_data, timestamps_data, sorted_indices, ends
-    out_lats, out_lngs, entry_times_ms, leaving_times_ms, user_range_indices = _unwrap_stay(*_result)
 
-    if len(out_lats) == 0:
-        out_dict: dict[str, list] = {lat_col: [], lng_col: [], datetime_col: []}
-        if uid_col is not None:
-            out_dict[uid_col] = []
-        if leaving_time:
-            out_dict["leaving_datetime"] = []
-        return nw.from_dict(out_dict, backend=df.implementation).to_native()
-
-    entry_datetimes = _timestamps_ms_to_datetime_ns(entry_times_ms)
-
-    out_dict = {
-        lat_col: out_lats,
-        lng_col: out_lngs,
-        datetime_col: entry_datetimes,
+    stops = {
+        lat_col: detected.lats,
+        lng_col: detected.lngs,
+        datetime_col: _timestamps_ms_to_datetime_ns(detected.entry_ms),
     }
     if uid_col is not None:
-        out_dict[uid_col] = _take_uid_values(uid_values, user_range_indices)
-
+        stops[uid_col] = _take_uid_values(detected.uid_values, detected.user_ranges)
     if leaving_time:
-        leaving_datetimes = _timestamps_ms_to_datetime_ns(leaving_times_ms)
-        out_dict["leaving_datetime"] = leaving_datetimes
-
-    return _to_native(out_dict, df)
+        stops["leaving_datetime"] = _timestamps_ms_to_datetime_ns(detected.leaving_ms)
+    return _restore_ids(_to_native(stops, df), df, uid_col)
 
 
 stay_locations.__module__ = "fastmob.preprocessing"

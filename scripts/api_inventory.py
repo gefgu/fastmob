@@ -35,7 +35,7 @@ PUBLIC_PACKAGES = (
     "fastmob.tessellation",
     "fastmob.trajectory",
 )
-INTERNAL = ("fastmob._core", "fastmob.utils", "fastmob.core.dispatch", "fastmob.core.base")
+INTERNAL = ("fastmob._core", "fastmob.utils", "fastmob.core.base")
 FIELDS = [
     "canonical_symbol",
     "module",

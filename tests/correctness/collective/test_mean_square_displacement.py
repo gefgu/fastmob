@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pandas as pd
 import pytest
-from fastmob._core import square_displacement_km2
+from fastmob._core import haversine_m_batch
 from fastmob.measures.collective.mean_square_displacement import mean_square_displacement
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+
+def _square_km(lat0, lng0, lat1, lng1) -> float:
+    """Square of the great-circle distance in km."""
+    points = (np.asarray([value], float) for value in (lat0, lng0, lat1, lng1))
+    return float(np.asarray(haversine_m_batch(*points))[0] / 1000.0) ** 2
 
 
 @pytest.fixture()
@@ -54,7 +61,7 @@ def single_user_stationary():
 
 def test_msd_two_users_known_value(two_user_traj):
     """MSD equals (0 + haversine(0,0->0,1)^2) / 2 for the two-user fixture."""
-    expected = (0.0 + square_displacement_km2(0.0, 0.0, 0.0, 1.0)) / 2.0
+    expected = (0.0 + _square_km(0.0, 0.0, 0.0, 1.0)) / 2.0
     result = mean_square_displacement(two_user_traj, hours=1)
     assert math.isclose(result, expected, rel_tol=1e-9)
 
@@ -85,7 +92,7 @@ def test_msd_no_uid_column():
             "lng": [0.0, 1.0],
         }
     )
-    expected = square_displacement_km2(0.0, 0.0, 0.0, 1.0)
+    expected = _square_km(0.0, 0.0, 0.0, 1.0)
     result = mean_square_displacement(traj, hours=1)
     assert math.isclose(result, expected, rel_tol=1e-9)
 
@@ -114,7 +121,7 @@ def test_msd_window_covers_full_trajectory():
             "lng": [0.0, 1.0],
         }
     )
-    expected = square_displacement_km2(0.0, 0.0, 0.0, 1.0)
+    expected = _square_km(0.0, 0.0, 0.0, 1.0)
     result = mean_square_displacement(traj, hours=24)
     assert math.isclose(result, expected, rel_tol=1e-9)
 

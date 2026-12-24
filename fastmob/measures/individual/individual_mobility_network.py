@@ -1,45 +1,51 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import NamedTuple
 
-import narwhals as nw
+import numpy as np
+import pyarrow as pa
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import (
     individual_mobility_network_indexed,
     individual_mobility_network_presorted,
 )
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
-    _extract_timestamp_arrow,
+    _drop_null_datetimes,
+    _from_native,
+    _skip_missing_coordinates,
     _take_uid_values,
-    _to_native,
+    _timestamp_arrow,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+
+from ._shared import _to_user_frame
 
 
-def _unpack_network(raw: tuple[Any, ...]) -> tuple[Any, ...]:
-    return (
-        _as_arrow(raw[0]),
-        _as_arrow(raw[1]),
-        _as_arrow(raw[2]),
-        _as_arrow(raw[3]),
-        _as_arrow(raw[4]),
-        raw[5],
-    )
+class _EdgeRows(NamedTuple):
+    """What the mobility-network kernels return: one row per user and directed edge."""
+
+    lat_origins: pa.Array
+    lng_origins: pa.Array
+    lat_dests: pa.Array
+    lng_dests: pa.Array
+    n_trips: pa.Array
+    user_indices: np.ndarray
 
 
 def individual_mobility_network(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     self_loops: bool = False,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the individual mobility network as a directed edge-list DataFrame.
 
     An Individual Mobility Network (IMN) of an individual :math:`u` is a
@@ -54,69 +60,51 @@ def individual_mobility_network(
 
     returns the number of times :math:`u` travelled that edge.
 
+    1. Resolves the column names, drops rows with a null datetime and casts the coordinates to
+       ``Float64``. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
+    2. Groups the rows by user in time order, in place when they are already stored that way with
+       finite coordinates, else through an index that skips rows without a valid coordinate.
+    3. In Rust, counts each move between consecutive points; a location is an exact
+       ``(lat, lng)`` pair.
+
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
     self_loops : bool, optional
-        When ``False`` (default), consecutive visits to the same location are
-        skipped so no self-loop edges are created.  When ``True``, a step
-        that stays at the same location contributes to a ``(loc, loc)`` edge.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+        When False (default), a step that stays at the same location adds no edge. When True, it
+        counts towards a ``(loc, loc)`` edge.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
+    dataframe
         One row per directed edge with columns
-        ``[uid_col, "lat_origin", "lng_origin", "lat_dest", "lng_dest",
-        "n_trips"]``.
-        When ``uid_col`` is None the uid column is omitted.
-        The returned backend matches the input backend.
-
-
+        ``[uid_col, "lat_origin", "lng_origin", "lat_dest", "lng_dest", "n_trips"]`` (without the
+        uid column for a single individual), in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import individual_mobility_network
-    >>> result = individual_mobility_network(df)
-    >>> print(result.round({"lat_origin": 3, "lng_origin": 3, "lat_dest": 3, "lng_dest": 3}).head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03", "2020-01-04"]),
+    ...     "lat": [0.0, 1.0, 0.0, 1.0],
+    ...     "lng": [0.0, 1.0, 0.0, 1.0],
+    ... })
+    >>> print(individual_mobility_network(traj).to_string(index=False))
      uid  lat_origin  lng_origin  lat_dest  lng_dest  n_trips
-       0      37.775    -122.419    37.601  -122.382        1
-       0      37.601    -122.382    37.615  -122.390        1
-       0      37.615    -122.390    39.879  -104.682        1
-       0      39.879    -104.682    39.739  -104.985        1
-       0      39.739    -104.985    39.762  -104.982       19
+       1         0.0         0.0       1.0       1.0        2
+       1         1.0         1.0       0.0       0.0        1
 
     References
     ----------
@@ -124,38 +112,39 @@ def individual_mobility_network(
     - [BL2012] Bagrow, J. P. & Lin, Y.-R. (2012) Mesoscopic Structure and Social Aspects of Human Mobility. PLOS ONE 7(5): e37676. https://doi.org/10.1371/journal.pone.0037676
     - [SQBB2010] Song, C., Qu, Z., Blumm, N. & Barabasi, A. L. (2010) Limits of Predictability in Human Mobility. Science 327(5968), 1018-1021, https://science.sciencemag.org/content/327/5968/1018
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df = _from_native(unwrap_native(traj))
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
-    df = _with_datetime_column(df, datetime_col)
-    df = df.drop_nulls(subset=[datetime_col]).with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
+    df = _drop_null_datetimes(_with_datetime_column(df, datetime_col), datetime_col)
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
+
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    uid_values, indices, ends = _build_user_ranges_auto(
+        len(df), _uid_arrow(df, uid_col), _timestamp_arrow(df, datetime_col), coordinates=(lats, lngs)
     )
-
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-
-    timestamps = _extract_timestamp_arrow(df, datetime_col)
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamps, coordinates=(lats_data, lngs_data))
     if indices is None:
-        raw = individual_mobility_network_presorted(lats_data, lngs_data, ends, self_loops)
+        raw = individual_mobility_network_presorted(lats, lngs, ends, self_loops)
     else:
-        raw = individual_mobility_network_indexed(lats_data, lngs_data, indices, ends, self_loops)
-    lat_origins, lng_origins, lat_dests, lng_dests, n_trips, user_indices = _unpack_network(raw)
+        raw = individual_mobility_network_indexed(lats, lngs, indices, ends, self_loops)
+    edges = _EdgeRows(*raw)
 
-    result_dict: dict[str, Any] = {
-        "lat_origin": lat_origins,
-        "lng_origin": lng_origins,
-        "lat_dest": lat_dests,
-        "lng_dest": lng_dests,
-        "n_trips": n_trips,
-    }
-    if uid_col is not None:
-        result_dict = {uid_col: _take_uid_values(uid_values, user_indices), **result_dict}
-    return _to_native(result_dict, df)
+    return _to_user_frame(
+        df,
+        uid_col,
+        _take_uid_values(uid_values, edges.user_indices),
+        {
+            "lat_origin": _as_arrow(edges.lat_origins),
+            "lng_origin": _as_arrow(edges.lng_origins),
+            "lat_dest": _as_arrow(edges.lat_dests),
+            "lng_dest": _as_arrow(edges.lng_dests),
+            "n_trips": _as_arrow(edges.n_trips),
+        },
+    )

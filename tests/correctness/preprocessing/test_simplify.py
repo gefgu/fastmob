@@ -7,6 +7,7 @@ the fixture docstring comments there for the exact geometry/timing choices.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 from fastmob.preprocessing import simplify
@@ -177,7 +178,6 @@ def _per_user_jaccard(result_df, cached_kept_by_uid: dict) -> dict:
     [
         ("min_distance", {"min_distance_km": 0.2}, 1.0),
         ("min_time_delta", {"min_time_delta_s": 600.0}, 1.0),
-        ("max_distance", {"epsilon_km": 0.05}, 1.0),
         ("top_down_time_ratio", {"epsilon_km": 0.05}, 0.95),
         ("douglas_peucker", {"epsilon_km": 0.05}, 0.6),
     ],
@@ -185,9 +185,11 @@ def _per_user_jaccard(result_df, cached_kept_by_uid: dict) -> dict:
 def test_simplify_matches_cached_movingpandas_reference(movingpandas_reference, method, kwargs, min_mean_jaccard):
     """Row-subset agreement with the cached MovingPandas baseline on a Brightkite slice.
 
-    ``min_distance``/``min_time_delta``/``max_distance`` are direct ports of
-    MovingPandas' reference algorithms and match exactly (Jaccard == 1.0 per
-    user in the cached run). ``top_down_time_ratio`` is a faithful iterative
+    ``min_distance``/``min_time_delta`` are direct ports of MovingPandas'
+    reference algorithms and match exactly (Jaccard == 1.0 per user in the
+    cached run). ``max_distance`` is not compared: MovingPandas measures from a
+    point after the one it keeps, so it can drop points beyond the tolerance.
+    ``top_down_time_ratio`` is a faithful iterative
     port and matches almost exactly. ``douglas_peucker`` is compared with a
     wider, documented tolerance: MovingPandas runs GEOS' Douglas-Peucker on
     each user's estimated-UTM-projected coordinates, while fastmob runs
@@ -260,6 +262,39 @@ def test_simplify_matches_cached_movetk_reference(movetk_reference, method):
     assert mean_score >= 0.5, scores
 
 
+@pytest.mark.parametrize("method", ["chan_chin", "imai_iri"])
+def test_chan_chin_and_imai_iri_keep_every_dropped_point_within_the_tolerance(method):
+    """Random walks that double back, where testing only that the direction cones overlap goes wrong."""
+    epsilon_km = 0.05
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        steps = rng.normal(0.0, 0.0008, size=(200, 2))
+        traj = pd.DataFrame(
+            {
+                "uid": "a",
+                "datetime": pd.date_range("2020-01-01", periods=len(steps), freq="min"),
+                "lat": steps[:, 0].cumsum(),  # around the equator, where degrees are square
+                "lng": steps[:, 1].cumsum(),
+            }
+        )
+        kept = simplify(traj, method, epsilon_km=epsilon_km)
+
+        assert _farthest_from_simplification_km(traj, kept) <= epsilon_km * 1.001, seed
+
+
+def _farthest_from_simplification_km(traj: pd.DataFrame, kept: pd.DataFrame) -> float:
+    """Largest distance from a point to the segment that replaced it."""
+    points = np.radians(traj[["lng", "lat"]].to_numpy()) * 6371.0088
+    ends = np.flatnonzero(traj["datetime"].isin(kept["datetime"]).to_numpy())
+    farthest = 0.0
+    for start, end in zip(ends[:-1], ends[1:]):
+        a, b = points[start], points[end]
+        ab, offsets = b - a, points[start : end + 1] - a
+        along = np.clip(offsets @ ab / max(ab @ ab, 1e-30), 0.0, 1.0)
+        farthest = max(farthest, np.linalg.norm(offsets - along[:, None] * ab, axis=1).max())
+    return farthest
+
+
 @pytest.mark.skip(reason="agarwal simplification deferred, see plan doc")
 def test_agarwal_simplification_placeholder():
     """Placeholder for the deferred Agarwal simplification algorithm.
@@ -281,3 +316,29 @@ def test_agarwal_simplification_placeholder():
       the corner vertex is always kept.
     """
     raise NotImplementedError
+
+
+def test_max_distance_never_drops_a_point_farther_than_its_tolerance():
+    """Every dropped point is within ``epsilon_km`` of the segment that replaces it."""
+    rng = np.random.default_rng(1)
+    xy = np.cumsum(rng.normal(0, 80, (2000, 2)), axis=0)  # metres, around (0, 0)
+    metres_per_degree = 6371008.8 * np.pi / 180
+    track = pd.DataFrame(
+        {
+            "uid": 1,
+            "datetime": pd.date_range("2020-01-01", periods=len(xy), freq="s"),
+            "lat": xy[:, 1] / metres_per_degree,
+            "lng": xy[:, 0] / metres_per_degree,
+        }
+    )
+
+    result = simplify(track, method="max_distance", epsilon_km=0.1)
+
+    kept = np.flatnonzero(track["datetime"].isin(result["datetime"]))
+    assert 2 < len(kept) < len(track)
+    for first, last in zip(kept, kept[1:]):
+        start, step = xy[first], xy[last] - xy[first]
+        inside = xy[first + 1 : last] - start
+        along = np.clip(inside @ step / (step @ step), 0, 1)
+        # A tenth of a metre of slack: this plane takes cos(mean latitude) as 1.
+        assert np.all(np.linalg.norm(inside - along[:, None] * step, axis=1) <= 100.1)

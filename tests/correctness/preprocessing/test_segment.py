@@ -46,10 +46,14 @@ def test_observation_gap_a_two_hour_gap_splits_into_two_segments(segment_tdf):
 def test_observation_gap_reads_arrow_milliseconds_without_narwhals_conversion(monkeypatch, order, backend):
     from fastmob.preprocessing import _segment
 
-    def unexpected_conversion(*args, **kwargs):
-        pytest.fail("contiguous Arrow millisecond timestamps should share their value buffer")
+    timestamp_arrow = _segment._timestamp_arrow
 
-    monkeypatch.setattr(_segment, "_extract_timestamps", unexpected_conversion)
+    def native_only(df, datetime_col, *, as_ms=False):
+        if as_ms:
+            pytest.fail("contiguous Arrow millisecond timestamps should share their value buffer")
+        return timestamp_arrow(df, datetime_col)
+
+    monkeypatch.setattr(_segment, "_timestamp_arrow", native_only)
     times = pa.array([0, 1_000, 3_600_000], type=pa.timestamp("ms", tz="UTC")).take(order)
     df = pd.DataFrame(
         {
@@ -91,7 +95,7 @@ def test_temporal_hour_mode_matches_value_change_on_truncated_hour(segment_tdf):
     assert result["segment_id"].tolist() == [0, 0, 0, 0, 0]
 
 
-def test_temporal_with_a_null_datetime_row_does_not_raise():
+def test_temporal_drops_a_null_datetime_row():
     """A null datetime anywhere in the trajectory must not crash the
     bucket-id builder on pandas: casting a NaT-derived NaN straight to
     Int64 raises there (unlike Polars' nullable Int64), discovered via a
@@ -108,8 +112,9 @@ def test_temporal_with_a_null_datetime_row_does_not_raise():
             "lng": [10.0, 10.0, 10.0, 10.0],
         }
     )
-    result = segment(df, method="temporal", mode="hour")
-    assert len(result) == len(df)
+    with pytest.warns(UserWarning, match=r"1 row\(s\) with a null datetime"):
+        result = segment(df, method="temporal", mode="hour")
+    assert len(result) == len(df) - 1
 
 
 def test_angle_change_a_ninety_degree_turn_starts_a_new_segment(segment_tdf):
@@ -428,8 +433,8 @@ def _force_indexed_route(monkeypatch):
     """Reproduce the behaviour from before the contiguous route existed: always build indexed ranges."""
     import fastmob.preprocessing._segment as seg
 
-    def always_indexed(df, uid_col, timestamps=None, *, coordinates=None, uid_values=None):
-        return seg._build_indexed_user_ranges(df, uid_col, timestamps, uid_values)
+    def always_indexed(n_rows, uid_values, timestamps=None, *, coordinates=None):
+        return seg._build_indexed_user_ranges(n_rows, uid_values, timestamps)
 
     monkeypatch.setattr(seg, "_build_user_ranges_auto", always_indexed)
 
@@ -456,7 +461,8 @@ def test_sorted_input_segment_ids_match_the_indexed_route(monkeypatch, method, k
         _force_indexed_route(m)
         want = np.asarray(segment(df, method=method, **columns, **kwargs)["segment_id"])
 
-    assert len(got) == len(df)
+    n_null = 20 if scenario == "null_datetime" else 0
+    assert len(got) == len(df) - n_null
     np.testing.assert_array_equal(got, want)
     if method != "value_change" or scenario == "clean":
         # guard against a vacuous comparison: the method has to split something
@@ -558,11 +564,11 @@ def _count_kernel_calls(monkeypatch):
         ("no_uid_column", "str", "presorted"),
         ("unsorted_time_within_user", "str", "indexed"),
         ("null_uid_block", "str", "presorted"),
-        ("clean", "categorical", "indexed"),
-        ("clean", "float", "indexed"),
+        ("clean", "categorical", "presorted"),
+        ("clean", "float", "presorted"),
         ("nan_coordinate", "str", "indexed"),
         ("infinite_coordinate", "str", "indexed"),
-        ("null_datetime", "str", "indexed"),
+        ("null_datetime", "str", "presorted"),
         ("interleaved_users", "str", "indexed"),
         ("repeated_uid_not_adjacent", "str", "indexed"),
         ("null_uid_split", "str", "indexed"),
@@ -575,6 +581,25 @@ def test_sorted_input_reaches_the_expected_kernel(monkeypatch, scenario, uid_kin
     other = "indexed" if expected == "presorted" else "presorted"
     assert calls[expected] == 1
     assert calls[other] == 0
+
+
+def test_float_uids_split_into_the_same_users_on_both_routes(monkeypatch):
+    """-0.0 and 0.0 are one user, and so are all NaNs, whether the rows are read in place or through indices."""
+    nan = float("nan")
+    uids = [-0.0, 0.0, 0.0, nan, -nan, 2.5, 2.5]
+    df = pd.DataFrame(
+        {
+            "uid": uids,
+            "datetime": pd.to_datetime([0, 60, 120, 0, 60, 0, 4000], unit="s"),
+            "lat": [48.0] * len(uids),
+            "lng": [2.0] * len(uids),
+        }
+    )
+    in_place = segment(df, method="observation_gap", gap_s=900.0)["segment_id"].tolist()
+    with monkeypatch.context() as m:
+        _force_indexed_route(m)
+        indexed = segment(df, method="observation_gap", gap_s=900.0)["segment_id"].tolist()
+    assert in_place == indexed == [0, 0, 0, 0, 0, 0, 1]
 
 
 def test_presorted_kernel_rejects_inconsistent_arguments():
@@ -598,15 +623,6 @@ def test_presorted_kernel_rejects_inconsistent_arguments():
         segment_trajectory_presorted(
             lats, lngs, ms, pa.array([3], type=pa.uint64()), value_change, pa.array([1, 2], type=pa.int64())
         )
-
-
-def test_timestamps_ms_all_valid_flags_the_null_sentinel():
-    from fastmob._core import timestamps_ms_all_valid
-
-    assert timestamps_ms_all_valid(pa.array([0, 5, 10], type=pa.int64()))
-    assert timestamps_ms_all_valid(pa.array([], type=pa.int64()))
-    assert not timestamps_ms_all_valid(pa.array([0, -(2**63), 10], type=pa.int64()))
-    assert not timestamps_ms_all_valid(pa.array([0, None, 10], type=pa.int64()))
 
 
 @pytest.mark.skip(reason="movetk segmentation deferred, see plan doc")
@@ -659,8 +675,8 @@ def test_observation_gap_threshold_ties_are_exact_in_milliseconds(backend):
 def test_factorize_accepts_empty_and_all_missing_arrow_columns():
     from fastmob.utils._common import _factorize_arrow_values
 
-    codes, representatives = _factorize_arrow_values(pa.array([], pa.null()), sort=False)
-    assert len(codes) == 0 and len(representatives) == 0
+    codes, labels = _factorize_arrow_values(pa.array([], pa.null()), sort=False)
+    assert len(codes) == 0 and len(labels) == 0
     codes, _ = _factorize_arrow_values(pa.array([None, None]), sort=False)
     assert len(set(codes.to_pylist())) == 1
 

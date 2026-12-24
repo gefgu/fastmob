@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import datetime
 import secrets
+from collections.abc import Hashable, Sequence
 
-import narwhals as nw
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from fastmob import _core
+from fastmob.constants import RELEVANCE, SECONDS_PER_DAY
 from fastmob.core import Locations, TrajDataFrame
 
+from ._outputs import _trajectory_frame
+from ._social import _build_social_graph
+from ._validation import epoch_seconds, require_model_locations
 from .markov_diary_generator import MarkovDiaryGenerator
 
 
@@ -28,8 +34,8 @@ class STS_epr:
     alone (Individual). Diary entries with ``abstract_location == 0`` always force a
     return to the home location.
 
-    **Individual Exploration.** An unvisited location :math:`j \\neq i` is selected
-    with probability proportional to the gravity score:
+    **Individual Exploration.** An unvisited location :math:`j \\neq i` other than home is
+    selected with probability proportional to the gravity score:
 
     .. math::
 
@@ -76,9 +82,9 @@ class STS_epr:
 
     Notes
     -----
-    ``spatial_tessellation`` must contain at least 3 tiles and a relevance column.
-    The `MarkovDiaryGenerator` must be fitted before being passed to
-    `generate`.
+    The places are given as a global ``Locations`` catalogue with at least 3 locations and a relevance
+    column. The `MarkovDiaryGenerator` must be fitted before being passed to `generate`; the diaries follow its
+    ``granularity_minutes``.
 
     References
     ----------
@@ -100,9 +106,35 @@ class STS_epr:
     See Also
     --------
     GeoSim, Ditras, MarkovDiaryGenerator
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from fastmob.core import Locations
+    >>> from fastmob.models import STS_epr, MarkovDiaryGenerator
+    >>> places = pd.DataFrame(
+    ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1], "relevance": [5, 3, 2]}
+    ... )
+    >>> visits = pd.DataFrame({
+    ...     "uid": [1] * 4,
+    ...     "datetime": pd.date_range("2020-01-01", periods=4, freq="6h"),
+    ...     "location": ["home", "work", "gym", "home"],
+    ... })
+    >>> diary = MarkovDiaryGenerator()
+    >>> diary.fit(visits, n_individuals=1)
+    >>> trajectory = STS_epr().generate(
+    ...     pd.Timestamp("2020-01-01"),
+    ...     pd.Timestamp("2020-01-08"),
+    ...     Locations.from_tessellation(places),
+    ...     diary,
+    ...     social_graph=[("ann", "bob"), ("bob", "cat")],
+    ...     random_state=0,
+    ... )
+    >>> sorted(set(trajectory["uid"]))
+    ['ann', 'bob', 'cat']
     """
 
-    def __init__(self, name="STS-EPR", rho=0.6, gamma=0.21, alpha=0.2):
+    def __init__(self, name: str = "STS-EPR", rho: float = 0.6, gamma: float = 0.21, alpha: float = 0.2) -> None:
         self.name = name
         self.rho = rho
         self.gamma = gamma
@@ -110,41 +142,45 @@ class STS_epr:
 
     def generate(
         self,
-        start_date,
-        end_date,
-        spatial_tessellation,
-        diary_generator,
-        social_graph="random",
-        n_agents=500,
-        rsl=False,
-        distance_matrix=None,
-        relevance_column=None,
-        min_relevance=0.1,
-        dt_update_mobSim=24 * 7,
-        indipendency_window=0.5,
-        random_state=None,
-    ):
+        start_date: datetime.datetime,
+        end_date: datetime.datetime,
+        spatial_tessellation: Locations,
+        diary_generator: MarkovDiaryGenerator,
+        social_graph: str | list[tuple[Hashable, Hashable]] = "random",
+        n_agents: int = 500,
+        rsl: bool = False,
+        distance_matrix: np.ndarray | Sequence[Sequence[float]] | None = None,
+        relevance_column: str | None = None,
+        min_relevance: float = 0.1,
+        dt_update_mobSim: float = 24 * 7,
+        indipendency_window: float = 0.5,
+        random_state: int | None = None,
+    ) -> TrajDataFrame:
         """Simulate a socially connected population from ``start_date`` to ``end_date``.
+
+        1. Take the coordinates and relevances of the locations.
+        2. Build the friendship graph (`fastmob.models._social`).
+        3. Draw one mobility diary per agent from ``diary_generator``, in time slots of its granularity.
+        4. Simulate all agents in Rust (``fastmob-core/src/models/sts_epr.rs``).
+        5. Name the agents after the users of the edge list and sort by user and time.
 
         Parameters
         ----------
         start_date : pandas.Timestamp or datetime
-            Start time of the simulation.
+            Start time of the simulation. A naive one is read as UTC.
         end_date : pandas.Timestamp or datetime
-            End time of the simulation.
-        spatial_tessellation : DataFrame or GeoDataFrame
-            Division of the territory into locations. Must include either a
-            ``geometry`` column or explicit ``lat`` / ``lng`` columns, and a
-            relevance column. Must contain at least 3 tiles.
+            End time of the simulation. A naive one is read as UTC.
+        spatial_tessellation : Locations
+            Global catalogue of at least 3 locations with a relevance column.
         diary_generator : MarkovDiaryGenerator
             A fitted `MarkovDiaryGenerator` that supplies the temporal
             mobility diary for each agent.
         social_graph : ``"random"`` or list of (uid, uid) tuples, optional
             Social network for the agents.
 
-            - ``"random"`` — a random geometric graph is generated automatically.
-            - A list of ``(uid_a, uid_b)`` edge tuples — the number of agents is
-              inferred from the unique node set.
+            - ``"random"``: a random geometric graph on ``n_agents`` agents.
+            - A list of ``(uid_a, uid_b)`` edge tuples: there is one agent per distinct uid and
+              ``n_agents`` is ignored (but must still be positive).
 
             The default is ``"random"``.
         n_agents : int, optional
@@ -153,13 +189,13 @@ class STS_epr:
             If ``True``, the starting location for each agent is sampled with
             probability proportional to the location's relevance. If ``False``,
             it is chosen uniformly at random. The default is ``False``.
-        distance_matrix : numpy.ndarray or None, optional
+        distance_matrix : array-like of float or None, optional
             Pre-computed ``(n_locs, n_locs)`` distance matrix in kilometres. If
             ``None``, the Rust simulator uses cached gravity OD rows instead of a
             full matrix. The default is ``None``.
         relevance_column : str or None, optional
-            Name of the column in ``spatial_tessellation`` used as location
-            relevance. The default is ``None`` (falls back to ``"relevance"``).
+            Column of the locations used as relevance. The default is ``None``,
+            which means ``"relevance"``.
         min_relevance : float, optional
             Value substituted for any zero-relevance location to avoid division by
             zero. The default is ``0.1``.
@@ -171,22 +207,50 @@ class STS_epr:
             The default is ``0.5``.
         random_state : int or None, optional
             Random seed for reproducibility. The default is ``None``.
+
         Returns
         -------
-        DataFrame
+        TrajDataFrame
             Synthetic trajectories with columns ``uid``, ``datetime``, ``lat``,
-            and ``lng``.
+            and ``lng``, in the backend of the locations.
 
         Raises
         ------
         TypeError
-            If ``diary_generator`` is not a `MarkovDiaryGenerator` or
-            ``rsl`` is not a bool.
+            If ``diary_generator`` is not a `MarkovDiaryGenerator`, ``rsl`` is not a bool,
+            ``spatial_tessellation`` is not a ``Locations`` catalogue, or ``social_graph`` is neither a string
+            nor a list.
         ValueError
-            If ``n_agents <= 0``, ``start_date > end_date``, ``social_graph`` is
-            an empty list, or the social graph string is not ``"random"``.
+            If ``n_agents <= 0``, ``start_date > end_date``, the diary generator is not fitted, there are
+            fewer than 3 locations, ``social_graph`` is an empty list, or it is a string other than
+            ``"random"``.
         IndexError
-            If ``relevance_column`` is not found in ``spatial_tessellation``.
+            If the relevance column is not found in ``spatial_tessellation``.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import STS_epr, MarkovDiaryGenerator
+        >>> visits = pd.DataFrame({
+        ...     "uid": 1,
+        ...     "datetime": pd.date_range("2020-01-01", periods=48, freq="h"),
+        ...     "location": ([0] * 8 + [1] * 9 + [0] * 7) * 2,
+        ... })
+        >>> diary_generator = MarkovDiaryGenerator()
+        >>> diary_generator.fit(visits, n_individuals=1)
+        >>> places = pd.DataFrame({"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1]})
+        >>> locations = Locations.from_tessellation(places.assign(relevance=[1, 2, 3]))
+        >>> trajectory = STS_epr().generate(
+        ...     pd.Timestamp("2020-01-01"),
+        ...     pd.Timestamp("2020-01-03"),
+        ...     locations,
+        ...     diary_generator,
+        ...     n_agents=2,
+        ...     random_state=0,
+        ... )
+        >>> sorted(set(trajectory["uid"]))
+        [1, 2]
         """
         if not isinstance(diary_generator, MarkovDiaryGenerator):
             raise TypeError("Argument `diary_generator` should be of type MarkovDiaryGenerator.")
@@ -199,79 +263,54 @@ class STS_epr:
         if getattr(diary_generator, "_cdf_matrix_flat", None) is None:
             raise ValueError("diary_generator has not been fitted. Call fit() first.")
 
-        if not isinstance(spatial_tessellation, Locations):
-            raise TypeError(
-                "Spatial generation models require Locations(scope='global'); use Locations.from_tessellation(...) for legacy inputs"
-            )
-        prepared = spatial_tessellation.model_input()
+        prepared = require_model_locations(spatial_tessellation)
         tessellation = prepared.frame
         if len(tessellation) < 3:
             raise ValueError("Argument `spatial_tessellation` must contain at least 3 tiles.")
         lats = prepared.latitudes
         lngs = prepared.longitudes
 
-        col = relevance_column if relevance_column is not None else "relevance"
-        if col not in tessellation.columns:
-            raise IndexError(f"Column '{col}' not found in spatial_tessellation.")
-        relevances = pc.if_else(
-            pc.equal(prepared.values(col), 0.0),
-            pa.scalar(float(min_relevance)),
-            prepared.values(col),
-        )
+        column = relevance_column if relevance_column is not None else RELEVANCE
+        if column not in tessellation.columns:
+            raise IndexError(f"Column '{column}' not found in spatial_tessellation.")
+        relevances = prepared.values(column)
+        relevances = pc.if_else(pc.equal(relevances, 0.0), pa.scalar(float(min_relevance)), relevances)
 
         if distance_matrix is not None:
             flat_distances = pa.array([distance for row in distance_matrix for distance in row], type=pa.float64())
         else:
             flat_distances = pa.array([], type=pa.float64())
 
-        start_ts = int(start_date.timestamp())
-        end_ts = int(end_date.timestamp())
-        total_h = (end_ts - start_ts) // 3600
+        start_ts = epoch_seconds(start_date)
+        end_ts = epoch_seconds(end_date)
+        slots_per_day = getattr(diary_generator, "_slots_per_day", 24)
+        total_slots = (end_ts - start_ts) // (SECONDS_PER_DAY // slots_per_day)
         indipendency_window_s = int(indipendency_window * 3600)
         dt_update_s = int(dt_update_mobSim * 3600)
         seed = int(random_state) if random_state is not None else None
 
-        map_ids = False
-        dict_gid_to_uid: dict = {}
-
-        if isinstance(social_graph, str):
-            if social_graph != "random":
-                raise ValueError("When `social_graph` is a str it must be 'random'.")
-            rng_seed = seed if seed is not None else secrets.randbits(31)
-            neighbor_starts, neighbors = _core.model_social_graph_random_geometric_arrow(n_agents, 0.5, rng_seed)
-        elif isinstance(social_graph, list):
-            if len(social_graph) == 0:
-                raise ValueError("Argument `social_graph` cannot be an empty list.")
-            user_ids = sorted({uid for edge in social_graph for uid in edge})
-            dict_uid_to_gid = {uid: gid for gid, uid in enumerate(user_ids)}
-            dict_gid_to_uid = {gid: uid for uid, gid in dict_uid_to_gid.items()}
-            n_agents = len(user_ids)
-            map_ids = True
-            srcs = pa.array([dict_uid_to_gid[a] for a, _ in social_graph], type=pa.int64())
-            dsts = pa.array([dict_uid_to_gid[b] for _, b in social_graph], type=pa.int64())
-            neighbor_starts, neighbors = _core.model_social_graph_edges_to_csr_arrow(srcs, dsts, n_agents)
-        else:
-            raise TypeError("Argument `social_graph` should be a string or a list.")
-
+        graph = _build_social_graph(social_graph, n_agents, seed)
         diary_seed = seed if seed is not None else secrets.randbits(31)
-        flat_ts, flat_locs, d_starts, d_ends = _core.markov_diary_batch_generate_arrow(
+        # The diary of agent `i` is the slice `diary_starts[i]:diary_ends[i]` of the two flat arrays.
+        diary_timestamps, diary_locations, diary_starts, diary_ends = _core.markov_diary_batch_generate_arrow(
             diary_generator._cdf_matrix_flat,
-            total_h,
+            total_slots,
             start_ts,
-            n_agents,
+            graph.n_agents,
             diary_seed,
+            slots_per_day,
         )
         agent_ids, lats_out, lngs_out, timestamps = _core.model_sts_epr_simulate_agents_arrow(
             lats,
             lngs,
             relevances,
             flat_distances,
-            neighbor_starts,
-            neighbors,
-            flat_ts,
-            flat_locs,
-            pa.array(d_starts, type=pa.int64()),
-            pa.array(d_ends, type=pa.int64()),
+            graph.neighbor_starts,
+            graph.neighbors,
+            diary_timestamps,
+            diary_locations,
+            pa.array(diary_starts, type=pa.int64()),
+            pa.array(diary_ends, type=pa.int64()),
             float(self.rho),
             float(self.gamma),
             float(self.alpha),
@@ -279,29 +318,11 @@ class STS_epr:
             end_ts,
             indipendency_window_s,
             dt_update_s,
-            n_agents,
+            graph.n_agents,
             seed,
-            None,
+            None,  # starting locations: the kernel picks them, weighted by relevance when `rsl`
             rsl,
         )
-
-        agent_values = agent_ids.to_pylist()
-        if map_ids:
-            # The Rust kernel numbers agents from 1 (see fastmob-core/src/models/sts_epr.rs); the gid map is 0-based.
-            uid_out = [dict_gid_to_uid[int(g) - 1] for g in agent_values]
-        else:
-            uid_out = agent_values
-        return TrajDataFrame(
-            nw.from_dict(
-                {
-                    "uid": uid_out,
-                    "lat": pa.array(lats_out),
-                    "lng": pa.array(lngs_out),
-                    "datetime": pc.cast(pa.array(timestamps), pa.timestamp("s")),
-                },
-                backend=tessellation.implementation,
-            )
-            .sort(["uid", "datetime"])
-            .select(["uid", "datetime", "lat", "lng"])
-            .to_native()
+        return _trajectory_frame(
+            graph.agent_uids(agent_ids), lats_out, lngs_out, timestamps, tessellation.implementation
         )

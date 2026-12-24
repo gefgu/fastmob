@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
 
-from fastmob.measures.fitting.distance_distribution import fit_distance_distribution
+from ._fit import _flat_array, fit_distance_distribution
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 
 def select_xmin(
-    values: Any,
+    values: ArrayLike,
     family: str = "truncated_powerlaw",
     *,
-    candidates: Any = None,
+    candidates: ArrayLike | None = None,
     n_candidates: int = 30,
     min_values: int = 100,
     **kwargs: Any,
@@ -28,6 +31,10 @@ def select_xmin(
     final fit do not include the uncertainty about ``xmin``: report the selected value and how the estimate moves over
     the candidates (the table). The KS distance is computed on the bin edges of each fit, and a lower
     ``xmin`` leaves more values, so a family that does not describe the small values gets a high ``xmin``.
+
+    1. Choose the candidates.
+    2. Fit the family above each candidate that leaves at least ``min_values`` values, without bootstrap.
+    3. Tabulate the fits and mark the one with the smallest KS distance.
 
     Parameters
     ----------
@@ -76,7 +83,7 @@ def select_xmin(
         raise ValueError("select_xmin chooses xmin; give candidates= to restrict the values tried")
     kwargs.pop("n_bootstrap", None)
     kwargs.pop("n_gof", None)
-    raw = np.asarray(values.to_numpy() if hasattr(values, "to_numpy") else values, dtype=float).ravel()
+    raw = _flat_array(values, float)
     positive = np.sort(raw[np.isfinite(raw) & (raw > 0)])
     if positive.size < max(min_values, 20):
         raise ValueError("Too few positive values to select xmin")
@@ -89,9 +96,9 @@ def select_xmin(
         grid = np.sort(np.asarray(candidates, dtype=float))
         grid = grid[grid > 0]
     fits = []
-    upper = kwargs.get("xmax")
+    xmax = kwargs.get("xmax")
     for lo in grid:
-        inside = positive >= lo if upper is None else (positive >= lo) & (positive <= upper)
+        inside = positive >= lo if xmax is None else (positive >= lo) & (positive <= xmax)
         if inside.sum() < min_values:
             continue
         fits.append(fit_distance_distribution(positive, family, xmin=float(lo), n_bootstrap=0, **kwargs))

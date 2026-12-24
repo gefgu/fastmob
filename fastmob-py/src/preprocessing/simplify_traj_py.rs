@@ -8,9 +8,10 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::run_indexed_timed_coordinate_arrow_ms;
-use crate::utils::{arrow_values, as_f64_array, bool_results_into_arrow};
+use crate::adapters::trajectory::{TimedRows, run_timed_coordinate_rows_arrow_ms};
+use crate::utils::bool_results_into_arrow;
 
+/// Settings of trajectory simplification.
 #[pyclass(name = "SimplifyConfig", from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PySimplifyConfig(pub CoreSimplifyConfig);
@@ -60,54 +61,33 @@ impl PySimplifyConfig {
     }
 }
 
-fn arrow_bool_output(py: Python<'_>, values: Vec<bool>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, bool_results_into_arrow(values))?.into_any())
-}
-
+/// Keep mask of simplification, with timestamps in milliseconds.
+///
+/// With `sorted_indices`, each user's rows are collected through them. Without, the rows must
+/// already be grouped by user and are read where they are (see below).
+///
+///
+/// Without `sorted_indices`, rows are grouped by user with no null and no non-finite value (and,
+/// for the timed kernels, in time order unless stored order is wanted): they are read in place.
 #[pyfunction]
-pub fn simplify_trajectory_presorted(
+pub fn simplify_trajectory_indexed(
     py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    timestamps_s: ArrowPyArray,
-    ranges: Vec<(usize, usize)>,
-    config: PySimplifyConfig,
-) -> PyResult<Py<PyAny>> {
-    let latitudes = as_f64_array(latitudes, "latitudes")?;
-    let longitudes = as_f64_array(longitudes, "longitudes")?;
-    let timestamps_s = as_f64_array(timestamps_s, "timestamps_s")?;
-    let keep_mask = py.detach(|| {
-        simplify_trajectory_impl(
-            arrow_values(&latitudes),
-            arrow_values(&longitudes),
-            arrow_values(&timestamps_s),
-            &ranges,
-            &config.0,
-        )
-    });
-    arrow_bool_output(py, keep_mask)
-}
-
-#[pyfunction]
-#[allow(clippy::too_many_arguments)]
-pub fn simplify_trajectory_indexed<'py>(
-    py: Python<'py>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    sorted_indices: Option<ArrowPyArray>,
+    ends: ArrowPyArray,
     config: PySimplifyConfig,
-) -> PyResult<Py<PyAny>> {
-    let keep_mask = run_indexed_timed_coordinate_arrow_ms(
+) -> PyResult<ArrowPyArray> {
+    let keep_mask = run_timed_coordinate_rows_arrow_ms(
         py,
         latitudes,
         longitudes,
         timestamps_ms,
         sorted_indices,
         ends,
-        |view| {
-            simplify_trajectory_indexed_impl(
+        |rows| match rows {
+            TimedRows::Indexed(view) => simplify_trajectory_indexed_impl(
                 view.coordinates.latitudes,
                 view.coordinates.longitudes,
                 view.coordinates.times,
@@ -115,8 +95,15 @@ pub fn simplify_trajectory_indexed<'py>(
                 view.ends,
                 view.valid_rows,
                 &config.0,
-            )
+            ),
+            TimedRows::InPlace(view, ranges) => simplify_trajectory_impl(
+                view.latitudes,
+                view.longitudes,
+                view.times,
+                ranges,
+                &config.0,
+            ),
         },
     )?;
-    arrow_bool_output(py, keep_mask)
+    Ok(bool_results_into_arrow(keep_mask))
 }

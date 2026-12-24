@@ -1,51 +1,61 @@
+"""Nearest reference point of each query point, shared by graph snapping and the POI joins."""
+
 from __future__ import annotations
 
-import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from fastmob.utils._common import _as_arrow
 
 
 def nearest_candidate(
-    query_lat: np.ndarray,
-    query_lng: np.ndarray,
-    ref_lat: np.ndarray,
-    ref_lng: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
+    query_lat: pa.Array,
+    query_lng: pa.Array,
+    ref_lat: pa.Array,
+    ref_lng: pa.Array,
+    max_distance_m: float = float("inf"),
+) -> tuple[pa.Array, pa.Array]:
     """Find each query point's nearest reference point by exact Haversine distance.
 
-    The spatial index and queries execute in Rust on Arrow arrays. The public
-    NumPy-shaped helper remains for the integration module's existing adapter
-    contract.
+    1. With no query or no reference points, matches nothing.
+    2. Otherwise builds the spatial index and runs the queries in Rust.
+    3. Turns the kernel's ``-1`` (no match, for example a NaN query point) into a null.
 
     Parameters
     ----------
-    query_lat : np.ndarray
-        Points to look up.
-    query_lng : np.ndarray
-        Points to look up.
-    ref_lat : np.ndarray
-        Reference points to search (e.g. graph nodes, POIs, events).
-    ref_lng : np.ndarray
-        Reference points to search (e.g. graph nodes, POIs, events).
+    query_lat : pyarrow.Array
+        ``float64`` latitudes to look up, without nulls.
+    query_lng : pyarrow.Array
+        ``float64`` longitudes to look up, without nulls.
+    ref_lat : pyarrow.Array
+        ``float64`` latitudes of the reference points (e.g. POIs), without nulls.
+    ref_lng : pyarrow.Array
+        ``float64`` longitudes of the reference points, without nulls.
+    max_distance_m : float, optional
+        Longest distance to match over, in metres. Default: no limit.
 
     Returns
     -------
-    (indices, distances_m)
-        ``indices`` is each query point's nearest reference row index (into
-        `ref_lat`/`ref_lng`), ``-1`` if `ref_lat` is empty; ``distances_m``
-        is its exact Haversine distance, ``inf`` in that same case.
-    """
-    import pyarrow as pa
+    rows : pyarrow.Array
+        ``int64`` row of each query point's nearest reference point, null where there is none. Ready for `pc.take`.
+    distances_m : pyarrow.Array
+        ``float64`` distance to that point in metres, ``inf`` where there is none.
 
+    Examples
+    --------
+    >>> import pyarrow as pa
+    >>> rows, distances = nearest_candidate(
+    ...     pa.array([0.0, float("nan")]), pa.array([0.0, 0.0]), pa.array([1.0, 0.0]), pa.array([0.0, 0.0])
+    ... )
+    >>> rows.to_pylist(), distances.to_pylist()
+    ([1, None], [0.0, inf])
+    """
     from fastmob._core import nearest_nodes_arrow
 
-    n = len(query_lat)
-    if len(ref_lat) == 0 or n == 0:
-        return np.full(n, -1, dtype=np.int64), np.full(n, np.inf, dtype=np.float64)
+    n_queries = len(query_lat)
+    if len(ref_lat) == 0 or n_queries == 0:
+        return pa.nulls(n_queries, pa.int64()), pa.repeat(pa.scalar(float("inf")), n_queries)
 
-    indices, distances_m = nearest_nodes_arrow(
-        pa.array(query_lat, type=pa.float64()),
-        pa.array(query_lng, type=pa.float64()),
-        pa.array(ref_lat, type=pa.float64()),
-        pa.array(ref_lng, type=pa.float64()),
-        float("inf"),
-    )
-    return np.asarray(indices, dtype=np.int64), np.asarray(distances_m, dtype=np.float64)
+    rows, distances_m = nearest_nodes_arrow(query_lat, query_lng, ref_lat, ref_lng, max_distance_m)
+    rows = _as_arrow(rows)
+    return pc.if_else(pc.greater_equal(rows, 0), rows, pa.scalar(None, pa.int64())), _as_arrow(distances_m)

@@ -1,28 +1,24 @@
 from __future__ import annotations
 
-from typing import Any
+from narwhals.typing import IntoDataFrame
 
-import narwhals as nw
+from fastmob._core import uncorrelated_entropy_indexed, uncorrelated_entropy_presorted
+from fastmob.core.base import BaseDataFrame, unwrap_native
+from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _from_native, _skip_missing_coordinates
+from fastmob.utils._user_ranges import _run_in_place_or_indexed, _uid_arrow
 
-from fastmob._core import uncorrelated_entropy_indexed
-from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_indexed_user_ranges,
-    _detect_trajectory_columns,
-    _to_native,
-)
+from ._shared import _to_user_frame
 
 
 def uncorrelated_entropy(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     normalize: bool = False,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the uncorrelated entropy of mobility for each user.
 
     Uncorrelated entropy is the Shannon entropy over the distribution of
@@ -35,67 +31,49 @@ def uncorrelated_entropy(
     where \\(p_i\\) is the fraction of visits to location \\(i\\) out of the
     user's total visits.  A location is a unique exact ``(lat, lng)`` pair.
 
-    When ``normalize=True`` the result is divided by \\(\\log_2(n)\\) (the
-    random entropy) so the output lies in ``[0, 1]``.  If the user visits
-    only one distinct location the entropy is 0; dividing by 0 is avoided
-    by returning 0 directly.
+    1. Resolves the column names, casts the coordinates to ``Float64`` and groups the rows by
+       user. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
+    2. In Rust, counts the visits to each location, skipping rows without a valid coordinate,
+       and takes the entropy of their shares. Rows already grouped are read in place
+       (``uncorrelated_entropy_presorted``), others through an index
+       (``uncorrelated_entropy_indexed``). A user with one location, or none, gets 0.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
     normalize : bool, optional
-        When True, divide the Shannon entropy by \\(\\log_2(n_\\mathrm{distinct})\\)
-        to normalise into ``[0, 1]``.  Default False.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+        When True, divide the entropy by \\(\\log_2(n_\\mathrm{distinct})\\) so it lies in
+        ``[0, 1]``. Default False.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
 
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "uncorrelated_entropy"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[uid_col, "uncorrelated_entropy"]`` (without the uid
+        column for a single individual), in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import uncorrelated_entropy
-    >>> result = uncorrelated_entropy(df)
-    >>> print(result.round({"uncorrelated_entropy": 3}).head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03", "2020-01-04"]),
+    ...     "lat": [0.0, 1.0, 0.0, 1.0],
+    ...     "lng": [0.0, 1.0, 0.0, 1.0],
+    ... })
+    >>> print(uncorrelated_entropy(traj).to_string(index=False))
      uid  uncorrelated_entropy
-       0                 7.442
-       1                 3.650
-       2                 6.908
+       1                   1.0
 
     References
     ----------
@@ -108,25 +86,29 @@ def uncorrelated_entropy(
     random_entropy : Maximum possible entropy assuming uniform visitation.
     real_entropy : Entropy that captures temporal order and frequency of visits.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    _datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df = _from_native(unwrap_native(traj))
+    df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
+
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    # Order-independent, and both kernels skip invalid points, so grouping is all the in-place one asks for.
+    uid_values, entropies = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
+        None,
+        lambda ends: uncorrelated_entropy_presorted(lats, lngs, ends, normalize),
+        lambda indices, ends: uncorrelated_entropy_indexed(lats, lngs, indices, ends, normalize),
+        keep_dictionary=True,
     )
+    entropies = _as_arrow(entropies)
 
-    uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col)
-
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    entropies = _as_arrow(uncorrelated_entropy_indexed(lats_data, lngs_data, indices, ends, normalize))
-
-    if uid_col is None:
-        return _to_native({"uncorrelated_entropy": entropies}, df)
-    return _to_native({uid_col: uid_values, "uncorrelated_entropy": entropies}, df)
+    return _to_user_frame(df, uid_col, uid_values, {"uncorrelated_entropy": entropies})

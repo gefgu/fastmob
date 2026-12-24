@@ -1,9 +1,7 @@
-use std::sync::Arc;
+//! RECAST: classify the edges of a co-presence network as friends, bridges, acquaintances
+//! or random.
 
-use arrow_array::{
-    Array, ArrayRef, Float32Array, Float64Array, Int64Array, UInt8Array, UInt32Array, UInt64Array,
-};
-use arrow_buffer::ScalarBuffer;
+use arrow_array::{Float32Array, Float64Array, Int64Array, UInt8Array, UInt32Array, UInt64Array};
 use fastmob_core::social::co_presence_network::{
     aggregate_flat_events, event_graphs, expected_degree_graph, flatten_events,
     local_clustering_coefficients, recast_classify, rnd_graph, t_rnd_graph, topological_overlaps,
@@ -15,63 +13,23 @@ use pyo3::prelude::*;
 use pyo3::types::PyList;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-fn u32_values(input: ArrowPyArray, name: &str) -> PyResult<ScalarBuffer<u32>> {
-    let (array, _) = input.into_inner();
-    let values = array
-        .as_any()
-        .downcast_ref::<UInt32Array>()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint32 Arrow array for {name}")))?;
-    if values.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(values.values().clone())
-}
-fn u64_values(input: ArrowPyArray, name: &str) -> PyResult<ScalarBuffer<u64>> {
-    let (array, _) = input.into_inner();
-    let values = array
-        .as_any()
-        .downcast_ref::<UInt64Array>()
-        .ok_or_else(|| PyValueError::new_err(format!("expected uint64 Arrow array for {name}")))?;
-    if values.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(values.values().clone())
-}
-fn i64_values(input: ArrowPyArray, name: &str) -> PyResult<ScalarBuffer<i64>> {
-    let (array, _) = input.into_inner();
-    let values = array
-        .as_any()
-        .downcast_ref::<Int64Array>()
-        .ok_or_else(|| PyValueError::new_err(format!("expected int64 Arrow array for {name}")))?;
-    if values.null_count() > 0 {
-        return Err(PyValueError::new_err(format!(
-            "Arrow array for {name} must not contain nulls"
-        )));
-    }
-    Ok(values.values().clone())
-}
-fn arrow<T: Array + 'static>(values: T) -> ArrowPyArray {
-    ArrowPyArray::from_array_ref(Arc::new(values) as ArrayRef)
-}
+use crate::utils::{arrow_values, as_i64_array, as_u32_array, as_u64_array, into_arrow};
+
 fn validate_lengths(from: &[u32], to: &[u32]) -> PyResult<()> {
     if from.len() != to.len() {
-        Err(PyValueError::new_err(
+        return Err(PyValueError::new_err(
             "edge_from and edge_to must have the same length",
-        ))
-    } else {
-        Ok(())
+        ));
     }
+    Ok(())
 }
 
+/// Check an edge list over the nodes `0..node_count`.
 fn validate_graph(node_count: usize, from: &[u32], to: &[u32]) -> PyResult<()> {
     validate_lengths(from, to)?;
     if from
         .iter()
-        .chain(to.iter())
+        .chain(to)
         .any(|&node| node as usize >= node_count)
     {
         return Err(PyValueError::new_err(
@@ -81,6 +39,80 @@ fn validate_graph(node_count: usize, from: &[u32], to: &[u32]) -> PyResult<()> {
     Ok(())
 }
 
+/// Do `offsets` start at 0, end at `edge_count` and never decrease?
+fn offsets_cover(offsets: &[u64], edge_count: usize) -> bool {
+    offsets.first() == Some(&0)
+        && offsets.last().copied() == Some(edge_count as u64)
+        && offsets.windows(2).all(|pair| pair[0] <= pair[1])
+}
+
+/// The contact columns: who was where, from when to when.
+struct Contacts {
+    users: UInt32Array,
+    locations: UInt32Array,
+    starts: Int64Array,
+    ends: Int64Array,
+}
+
+impl Contacts {
+    fn new(
+        users: ArrowPyArray,
+        locations: ArrowPyArray,
+        starts_ms: ArrowPyArray,
+        ends_ms: ArrowPyArray,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            users: as_u32_array(users, "users")?,
+            locations: as_u32_array(locations, "locations")?,
+            starts: as_i64_array(starts_ms, "starts_ms")?,
+            ends: as_i64_array(ends_ms, "ends_ms")?,
+        })
+    }
+
+    /// The columns have one length, and `min_contact_ms` is positive.
+    fn check_shape(&self, min_contact_ms: i64) -> PyResult<()> {
+        let length = self.users.len();
+        if length != self.locations.len()
+            || length != self.starts.len()
+            || length != self.ends.len()
+        {
+            return Err(PyValueError::new_err(
+                "users, locations, starts_ms and ends_ms must have the same length",
+            ));
+        }
+        if min_contact_ms <= 0 {
+            return Err(PyValueError::new_err("min_contact_ms must be positive"));
+        }
+        Ok(())
+    }
+
+    /// No contact ends before it starts.
+    fn check_intervals(&self) -> PyResult<()> {
+        let starts = arrow_values(&self.starts);
+        if arrow_values(&self.ends)
+            .iter()
+            .zip(starts)
+            .any(|(end, start)| end < start)
+        {
+            return Err(PyValueError::new_err("ends_ms must be >= starts_ms"));
+        }
+        Ok(())
+    }
+
+    /// All the checks of the classification functions.
+    fn check_recast_args(&self, min_contact_ms: i64, p_rnd: f64, replicas: usize) -> PyResult<()> {
+        self.check_shape(min_contact_ms)?;
+        if !(0.0..=1.0).contains(&p_rnd) {
+            return Err(PyValueError::new_err("p_rnd must be between 0 and 1"));
+        }
+        if replicas == 0 {
+            return Err(PyValueError::new_err("replicas must be at least 1"));
+        }
+        self.check_intervals()
+    }
+}
+
+/// Local clustering coefficient of every node.
 #[pyfunction]
 #[pyo3(name = "recast_local_clustering_coefficients")]
 pub fn recast_local_clustering_coefficients_py<'py>(
@@ -97,6 +129,7 @@ pub fn recast_local_clustering_coefficients_py<'py>(
         .into_pyarray(py))
 }
 
+/// Topological overlap of every edge.
 #[pyfunction]
 #[pyo3(name = "recast_topological_overlaps")]
 pub fn recast_topological_overlaps_py<'py>(
@@ -113,6 +146,7 @@ pub fn recast_topological_overlaps_py<'py>(
         .into_pyarray(py))
 }
 
+/// Random graph whose nodes have the given degrees in expectation.
 #[pyfunction]
 #[pyo3(name = "recast_expected_degree_graph")]
 pub fn recast_expected_degree_graph_py<'py>(
@@ -121,16 +155,18 @@ pub fn recast_expected_degree_graph_py<'py>(
     seed: u64,
 ) -> PyResult<(Bound<'py, PyArray1<u32>>, Bound<'py, PyArray1<u32>>)> {
     let degrees = degrees.as_slice()?;
-    if degrees.iter().any(|&degree| degree > usize::MAX as u64) {
-        return Err(PyValueError::new_err(
-            "degrees exceed this platform's supported range",
-        ));
-    }
-    let degree: Vec<usize> = degrees.iter().map(|&value| value as usize).collect();
+    let degree = degrees
+        .iter()
+        .map(|&value| usize::try_from(value))
+        .collect::<Result<Vec<usize>, _>>()
+        .map_err(|_| PyValueError::new_err("degrees exceed this platform's supported range"))?;
     let (from, to) = py.detach(|| expected_degree_graph(&degree, seed));
     Ok((from.into_pyarray(py), to.into_pyarray(py)))
 }
 
+/// Merge the edges of all event graphs, as `(from, to, persistence)`.
+///
+/// `edge_offsets` splits the edge columns by graph.
 #[pyfunction]
 #[pyo3(name = "recast_aggregate_event_graphs")]
 pub fn recast_aggregate_event_graphs_py(
@@ -139,59 +175,26 @@ pub fn recast_aggregate_event_graphs_py(
     edge_from: ArrowPyArray,
     edge_to: ArrowPyArray,
 ) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
-    let offsets = u64_values(edge_offsets, "edge_offsets")?;
-    let from = u32_values(edge_from, "edge_from")?;
-    let to = u32_values(edge_to, "edge_to")?;
-    if from.len() != to.len() {
-        return Err(PyValueError::new_err(
-            "edge_from and edge_to must have the same length",
-        ));
-    }
-    if offsets.is_empty()
-        || offsets.first() != Some(&0)
-        || offsets.last().copied() != Some(from.len() as u64)
-        || offsets.windows(2).any(|pair| pair[0] > pair[1])
-    {
+    let offsets = as_u64_array(edge_offsets, "edge_offsets")?;
+    let from = as_u32_array(edge_from, "edge_from")?;
+    let to = as_u32_array(edge_to, "edge_to")?;
+    let offsets = arrow_values(&offsets);
+    let (from, to) = (arrow_values(&from), arrow_values(&to));
+    validate_lengths(from, to)?;
+    if !offsets_cover(offsets, from.len()) {
         return Err(PyValueError::new_err(
             "edge_offsets must start at 0, end at edge count, and be non-decreasing",
         ));
     }
-    let (from, to, persistence) = py.detach(|| aggregate_flat_events(&offsets, &from, &to));
+    let (from, to, persistence) = py.detach(|| aggregate_flat_events(offsets, from, to));
     Ok((
-        arrow(UInt32Array::from(from)),
-        arrow(UInt32Array::from(to)),
-        arrow(Float64Array::from(persistence)),
+        into_arrow(UInt32Array::from(from)),
+        into_arrow(UInt32Array::from(to)),
+        into_arrow(Float64Array::from(persistence)),
     ))
 }
-fn validate_recast_args(
-    users: &[u32],
-    locations: &[u32],
-    starts: &[i64],
-    ends: &[i64],
-    min_contact_ms: i64,
-    p_rnd: f64,
-    replicas: usize,
-) -> PyResult<()> {
-    if users.len() != locations.len() || users.len() != starts.len() || users.len() != ends.len() {
-        return Err(PyValueError::new_err(
-            "users, locations, starts_ms and ends_ms must have the same length",
-        ));
-    }
-    if min_contact_ms <= 0 {
-        return Err(PyValueError::new_err("min_contact_ms must be positive"));
-    }
-    if !(0.0..=1.0).contains(&p_rnd) {
-        return Err(PyValueError::new_err("p_rnd must be between 0 and 1"));
-    }
-    if replicas == 0 {
-        return Err(PyValueError::new_err("replicas must be at least 1"));
-    }
-    if ends.iter().zip(starts).any(|(end, start)| end < start) {
-        return Err(PyValueError::new_err("ends_ms must be >= starts_ms"));
-    }
-    Ok(())
-}
-
+/// One co-presence graph per UTC day, as `(window_starts_ms, edge_offsets, edge_from,
+/// edge_to)`.
 #[pyfunction]
 #[pyo3(name = "recast_event_graphs")]
 pub fn recast_event_graphs_py(
@@ -202,41 +205,32 @@ pub fn recast_event_graphs_py(
     ends_ms: ArrowPyArray,
     min_contact_ms: i64,
 ) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
-    let users = u32_values(users, "users")?;
-    let locations = u32_values(locations, "locations")?;
-    let starts = i64_values(starts_ms, "starts_ms")?;
-    let ends = i64_values(ends_ms, "ends_ms")?;
-    if users.len() != locations.len() || users.len() != starts.len() || users.len() != ends.len() {
-        return Err(PyValueError::new_err(
-            "users, locations, starts_ms and ends_ms must have the same length",
-        ));
-    }
-    if min_contact_ms <= 0 {
-        return Err(PyValueError::new_err("min_contact_ms must be positive"));
-    }
-    if ends.iter().zip(&starts).any(|(end, start)| end < start) {
-        return Err(PyValueError::new_err("ends_ms must be >= starts_ms"));
-    }
+    let contacts = Contacts::new(users, locations, starts_ms, ends_ms)?;
+    contacts.check_shape(min_contact_ms)?;
+    contacts.check_intervals()?;
     let graph = py.detach(|| {
         flatten_events(&event_graphs(
-            &users,
-            &locations,
-            &starts,
-            &ends,
+            arrow_values(&contacts.users),
+            arrow_values(&contacts.locations),
+            arrow_values(&contacts.starts),
+            arrow_values(&contacts.ends),
             min_contact_ms,
         ))
     });
     Ok((
-        arrow(Int64Array::from(graph.window_starts_ms)),
-        arrow(UInt64Array::from(graph.edge_offsets)),
-        arrow(UInt32Array::from(graph.edge_from)),
-        arrow(UInt32Array::from(graph.edge_to)),
+        into_arrow(Int64Array::from(graph.window_starts_ms)),
+        into_arrow(UInt64Array::from(graph.edge_offsets)),
+        into_arrow(UInt32Array::from(graph.edge_from)),
+        into_arrow(UInt32Array::from(graph.edge_to)),
     ))
 }
 
+/// Classify every edge: 0 friends, 1 bridges, 2 acquaintances, 3 random.
+///
+/// Returns `(edge_from, edge_to, persistence, topological_overlap, classes,
+/// persistence_threshold, overlap_threshold, time_steps)`.
 #[pyfunction]
 #[pyo3(name = "recast_classify")]
-#[allow(clippy::too_many_arguments)]
 pub fn recast_classify_py(
     py: Python<'_>,
     node_count: usize,
@@ -258,26 +252,15 @@ pub fn recast_classify_py(
     f64,
     usize,
 )> {
-    let users = u32_values(users, "users")?;
-    let locations = u32_values(locations, "locations")?;
-    let starts = i64_values(starts_ms, "starts_ms")?;
-    let ends = i64_values(ends_ms, "ends_ms")?;
-    validate_recast_args(
-        &users,
-        &locations,
-        &starts,
-        &ends,
-        min_contact_ms,
-        p_rnd,
-        replicas,
-    )?;
+    let contacts = Contacts::new(users, locations, starts_ms, ends_ms)?;
+    contacts.check_recast_args(min_contact_ms, p_rnd, replicas)?;
     let result = py.detach(|| {
         recast_classify(
             node_count,
-            &users,
-            &locations,
-            &starts,
-            &ends,
+            arrow_values(&contacts.users),
+            arrow_values(&contacts.locations),
+            arrow_values(&contacts.starts),
+            arrow_values(&contacts.ends),
             min_contact_ms,
             p_rnd,
             replicas,
@@ -285,17 +268,18 @@ pub fn recast_classify_py(
         )
     });
     Ok((
-        arrow(UInt32Array::from(result.edge_from)),
-        arrow(UInt32Array::from(result.edge_to)),
-        arrow(Float32Array::from(result.persistence)),
-        arrow(Float32Array::from(result.topological_overlap)),
-        arrow(UInt8Array::from(result.classes)),
+        into_arrow(UInt32Array::from(result.edge_from)),
+        into_arrow(UInt32Array::from(result.edge_to)),
+        into_arrow(Float32Array::from(result.persistence)),
+        into_arrow(Float32Array::from(result.topological_overlap)),
+        into_arrow(UInt8Array::from(result.classes)),
         result.persistence_threshold,
         result.overlap_threshold,
         result.time_steps,
     ))
 }
 
+/// Randomised version of one graph.
 #[pyfunction]
 #[pyo3(name = "recast_rnd")]
 pub fn recast_rnd_py(
@@ -305,21 +289,21 @@ pub fn recast_rnd_py(
     edge_to: ArrowPyArray,
     seed: u64,
 ) -> PyResult<(ArrowPyArray, ArrowPyArray)> {
-    let from = u32_values(edge_from, "edge_from")?;
-    let to = u32_values(edge_to, "edge_to")?;
-    validate_lengths(&from, &to)?;
-    if from.iter().chain(&to).any(|&x| x as usize >= node_count) {
-        return Err(PyValueError::new_err(
-            "edge endpoints must be smaller than node_count",
-        ));
-    }
-    let (from, to) = py.detach(|| rnd_graph(node_count, &from, &to, seed));
-    Ok((arrow(UInt32Array::from(from)), arrow(UInt32Array::from(to))))
+    let from = as_u32_array(edge_from, "edge_from")?;
+    let to = as_u32_array(edge_to, "edge_to")?;
+    let (from, to) = (arrow_values(&from), arrow_values(&to));
+    validate_graph(node_count, from, to)?;
+    let (from, to) = py.detach(|| rnd_graph(node_count, from, to, seed));
+    Ok((
+        into_arrow(UInt32Array::from(from)),
+        into_arrow(UInt32Array::from(to)),
+    ))
 }
 
+/// Randomised version of a sequence of daily graphs, in the layout of
+/// `recast_event_graphs`.
 #[pyfunction]
 #[pyo3(name = "recast_t_rnd")]
-#[allow(clippy::too_many_arguments)]
 pub fn recast_t_rnd_py(
     py: Python<'_>,
     node_count: usize,
@@ -330,33 +314,36 @@ pub fn recast_t_rnd_py(
     replica: usize,
     seed: u64,
 ) -> PyResult<(ArrowPyArray, ArrowPyArray, ArrowPyArray, ArrowPyArray)> {
-    let windows = i64_values(window_starts_ms, "window_starts_ms")?;
-    let offsets = u64_values(edge_offsets, "edge_offsets")?;
-    let from = u32_values(edge_from, "edge_from")?;
-    let to = u32_values(edge_to, "edge_to")?;
-    validate_lengths(&from, &to)?;
-    if offsets.len() != windows.len() + 1
-        || offsets.first() != Some(&0)
-        || offsets.last().copied() != Some(from.len() as u64)
-        || offsets.windows(2).any(|x| x[0] > x[1])
-    {
+    let windows = as_i64_array(window_starts_ms, "window_starts_ms")?;
+    let offsets = as_u64_array(edge_offsets, "edge_offsets")?;
+    let from = as_u32_array(edge_from, "edge_from")?;
+    let to = as_u32_array(edge_to, "edge_to")?;
+    let windows = arrow_values(&windows);
+    let offsets = arrow_values(&offsets);
+    let (from, to) = (arrow_values(&from), arrow_values(&to));
+    validate_lengths(from, to)?;
+    if offsets.len() != windows.len() + 1 || !offsets_cover(offsets, from.len()) {
         return Err(PyValueError::new_err(
             "edge_offsets must start at 0, end at edge count, and have one entry per window plus one",
         ));
     }
-    let graph =
-        py.detach(|| t_rnd_graph(node_count, &windows, &offsets, &from, &to, replica, seed));
+    let graph = py.detach(|| t_rnd_graph(node_count, windows, offsets, from, to, replica, seed));
     Ok((
-        arrow(Int64Array::from(graph.window_starts_ms)),
-        arrow(UInt64Array::from(graph.edge_offsets)),
-        arrow(UInt32Array::from(graph.edge_from)),
-        arrow(UInt32Array::from(graph.edge_to)),
+        into_arrow(Int64Array::from(graph.window_starts_ms)),
+        into_arrow(UInt64Array::from(graph.edge_offsets)),
+        into_arrow(UInt32Array::from(graph.edge_from)),
+        into_arrow(UInt32Array::from(graph.edge_to)),
     ))
 }
 
+/// [`recast_classify`] plus the comparisons against random graphs that justify the classes.
+///
+/// Returns a list: the eight [`recast_classify`] values; then the observed persistence and
+/// overlap and the random persistence and overlap; then observed, random mean and random std
+/// of clustering, for the full and for the random-only network; then the event graphs as in
+/// `recast_event_graphs`.
 #[pyfunction]
 #[pyo3(name = "recast_validate")]
-#[allow(clippy::too_many_arguments)]
 pub fn recast_validate_py(
     py: Python<'_>,
     node_count: usize,
@@ -369,26 +356,15 @@ pub fn recast_validate_py(
     replicas: usize,
     seed: u64,
 ) -> PyResult<Py<PyAny>> {
-    let users = u32_values(users, "users")?;
-    let locations = u32_values(locations, "locations")?;
-    let starts = i64_values(starts_ms, "starts_ms")?;
-    let ends = i64_values(ends_ms, "ends_ms")?;
-    validate_recast_args(
-        &users,
-        &locations,
-        &starts,
-        &ends,
-        min_contact_ms,
-        p_rnd,
-        replicas,
-    )?;
+    let contacts = Contacts::new(users, locations, starts_ms, ends_ms)?;
+    contacts.check_recast_args(min_contact_ms, p_rnd, replicas)?;
     let result = py.detach(|| {
         validate_recast(
             node_count,
-            &users,
-            &locations,
-            &starts,
-            &ends,
+            arrow_values(&contacts.users),
+            arrow_values(&contacts.locations),
+            arrow_values(&contacts.starts),
+            arrow_values(&contacts.ends),
             min_contact_ms,
             p_rnd,
             replicas,
@@ -398,29 +374,35 @@ pub fn recast_validate_py(
     let c = result.classification;
     let g = result.graph;
     let out = PyList::empty(py);
-    out.append(arrow(UInt32Array::from(c.edge_from)))?;
-    out.append(arrow(UInt32Array::from(c.edge_to)))?;
-    out.append(arrow(Float32Array::from(c.persistence)))?;
-    out.append(arrow(Float32Array::from(c.topological_overlap)))?;
-    out.append(arrow(UInt8Array::from(c.classes)))?;
+    out.append(into_arrow(UInt32Array::from(c.edge_from)))?;
+    out.append(into_arrow(UInt32Array::from(c.edge_to)))?;
+    out.append(into_arrow(Float32Array::from(c.persistence)))?;
+    out.append(into_arrow(Float32Array::from(c.topological_overlap)))?;
+    out.append(into_arrow(UInt8Array::from(c.classes)))?;
     out.append(c.persistence_threshold)?;
     out.append(c.overlap_threshold)?;
     out.append(c.time_steps)?;
-    out.append(arrow(Float32Array::from(result.observed_persistence)))?;
-    out.append(arrow(Float32Array::from(result.observed_overlap)))?;
-    out.append(arrow(Float32Array::from(result.random_persistence)))?;
-    out.append(arrow(Float32Array::from(result.random_overlap)))?;
-    out.append(arrow(Float64Array::from(result.full_observed_clustering)))?;
-    out.append(arrow(Float64Array::from(result.full_random_mean)))?;
-    out.append(arrow(Float64Array::from(result.full_random_std)))?;
-    out.append(arrow(Float64Array::from(
+    out.append(into_arrow(Float32Array::from(result.observed_persistence)))?;
+    out.append(into_arrow(Float32Array::from(result.observed_overlap)))?;
+    out.append(into_arrow(Float32Array::from(result.random_persistence)))?;
+    out.append(into_arrow(Float32Array::from(result.random_overlap)))?;
+    out.append(into_arrow(Float64Array::from(
+        result.full_observed_clustering,
+    )))?;
+    out.append(into_arrow(Float64Array::from(result.full_random_mean)))?;
+    out.append(into_arrow(Float64Array::from(result.full_random_std)))?;
+    out.append(into_arrow(Float64Array::from(
         result.random_only_observed_clustering,
     )))?;
-    out.append(arrow(Float64Array::from(result.random_only_random_mean)))?;
-    out.append(arrow(Float64Array::from(result.random_only_random_std)))?;
-    out.append(arrow(Int64Array::from(g.window_starts_ms)))?;
-    out.append(arrow(UInt64Array::from(g.edge_offsets)))?;
-    out.append(arrow(UInt32Array::from(g.edge_from)))?;
-    out.append(arrow(UInt32Array::from(g.edge_to)))?;
+    out.append(into_arrow(Float64Array::from(
+        result.random_only_random_mean,
+    )))?;
+    out.append(into_arrow(Float64Array::from(
+        result.random_only_random_std,
+    )))?;
+    out.append(into_arrow(Int64Array::from(g.window_starts_ms)))?;
+    out.append(into_arrow(UInt64Array::from(g.edge_offsets)))?;
+    out.append(into_arrow(UInt32Array::from(g.edge_from)))?;
+    out.append(into_arrow(UInt32Array::from(g.edge_to)))?;
     Ok(out.into_any().unbind())
 }

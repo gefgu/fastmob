@@ -71,6 +71,16 @@ under `licenses/fastmob-core/` in Python distributions. Keep
 `binder/requirements.txt` aligned with the dependencies needed to open the
 published notebooks, including `fastmob[vis]`.
 
+## Profiling with StageTimer
+
+To find where a function spends its time, you may add `fastmob.utils._profiling.StageTimer`
+to it temporarily (usage is in the class docstring): call `checkpoint(name)` after each stage,
+`emit()` at the end, and run with the environment variable you passed set.
+
+Remove it before committing. No committed module under `fastmob/` may import it: ruff's
+`TID251` banned-api rule (in `pyproject.toml`) fails `bash scripts/run_lint.sh`, the
+pre-commit hook and CI if one does. Do not silence the rule with `noqa`.
+
 ## Development and release
 
 Use `uv` for Python environments. See [the development guide](docs/src/about/development.md)
@@ -87,9 +97,12 @@ Use `scripts/build_release_wheels.sh` to reproduce supported Linux jobs locally.
 
 - Use Narwhals for DataFrame operations in `fastmob/`. Preserve the caller's backend
   when assembling results. Keep pandas and Polars imports in tests and examples.
-- For new trajectory kernels, follow the existing indexed dispatch in
-  `fastmob/measures/individual/jump_lengths.py`. Use backend-native column
-  extraction and preserve row validity through the indexed Rust path.
+- For new trajectory kernels, follow the dispatch in
+  `fastmob/measures/individual/jump_lengths.py`: take columns as Arrow with
+  `fastmob.utils._common._as_arrow`, build the per-user ranges with
+  `fastmob.utils._user_ranges._build_user_ranges_auto`, and call the presorted
+  kernel when it returns `indices=None`, the indexed one otherwise. Preserve
+  row validity through the indexed Rust path.
 - Prefer Arrow for dense numeric buffers. Reuse existing PyO3 adapters and
   register new extension functions in `fastmob-py/src/lib.rs`.
 - Add Python correctness coverage in the matching subtree under

@@ -4,23 +4,18 @@ use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-/// Compute the distance-geometry shape signature for each independent
-/// trajectory in `trajectories` (a Python list of `(lats, lngs)` NumPy-array
-/// pairs -- a list of independent whole sequences, not a single grouped
-/// dataframe, so this takes the same "no shared grouping" shape as
-/// `trajectory_distance`'s two-sequence binding rather than one of
-/// `adapters::trajectory`'s coordinate-shaped generics).
+/// Distance-geometry shape signature of each `(lats, lngs)` trajectory.
 ///
-/// Returns a flat `n_trajectories * depth*(depth+1)/2` array (row-major,
-/// one trajectory's signature per contiguous chunk); the caller already
-/// knows `depth`, so reshaping to `(n_trajectories, depth*(depth+1)/2)` is
-/// left to the Python side rather than binding a 2D NumPy array here.
+/// Returns a flat, row-major `n_trajectories * depth * (depth + 1) / 2` array; Python
+/// reshapes it.
 #[pyfunction]
 pub fn trajectory_shape_signatures<'py>(
     py: Python<'py>,
     trajectories: Vec<(PyReadonlyArray1<'py, f64>, PyReadonlyArray1<'py, f64>)>,
     depth: usize,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    // Copied, although the kernels only read them: another Python thread can write to a NumPy array
+    // while the GIL is released.
     let owned: Vec<(Vec<f64>, Vec<f64>)> = trajectories
         .iter()
         .map(|(lats, lngs)| Ok((lats.as_slice()?.to_vec(), lngs.as_slice()?.to_vec())))
@@ -34,12 +29,10 @@ pub fn trajectory_shape_signatures<'py>(
     Ok(flat.into_pyarray(py))
 }
 
-/// Euclidean-eps DBSCAN over already-computed shape signatures, given as a
-/// flat `n_trajectories * signature_len` array (row-major) plus the
-/// explicit `signature_len` (mirroring `trajectory_shape_signatures`'s flat
-/// output convention). Returns one label per trajectory: a non-negative
-/// cluster id, or `-1` for noise (same convention as
-/// `fastmob.preprocessing.cluster`).
+/// DBSCAN, with a Euclidean radius `epsilon`, over flat row-major signatures of
+/// `signature_len` values each.
+///
+/// Returns one label per trajectory: a cluster id, or `-1` for noise.
 #[pyfunction]
 pub fn cluster_trajectory_shape_signatures<'py>(
     py: Python<'py>,
@@ -54,6 +47,7 @@ pub fn cluster_trajectory_shape_signatures<'py>(
             "flat_signatures length must be a multiple of signature_len",
         ));
     }
+    // Copied for the same reason as in `trajectory_shape_signatures`.
     let rows: Vec<Vec<f64>> = flat
         .chunks_exact(signature_len)
         .map(<[f64]>::to_vec)

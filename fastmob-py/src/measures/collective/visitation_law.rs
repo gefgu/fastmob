@@ -1,7 +1,9 @@
 use arrow_array::ArrayRef;
 use fastmob_core::measures::{
     collective::visitation_law::visitation_distances_km as core_visitation_distances_km,
-    fitting::visitation_law::{aggregate_visitation_cells_impl, bin_visitation_law_impl},
+    fitting::visitation_law::{
+        aggregate_visitation_cells_impl, bin_visitation_law_impl, fit_visitation_law_impl,
+    },
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -10,30 +12,12 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use crate::{
     measures::individual::factorization::factorize_array,
     utils::{
-        arrow_i64_values, arrow_u32_values, arrow_u64_values, arrow_values, as_f64_array,
-        as_i64_array, as_u32_array, as_u64_array, f64_results_into_arrow, u32_results_into_arrow,
-        u64_results_into_arrow,
+        MILLISECONDS_PER_DAY, arrow_values, as_f64_array, as_i64_array, as_u32_array, as_u64_array,
+        f64_results_into_arrow, u32_results_into_arrow, u64_results_into_arrow,
     },
 };
 
-const MILLISECONDS_PER_DAY: i64 = 86_400_000;
-
-#[pyfunction]
-pub fn visitation_distances_km(
-    home_latitudes: Vec<f64>,
-    home_longitudes: Vec<f64>,
-    location_latitudes: Vec<f64>,
-    location_longitudes: Vec<f64>,
-) -> PyResult<Vec<f64>> {
-    core_visitation_distances_km(
-        home_latitudes,
-        home_longitudes,
-        location_latitudes,
-        location_longitudes,
-    )
-    .map_err(PyValueError::new_err)
-}
-
+/// Distance (km) from each home to the paired location.
 #[pyfunction]
 pub fn visitation_distances(
     home_latitudes: ArrowPyArray,
@@ -46,28 +30,43 @@ pub fn visitation_distances(
     let location_latitudes = as_f64_array(location_latitudes, "location_latitudes")?;
     let location_longitudes = as_f64_array(location_longitudes, "location_longitudes")?;
     core_visitation_distances_km(
-        arrow_values(&home_latitudes).to_vec(),
-        arrow_values(&home_longitudes).to_vec(),
-        arrow_values(&location_latitudes).to_vec(),
-        arrow_values(&location_longitudes).to_vec(),
+        arrow_values(&home_latitudes),
+        arrow_values(&home_longitudes),
+        arrow_values(&location_latitudes),
+        arrow_values(&location_longitudes),
     )
     .map_err(PyValueError::new_err)
 }
 
-/// Return dense UInt32 grouping codes for an Arrow identifier array.
-///
-/// H3 cell values are kept separate as UInt64 data; only the user/location
-/// grouping keys are factorized into the compact representation consumed by
-/// the Rust kernel.
+/// Least-squares fit of `rho = mu * rf^-eta` in log-log space: `(eta, mu, r2, rf_min, rf_max)`,
+/// the last two being the range of the points used.
+#[pyfunction]
+#[pyo3(signature = (rf_values, rho_values, min_rf=None, max_rf=None))]
+pub fn fit_visitation_law(
+    rf_values: ArrowPyArray,
+    rho_values: ArrowPyArray,
+    min_rf: Option<f64>,
+    max_rf: Option<f64>,
+) -> PyResult<(f64, f64, f64, f64, f64)> {
+    let rf_values = as_f64_array(rf_values, "rf_values")?;
+    let rho_values = as_f64_array(rho_values, "rho_values")?;
+    fit_visitation_law_impl(
+        arrow_values(&rf_values),
+        arrow_values(&rho_values),
+        min_rf,
+        max_rf,
+    )
+    .map_err(PyValueError::new_err)
+}
+
+/// Dense `u32` codes for a user or location identifier column of any factorizable type.
 fn codes_for_grouping(array: ArrayRef) -> Result<Vec<u32>, String> {
     factorize_array(array.as_ref(), false).map(|(codes, _)| codes)
 }
 
-/// Bin visitation-law observations directly from Arrow columns.
+/// Log-binned `(rf, rho)` points of the visitation law.
 ///
-/// Identifier arrays are factorized inside the extension so callers do not
-/// need dataframe-specific categorical conversions. Numeric arrays must be
-/// non-null float64 Arrow arrays.
+/// `r_km` and `f` must be non-null `float64`. The identifier columns are factorized here.
 #[pyfunction]
 pub fn bin_visitation_law_arrow(
     py: Python<'_>,
@@ -99,16 +98,10 @@ pub fn bin_visitation_law_arrow(
     Ok((f64_results_into_arrow(rf), f64_results_into_arrow(rho)))
 }
 
-/// Aggregate raw staypoints into one row per `(user, h3 cell)` pair directly
-/// from Arrow columns.
+/// Aggregate staypoints into one row per `(user, H3 cell)` pair.
 ///
-/// `user_codes` are dense UInt32 codes the caller has already factorized (the
-/// per-group codes are echoed back so the caller can map them to labels via
-/// the same factorization's representatives), `h3_cells` are UInt64 H3 cell
-/// indices, `timestamps_ms` are non-null Int64 Unix milliseconds bucketed
-/// into calendar days inside the extension, and `lats`/`lngs` are non-null
-/// Float64 coordinates. Returns
-/// `(user_codes, h3_cells, n_staypoints, f, loc_lat, loc_lng)`.
+/// Returns `(user_codes, h3_cells, n_staypoints, f, loc_lat, loc_lng)`, where `f` counts
+/// the distinct calendar days of the pair. No input may contain nulls.
 #[pyfunction]
 pub fn aggregate_visitation_cells_arrow(
     py: Python<'_>,
@@ -132,13 +125,13 @@ pub fn aggregate_visitation_cells_arrow(
     let lngs = as_f64_array(lngs, "lngs")?;
     let (out_users, out_cells, out_counts, out_f, out_lat, out_lng) = py
         .detach(|| {
-            let days: Vec<i64> = arrow_i64_values(&timestamps_ms)
+            let days: Vec<i64> = arrow_values(&timestamps_ms)
                 .iter()
                 .map(|ms| ms.div_euclid(MILLISECONDS_PER_DAY))
                 .collect();
             aggregate_visitation_cells_impl(
-                arrow_u32_values(&user_codes),
-                arrow_u64_values(&h3_cells),
+                arrow_values(&user_codes),
+                arrow_values(&h3_cells),
                 &days,
                 arrow_values(&lats),
                 arrow_values(&lngs),

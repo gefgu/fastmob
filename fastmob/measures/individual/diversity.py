@@ -2,44 +2,68 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+import numpy as np
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import diversity_users
-from fastmob.utils._common import (
+from fastmob.constants import (
+    DATETIME_CANDIDATES,
     LOCATION_CANDIDATES,
+    TIMESTAMP_CANDIDATES,
     USER_ID_CANDIDATES,
-    _build_presorted_user_ends,
-    _factorize_arrow_values,
-    _pick_existing_column,
 )
+from fastmob.core.base import unwrap_native
+from fastmob.utils._common import (
+    _column_attribute,
+    _drop_null_datetimes,
+    _from_native,
+    _parsed_datetimes,
+    _pick_existing_column,
+    _plain_ids,
+    _require_column,
+    _restore_ids,
+    _sort_keeping_ties,
+)
+from fastmob.utils._user_ranges import _already_sorted
+
+from ._shared import _location_sequences, _visit_user_frame
 
 
 def diversity(
-    visits: Any,
+    visits: IntoDataFrame,
     user_id_col: str | None = None,
     location_id_col: str | None = None,
-) -> Any:
+    datetime_col: str | None = None,
+) -> IntoDataFrame:
     """Compute trajectory diversity per user using suffix-array entropy.
 
-    Per-user: factorize the location column, then call the Rust suffix-array
-    kernel on the integer-coded token sequence to compute the ratio of
-    distinct substrings to total substrings.
+    Diversity is the share of the substrings of a user's location sequence that are distinct;
+    repetitive movement gives a low value.
+
+    1. Resolves the column names and drops visits with a null location or, with a warning, a null datetime.
+    2. Sorts by user id and datetime, rows that tie keeping their input order, and replaces the location ids by
+       integer codes.
+    3. Runs the Rust suffix-array kernel (``diversity_users``). A user with fewer than 2 visits
+       gets 0.
 
     Parameters
     ----------
     visits : dataframe
-        A DataFrame (any Narwhals-compatible backend) with visit rows.
-    user_id_col : str or None, optional
-        Column name for the user ID. Auto-detected if None.
-    location_id_col : str or None, optional
-        Column name for the location ID. Auto-detected if None.
+        Visits in any eager Narwhals backend.
+    user_id_col : str, optional
+        User-ID column; auto-detected when None. Without one the whole frame is one individual.
+    location_id_col : str, optional
+        Location-ID column; auto-detected when None.
+    datetime_col : str, optional
+        Column ordering each user's visits; auto-detected when None. Without one the visits are read in the order
+        of the rows.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[user_id_col, "diversity"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[user_id_col, "diversity"]`` (without the user column for
+        a single individual), in the input's backend.
 
     Examples
     --------
@@ -57,25 +81,35 @@ def diversity(
          u1      0.900
          u2      0.833
     """
-    nw_df = nw.from_native(visits, eager_only=True)
+    df = _from_native(unwrap_native(visits))
+    user_id_col = user_id_col or _column_attribute(visits, "uid_col")
+    datetime_col = (
+        datetime_col or _column_attribute(visits, "datetime_col") or _column_attribute(visits, "started_at_col")
+    )
 
     if user_id_col is None:
-        user_id_col = _pick_existing_column(nw_df.columns, USER_ID_CANDIDATES)
+        user_id_col = _pick_existing_column(df.columns, USER_ID_CANDIDATES)
     if location_id_col is None:
-        location_id_col = _pick_existing_column(nw_df.columns, LOCATION_CANDIDATES)
+        location_id_col = _pick_existing_column(df.columns, LOCATION_CANDIDATES)
+    if datetime_col is None:
+        datetime_col = _pick_existing_column(df.columns, [*TIMESTAMP_CANDIDATES, *DATETIME_CANDIDATES, "started_at"])
+    else:
+        _require_column(df.columns, datetime_col)
+    if location_id_col is None:
+        raise ValueError(f"A location id column is required (looked for {LOCATION_CANDIDATES}); pass location_id_col.")
 
-    nw_df = nw_df.filter(~nw.col(location_id_col).is_null())
-    if user_id_col:
-        nw_df = nw_df.sort(user_id_col)
-        location_codes, _ = _factorize_arrow_values(nw_df.get_column(location_id_col).to_arrow(), sort=False)
-        uid_values, ends = _build_presorted_user_ends(nw_df, user_id_col)
-        values = diversity_users(location_codes, ends)
-        return nw.from_dict(
-            {user_id_col: uid_values.to_pylist(), "diversity": values},
-            backend=nw_df.implementation,
-        ).to_native()
+    df = df.filter(~nw.col(location_id_col).is_null())
+    plain = _plain_ids(df, user_id_col, location_id_col)
+    order = [user_id_col] if user_id_col else []
+    if datetime_col:
+        plain = _parsed_datetimes(_drop_null_datetimes(plain, datetime_col), datetime_col)
+        order.append(datetime_col)
+    if len(order) == 2 and _already_sorted(plain, *order):
+        order = []  # the sort would leave every row where it is
+    if order:
+        plain = _sort_keeping_ties(plain, order)
+    location_codes, user_ids, ends = _location_sequences(plain, user_id_col, location_id_col)
+    values = np.asarray(diversity_users(location_codes, ends), dtype=np.float64)
 
-    location_codes, _ = _factorize_arrow_values(nw_df.get_column(location_id_col).to_arrow(), sort=False)
-    _, ends = _build_presorted_user_ends(nw_df, None)
-    div = diversity_users(location_codes, ends)[0]
-    return nw.from_dict({"diversity": [div]}, backend=nw_df.implementation).to_native()
+    result = _visit_user_frame(plain, user_id_col, user_ids, {"diversity": values if user_id_col else values[:1]})
+    return _restore_ids(result, df, user_id_col)

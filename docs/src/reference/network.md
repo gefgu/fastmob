@@ -13,19 +13,19 @@ network (not straight-line) distance via a Rust contraction-hierarchy router.
 | [`build_road_graph`](#fastmob.network.build_road_graph) | Load a saved road graph from disk, or fetch it from Overture Maps and save it. | [Trajectory and road network](../learn/road-network-analysis.md#trajectory-and-road-network) |
 | [`fetch_rail_network`](#fastmob.network.fetch_rail_network) | Fetch rail segments from Overture Maps and build a bidirectional rail graph. | [Rail network](../learn/road-network-analysis.md#rail-network) |
 | [`build_rail_graph`](#fastmob.network.build_rail_graph) | Load a saved rail graph from disk, or fetch it from Overture Maps and save it. | [Rail network](../learn/road-network-analysis.md#rail-network) |
-| [`RoadNetwork`](#fastmob.network.RoadNetwork) | A road (or rail) network prepared once (contraction hierarchy) and reused for many point-to-point physical-distance queries. | [Distances and routes on the network](../learn/road-network-analysis.md#distances-and-routes-on-the-network) |
-| [`RoadNetwork.batch_distances`](#fastmob.network.RoadNetwork.batch_distances) | Batch route-length (metres) query for `(from_node, to_node)` pairs. | [Distances and routes on the network](../learn/road-network-analysis.md#distances-and-routes-on-the-network) |
-| [`RoadNetwork.batch_routes`](#fastmob.network.RoadNetwork.batch_routes) | Batch route-geometry query for `(from_node, to_node)` pairs. | [Distances and routes on the network](../learn/road-network-analysis.md#distances-and-routes-on-the-network) |
-| [`RoadNetwork.build`](#fastmob.network.RoadNetwork.build) | Prepare a contraction hierarchy from a road/rail graph's edges. | [Trajectory and road network](../learn/road-network-analysis.md#trajectory-and-road-network) |
+| [`RoadNetwork`](#fastmob.network.RoadNetwork) | A road (or rail) network, prepared once and queried many times. | [Distances and routes on the network](../learn/road-network-analysis.md#distances-and-routes-on-the-network) |
+| [`RoadNetwork.batch_distances`](#fastmob.network.RoadNetwork.batch_distances) | Measure the route length between many pairs of nodes. | [Distances and routes on the network](../learn/road-network-analysis.md#distances-and-routes-on-the-network) |
+| [`RoadNetwork.batch_routes`](#fastmob.network.RoadNetwork.batch_routes) | Trace the route between many pairs of nodes. | [Distances and routes on the network](../learn/road-network-analysis.md#distances-and-routes-on-the-network) |
+| [`RoadNetwork.build`](#fastmob.network.RoadNetwork.build) | Prepare a network from its edges and nodes. | [Trajectory and road network](../learn/road-network-analysis.md#trajectory-and-road-network) |
 
 **Snap, route and match**
 
 | API | Description | Example |
 | --- | --- | --- |
-| [`snap_locations_to_graph`](#fastmob.network.snap_locations_to_graph) | Snap each tessellation row to its nearest road/rail graph node. | [Snap points to the network](../learn/road-network-analysis.md#snap-points-to-the-network) |
-| [`haversine_m_batch`](#fastmob.network.haversine_m_batch) | Compute distances in metres; prefer `fastmob.utils.haversine`. |  |
+| [`snap_locations_to_graph`](#fastmob.network.snap_locations_to_graph) | Find the nearest graph node of every location. | [Snap points to the network](../learn/road-network-analysis.md#snap-points-to-the-network) |
+| [`haversine_m_batch`](#fastmob.network.haversine_m_batch) | Compute straight-line distances in metres; prefer `fastmob.utils.haversine`. |  |
 | [`match_trajectory`](#fastmob.network.match_trajectory) | Map-match a trajectory with a directed-edge HMM/Viterbi model. | [Match a GPS trace to roads](../learn/road-network-analysis.md#match-a-gps-trace-to-roads) |
-| [`od_desire_lines`](#fastmob.network.od_desire_lines) | Aggregate OD-pair flows onto the road/rail graph's edges (desire lines). | [Accumulate flows on roads](../learn/road-network-analysis.md#accumulate-flows-on-roads) |
+| [`od_desire_lines`](#fastmob.network.od_desire_lines) | Sum origin-destination flows edge by edge along their routes. | [Accumulate flows on roads](../learn/road-network-analysis.md#accumulate-flows-on-roads) |
 
 **Measures along the road network**
 

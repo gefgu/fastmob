@@ -1,40 +1,21 @@
-use fastmob_core::measures::individual::maximum_distance::{
-    maximum_distance_impl, maximum_distance_indexed_impl,
-};
+use fastmob_core::measures::individual::maximum_distance::maximum_distance_indexed_impl;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::PyArray as ArrowPyArray;
 
-use crate::adapters::trajectory::{run_indexed_coordinate_arrow, run_presorted_coordinate_arrow};
+use crate::adapters::trajectory::run_indexed_coordinate_arrow;
 use crate::utils::f64_results_into_arrow;
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
-}
-
+/// Longest single jump of each user (km). Each user's rows are read through `indices`, in time
+/// order.
 #[pyfunction]
-pub fn maximum_distance_presorted<'py>(
-    py: Python<'py>,
+pub fn maximum_distance_indexed(
+    py: Python<'_>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
-    let values =
-        run_presorted_coordinate_arrow(py, latitudes, longitudes, ends, |coords, ends| {
-            maximum_distance_impl(coords.latitudes, coords.longitudes, ends)
-        })?
-        .map_err(PyValueError::new_err)?;
-    arrow_f64_output(py, values)
-}
-
-#[pyfunction]
-pub fn maximum_distance_indexed<'py>(
-    py: Python<'py>,
-    latitudes: ArrowPyArray,
-    longitudes: ArrowPyArray,
-    indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
-) -> PyResult<Py<PyAny>> {
+    indices: ArrowPyArray,
+    ends: ArrowPyArray,
+) -> PyResult<ArrowPyArray> {
     let values = run_indexed_coordinate_arrow(py, latitudes, longitudes, indices, ends, |view| {
         maximum_distance_indexed_impl(
             view.coordinates.latitudes,
@@ -45,5 +26,5 @@ pub fn maximum_distance_indexed<'py>(
         )
     })?
     .map_err(PyValueError::new_err)?;
-    arrow_f64_output(py, values)
+    Ok(f64_results_into_arrow(values))
 }

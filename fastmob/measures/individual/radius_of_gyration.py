@@ -1,34 +1,28 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any
 
-import narwhals as nw
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+from narwhals.typing import IntoDataFrame
 
-from fastmob._core import (
-    radius_of_gyration_indexed,
-    radius_of_gyration_presorted,
-)
-from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _filter_result_values,
-    _result_scalar,
-    _to_native,
-)
+from fastmob._core import radius_of_gyration_grouped, radius_of_gyration_try_presorted
+from fastmob.core.base import BaseDataFrame, unwrap_native
+from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _filter_result_values, _from_native, _to_native
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_codes, _uid_arrow
+
+from ._shared import _to_user_frame
 
 
 def radius_of_gyration(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-):
+) -> IntoDataFrame:
     """Compute the radius of gyration (km) for each user in the trajectory.
 
     The radius of gyration captures how far a user typically roams from their
@@ -42,62 +36,52 @@ def radius_of_gyration(
     where \\(r_\\mathrm{cm}\\) is the arithmetic mean of the user's lat/lng
     coordinates.
 
-    Radius of gyration is order-independent, so chronological sorting is not
-    required for correctness; grouping rows by user is what matters.
+    1. Resolves the column names and casts the coordinates to ``Float64``.
+    2. Groups the rows by user; time order does not matter. Rows already grouped, with finite
+       coordinates, are read in place (``radius_of_gyration_try_presorted``); otherwise each row gets
+       its user's code and is read once per pass, skipping rows without a valid coordinate
+       (``radius_of_gyration_grouped``).
+    3. Drops users with no valid row and warns about them. A single individual with no valid row
+       gets 0 instead.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory data; any Narwhals-compatible eager dataframe (pandas,
-        polars, …).  Must have columns for datetime, latitude, and longitude.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
 
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "radius_of_gyration"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[uid_col, "radius_of_gyration"]`` (without the uid column
+        for a single individual), in the input's backend.
+
+    Warns
+    -----
+    RuntimeWarning
+        When users are left without any valid coordinate row.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import radius_of_gyration
-    >>> result = radius_of_gyration(df)
-    >>> print(result.round({"radius_of_gyration": 3}).head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00"]),
+    ...     "lat": [0.0, 0.0],
+    ...     "lng": [0.0, 2.0],
+    ... })
+    >>> print(radius_of_gyration(traj).round(1).to_string(index=False))
      uid  radius_of_gyration
-       0            1564.439
-       1            2467.777
-       2            1600.452
+       1               111.2
 
     References
     ----------
@@ -108,8 +92,7 @@ def radius_of_gyration(
     --------
     k_radius_of_gyration : Radius of gyration restricted to the k most-visited locations.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-
+    df = _from_native(unwrap_native(traj))
     df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
@@ -117,27 +100,24 @@ def radius_of_gyration(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
 
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    # Order-independent, so the fast path only asks for grouping, not time order.
-    uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
-        coordinates=(lats_data, lngs_data),
-    )
-    if indices is None:
-        raw_values, raw_validity = radius_of_gyration_presorted(lats_data, lngs_data, ends)
-    else:
-        raw_values, raw_validity = radius_of_gyration_indexed(
-            lats_data,
-            lngs_data,
-            indices,
-            ends,
-        )
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    # Order-independent, so the fast path only asks for grouping, and other rows are read with a code per row
+    # instead of through an index.
+    uid_arrow = _uid_arrow(df, uid_col)
+    grouped = _build_presorted_user_ends(len(df), uid_arrow, check_grouped=True)
+    result = None
+    if grouped is not None:
+        uid_values, ends = grouped
+        result = radius_of_gyration_try_presorted(lats, lngs, ends)
+    if result is None:
+        uid_values, codes, num_groups = _build_user_codes(len(df), uid_arrow)
+        result = radius_of_gyration_grouped(lats, lngs, codes, num_groups)
+    raw_values, raw_validity = result
 
-    rog_values = _as_arrow(raw_values)
     keep = np.asarray(raw_validity, dtype=bool)
     filtered_count = keep.size - int(keep.sum())
     if filtered_count:
@@ -148,21 +128,9 @@ def radius_of_gyration(
             stacklevel=2,
         )
 
-    if uid_col is None:
-        if not keep.any():
-            return _to_native({"radius_of_gyration": [0.0]}, df)
-        filtered_values = _filter_result_values(rog_values, keep, dtype=np.float64)
-        return _to_native(
-            {"radius_of_gyration": [_result_scalar(filtered_values)]},
-            df,
-        )
+    if uid_col is None and not keep.any():
+        return _to_native({"radius_of_gyration": [0.0]}, df)
 
-    import pyarrow as pa
-    import pyarrow.compute as pc
-
-    filtered_uid_values = pc.filter(pa.array(uid_values), pa.array(keep))
-    filtered_rog_values = _filter_result_values(rog_values, keep, dtype=np.float64)
-    return _to_native(
-        {uid_col: filtered_uid_values, "radius_of_gyration": filtered_rog_values},
-        df,
-    )
+    kept_uids = None if uid_col is None else pc.filter(pa.array(uid_values), pa.array(keep))
+    kept_values = _filter_result_values(_as_arrow(raw_values), keep, dtype=np.float64)
+    return _to_user_frame(df, uid_col, kept_uids, {"radius_of_gyration": kept_values})

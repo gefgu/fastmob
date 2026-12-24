@@ -39,13 +39,14 @@ def _reference_lcss(lats_a, lngs_a, lats_b, lngs_b, epsilon_km: float) -> float:
     """Independent classical LCSS DP (Vlachos et al. 2002), re-derived
     directly from the algorithm's textbook definition rather than by reading
     fastmob's own Rust implementation."""
-    from fastmob._core import haversine_km
+    from fastmob._core import haversine_m_batch
 
     n, m = len(lats_a), len(lats_b)
     dp = [[0] * (m + 1) for _ in range(n + 1)]
     for i in range(1, n + 1):
         for j in range(1, m + 1):
-            d = haversine_km(lats_a[i - 1], lngs_a[i - 1], lats_b[j - 1], lngs_b[j - 1])
+            points = (lats_a[i - 1], lngs_a[i - 1], lats_b[j - 1], lngs_b[j - 1])
+            d = np.asarray(haversine_m_batch(*(np.asarray([value], float) for value in points)))[0] / 1000.0
             if d <= epsilon_km:
                 dp[i][j] = dp[i - 1][j - 1] + 1
             else:

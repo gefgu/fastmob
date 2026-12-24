@@ -5,6 +5,9 @@ from __future__ import annotations
 import narwhals as nw
 import pandas as pd
 import pytest
+from fastmob.measures.collective import homes_per_location
+from fastmob.measures.fitting import fit_visitation_law
+from fastmob.measures.individual import home_location, max_distance_from_home
 
 # Expected home locations for the shared synthetic fixture.
 # All timestamps are in hours 0-4, which fall within the default nighttime
@@ -30,8 +33,6 @@ def _to_dict(df) -> dict[str, tuple[float, float]]:
 
 def test_home_location_known_values(synthetic_tdf):
     """Home location for each synthetic user matches the expected (lat, lng)."""
-    from fastmob.measures.individual.home_location import home_location
-
     result = home_location(synthetic_tdf)
     mapping = _to_dict(result)
 
@@ -44,8 +45,6 @@ def test_home_location_known_values(synthetic_tdf):
 
 def test_home_location_no_uid():
     """Without a uid column the whole frame is treated as one individual."""
-    from fastmob.measures.individual.home_location import home_location
-
     df = pd.DataFrame(
         {
             "datetime": pd.date_range("2020-01-01 22:00", periods=3, freq="h"),
@@ -64,8 +63,6 @@ def test_home_location_no_uid():
 
 def test_home_location_ties_follow_skmob_pandas_order():
     """Equal-count nighttime ties match skmob's pandas groupby/sort behavior."""
-    from fastmob.measures.individual.home_location import home_location
-
     df = pd.DataFrame(
         {
             "uid": ["a", "a"],
@@ -84,8 +81,6 @@ def test_home_location_ties_follow_skmob_pandas_order():
 
 def test_home_location_fallback_to_all_hours():
     """When no nighttime records exist, the most-visited overall location is used."""
-    from fastmob.measures.individual.home_location import home_location
-
     # All records at noon — no nighttime data.
     df = pd.DataFrame(
         {
@@ -110,8 +105,6 @@ def test_home_location_fallback_to_all_hours():
 
 def test_home_location_polars_known_values(synthetic_tdf_polars):
     """Polars input yields the same home locations as pandas."""
-    from fastmob.measures.individual.home_location import home_location
-
     result = home_location(synthetic_tdf_polars)
     mapping = _to_dict(result)
 
@@ -188,3 +181,37 @@ def test_home_location_matches_cached_reference(comparison_skmob_reference):
             continue
         assert abs(got_lat - exp_lat) < 1e-6, f"uid={uid}: lat cached={exp_lat}, fastmob={got_lat}"
         assert abs(got_lng - exp_lng) < 1e-6, f"uid={uid}: lng cached={exp_lng}, fastmob={got_lng}"
+
+
+def test_a_night_window_that_does_not_cross_midnight_is_a_same_day_window():
+    traj = pd.DataFrame(
+        {
+            "datetime": pd.to_datetime(
+                ["2024-01-01 03:00", "2024-01-01 05:00", "2024-01-01 12:00", "2024-01-02 12:00", "2024-01-03 00:00"]
+            ),
+            "lat": [1.0, 2.0, 2.0, 2.0, 2.0],
+            "lng": [0.0] * 5,
+        }
+    )
+    # 01:00 to 05:00, the end excluded: only the 03:00 record is a night record.
+    assert home_location(traj, start_night=1, end_night=5)["lat"].tolist() == [1.0]
+    assert max_distance_from_home(traj, start_night=1, end_night=5)["max_distance_from_home"].tolist()[0] > 100
+
+
+@pytest.mark.parametrize("function", [home_location, max_distance_from_home, homes_per_location])
+@pytest.mark.parametrize("rows", [1, 0])
+def test_equal_night_bounds_are_rejected(function, rows):
+    traj = pd.DataFrame({"uid": [1], "datetime": pd.to_datetime(["2024-01-01"]), "lat": [0.0], "lng": [0.0]}).iloc[
+        :rows
+    ]
+    with pytest.raises(ValueError, match="start_night and end_night must differ"):
+        function(traj, start_night=3, end_night=3)
+
+
+@pytest.mark.parametrize("rows", [1, 0])
+def test_fit_visitation_law_rejects_equal_night_bounds(rows):
+    stays = pd.DataFrame(
+        {"user_id": [1], "timestamp": pd.to_datetime(["2024-01-01"]), "lat": [0.0], "lng": [0.0]}
+    ).iloc[:rows]
+    with pytest.raises(ValueError, match="start_night and end_night must differ"):
+        fit_visitation_law(stays, start_night=3, end_night=3)

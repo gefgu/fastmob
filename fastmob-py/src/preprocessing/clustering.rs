@@ -3,7 +3,7 @@ use fastmob_core::preprocessing::clustering::{
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_arrow::PyArray;
+use pyo3_arrow::PyArray as ArrowPyArray;
 
 use crate::utils::{arrow_values, as_f64_array, i32_results_into_arrow};
 
@@ -28,14 +28,14 @@ pub fn cluster_kmeans(
 #[pyo3(signature = (first, second, n_clusters=3, max_iter=300, tolerance=1e-4, seed=0, n_init=1))]
 pub fn cluster_standardized_kmeans_arrow(
     py: Python<'_>,
-    first: PyArray,
-    second: PyArray,
+    first: ArrowPyArray,
+    second: ArrowPyArray,
     n_clusters: usize,
     max_iter: u64,
     tolerance: f64,
     seed: u64,
     n_init: usize,
-) -> PyResult<PyArray> {
+) -> PyResult<ArrowPyArray> {
     let first = as_f64_array(first, "first")?;
     let second = as_f64_array(second, "second")?;
     if first.len() != second.len() {

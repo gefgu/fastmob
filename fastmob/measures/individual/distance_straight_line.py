@@ -1,28 +1,21 @@
 from __future__ import annotations
 
-from typing import Any
+from narwhals.typing import IntoDataFrame
 
-import narwhals as nw
+from fastmob._core import total_distance_indexed, total_distance_try_presorted
+from fastmob.core.base import BaseDataFrame
 
-from fastmob._core import total_distance_indexed, total_distance_presorted
-from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _as_arrow,
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _extract_timestamp_arrow,
-    _to_native,
-)
+from ._shared import _per_user_distance
 
 
 def distance_straight_line(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the total trajectory length (km) for each user.
 
     The distance straight line :math:`d_{SL}` travelled by an individual
@@ -37,60 +30,45 @@ def distance_straight_line(
     :math:`r_j` is the :math:`j`-th point as a :math:`(lat, lng)` pair, and
     :math:`dist` is the Haversine distance between two points.
 
+    1. Resolves the column names and casts the coordinates to ``Float64``.
+    2. Groups the rows by user in time order. Rows already stored that way, with finite
+       coordinates, are read in place (``total_distance_try_presorted``); otherwise they are read
+       through an index that skips rows without a valid coordinate (``total_distance_indexed``).
+    3. Sums each user's jumps; 0 for users with fewer than 2 points.
+
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "distance_straight_line"]``.
-        Distance values are in kilometres.
-        The returned backend matches the input backend.
-
+    dataframe
+        One row per user with columns ``[uid_col, "distance_straight_line"]`` (without the uid
+        column for a single individual), distances in kilometres, in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import distance_straight_line
-    >>> result = distance_straight_line(df)
-    >>> print(result.round({"distance_straight_line": 3}).head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00", "2020-01-01 10:00"]),
+    ...     "lat": [0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 1.0, 3.0],
+    ... })
+    >>> print(distance_straight_line(traj).round(1).to_string(index=False))
      uid  distance_straight_line
-       0              374531.472
-       1              774347.886
-       2               86036.423
+       1                   333.6
 
     References
     ----------
@@ -101,31 +79,13 @@ def distance_straight_line(
     jump_lengths : Individual jump distances between consecutive points.
     maximum_distance : Largest single jump length per user.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
-        df,
+    return _per_user_distance(
+        traj,
+        "distance_straight_line",
+        total_distance_try_presorted,
+        total_distance_indexed,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
     )
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
-
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    timestamps = _extract_timestamp_arrow(df, datetime_col)
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, timestamps, coordinates=(lats_data, lngs_data))
-    if indices is None:
-        distances = _as_arrow(total_distance_presorted(lats_data, lngs_data, ends))
-        if uid_col is None:
-            return _to_native({"distance_straight_line": distances}, df)
-        return _to_native({uid_col: uid_values, "distance_straight_line": distances}, df)
-
-    distances = _as_arrow(total_distance_indexed(lats_data, lngs_data, indices, ends))
-
-    if uid_col is None:
-        return _to_native({"distance_straight_line": distances}, df)
-    return _to_native({uid_col: uid_values, "distance_straight_line": distances}, df)

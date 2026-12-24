@@ -107,3 +107,9 @@ def test_load_geolife_trajectories_filters_by_user_ids(tmp_path: Path):
 
     tdf = load_geolife_trajectories(tmp_path, user_ids=["100"])
     assert set(tdf.df["uid"].to_pylist()) == {"100"}
+
+
+@pytest.mark.parametrize("user_ids", [None, ["999"]])
+def test_load_geolife_trajectories_says_when_no_file_matches(tmp_path: Path, user_ids):
+    with pytest.raises(ValueError, match=r"No GeoLife \.plt files found"):
+        load_geolife_trajectories(tmp_path, user_ids=user_ids)

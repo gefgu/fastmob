@@ -9,6 +9,7 @@ from fastmob.measures.fitting import (
     compare_distance_distributions,
     fit_distance_distribution,
 )
+from fastmob.measures.fitting.distance_distribution._likelihood import _Grid
 
 pytestmark = pytest.mark.filterwarnings("ignore:xmax was not given")
 
@@ -251,3 +252,19 @@ def test_a_missing_xmax_warns_for_families_with_a_cutoff():
     values = _truncated_powerlaw(2000)
     with pytest.warns(UserWarning, match="xmax was not given"):
         fit_distance_distribution(values, "truncated_powerlaw", n_bootstrap=0)
+
+
+@pytest.mark.parametrize("likelihood", ["grouped", "exact"])
+@pytest.mark.parametrize("family", ["powerlaw", "exponential", "lognormal", "shifted_powerlaw", "truncated_powerlaw"])
+def test_the_reported_log_likelihood_is_that_of_the_reported_parameters(family, likelihood):
+    """The search runs in Rust; the densities behind ``pdf`` and ``cdf`` are in Python. They must agree."""
+    x = np.random.default_rng(4).lognormal(1.0, 0.9, size=3000)
+
+    fit = fit_distance_distribution(x, family, likelihood=likelihood, xmax=200.0, n_bootstrap=0)
+
+    if likelihood == "grouped":
+        masses = _Grid(fit.xmin, fit.xmax, len(fit.counts)).masses(family, list(fit.parameters.values()))
+        expected = float(fit.counts @ np.log(np.clip(masses, 1e-300, None)))
+    else:
+        expected = float(np.log(fit.pdf(x[(x >= fit.xmin) & (x <= fit.xmax)])).sum())
+    assert fit.log_likelihood == pytest.approx(expected, rel=1e-9)

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 import numpy as np
 import pyarrow as pa
 
-from fastmob.core.base import BaseDataFrame
+from fastmob.constants import DESTINATION, FLOW, ORIGIN, TILE_ID
+from fastmob.core.base import BaseDataFrame, _rename_native_columns, _rows_to_table
+from fastmob.utils._common import _from_native
 
-TILE_ID = "tile_id"
-ORIGIN = "origin"
-DESTINATION = "destination"
-FLOW = "flow"
+if TYPE_CHECKING:
+    import geopandas as gpd
+    from narwhals.typing import IntoDataFrame
+    from shapely.geometry.base import BaseGeometry
+
+    from fastmob.core.locations_dataframe import Locations
 
 
 class FlowDataFrame(BaseDataFrame):
@@ -39,8 +43,18 @@ class FlowDataFrame(BaseDataFrame):
         Column name for tile IDs in the tessellation. Default ``'tile_id'``.
     tessellation : geopandas.GeoDataFrame, optional
         Spatial tessellation associated with the flow data.
+    locations : Locations, optional
+        Location catalogue of the origins and destinations; takes the place of ``tessellation``.
     parameters : dict, optional
         Arbitrary metadata dictionary. Default ``{}``.
+    **kwargs
+        Only ``columns`` is read: the column names of ``list`` or ``numpy.ndarray`` input (default ``"0"``, ``"1"``,
+        ...).
+
+    Raises
+    ------
+    ValueError
+        If ``origin``, ``destination`` or ``flow`` names a column the data does not have.
 
     Examples
     --------
@@ -58,16 +72,16 @@ class FlowDataFrame(BaseDataFrame):
 
     def __init__(
         self,
-        df=None,
+        df: IntoDataFrame | FlowDataFrame | dict[str, Any] | list[Any] | np.ndarray | None = None,
         origin: str = ORIGIN,
         destination: str = DESTINATION,
         flow: str = FLOW,
         tile_id: str = TILE_ID,
-        tessellation: Any | None = None,
-        locations: Any | None = None,
-        parameters: dict | None = None,
-        **kwargs,
-    ):
+        tessellation: gpd.GeoDataFrame | None = None,
+        locations: Locations | None = None,
+        parameters: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
         if isinstance(df, FlowDataFrame):
             super().__init__(df.df)
             self.tessellation = getattr(df, "tessellation", tessellation)
@@ -83,8 +97,8 @@ class FlowDataFrame(BaseDataFrame):
         self.parameters = {} if parameters is None else parameters
         self._info = None
 
-        frame = self._coerce_frame(df, kwargs)
-        frame = self._rename_columns(frame, {origin: ORIGIN, destination: DESTINATION, flow: FLOW})
+        frame = self._coerce_frame(df, kwargs.get("columns"))
+        frame = _rename_native_columns(frame, {origin: ORIGIN, destination: DESTINATION, flow: FLOW})
         super().__init__(frame)
 
     # ------------------------------------------------------------------
@@ -92,7 +106,10 @@ class FlowDataFrame(BaseDataFrame):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _coerce_frame(df, kwargs):
+    def _coerce_frame(
+        df: IntoDataFrame | dict[str, Any] | list[Any] | np.ndarray | None, columns: list[str] | None
+    ) -> IntoDataFrame:
+        """Turn None, a dict or row-major data into a pyarrow.Table; other dataframes pass through."""
         if df is None:
             return pa.table({})
         if isinstance(df, dict):
@@ -100,21 +117,8 @@ class FlowDataFrame(BaseDataFrame):
         if isinstance(df, (list, np.ndarray)):
             if len(df) == 0:
                 return pa.table({})
-            n_cols = len(df[0])
-            names = kwargs.get("columns") or [str(i) for i in range(n_cols)]
-            arrays = [pa.array([row[i] for row in df]) for i in range(n_cols)]
-            return pa.table(dict(zip(names, arrays)))
+            return _rows_to_table(df, columns or [str(i) for i in range(len(df[0]))])
         return df
-
-    @staticmethod
-    def _rename_columns(df, mapping):
-        mapping = {source: target for source, target in mapping.items() if source != target}
-        if not mapping:
-            return df
-        try:
-            return nw.from_native(df, eager_only=True).rename(mapping).to_native()
-        except Exception:  # noqa: BLE001
-            return df
 
     # ------------------------------------------------------------------
     # Query methods
@@ -150,7 +154,7 @@ class FlowDataFrame(BaseDataFrame):
         >>> fdf.get_flow("B", "C")
         0
         """
-        nw_df = nw.from_native(self.df, eager_only=True)
+        nw_df = _from_native(self.df)
         matches = nw_df.filter((nw.col(ORIGIN) == origin_id) & (nw.col(DESTINATION) == destination_id))
         if len(matches) == 0:
             return 0
@@ -221,7 +225,7 @@ class FlowDataFrame(BaseDataFrame):
         self.tile_id = getattr(other, "tile_id", self.tile_id)
         self.parameters = dict(getattr(other, "parameters", self.parameters))
 
-    def get_geometry(self, tile_id: str):
+    def get_geometry(self, tile_id: str) -> BaseGeometry:
         """Return the geometry of a tessellation tile.
 
         Parameters
@@ -262,8 +266,9 @@ class FlowDataFrame(BaseDataFrame):
     def to_matrix(self) -> np.ndarray:
         """Convert the flow table to a numpy matrix.
 
-        The rows and columns are ordered by the tile IDs in the tessellation
-        (if present) or by the sorted union of all origin and destination IDs.
+        1. Order the tiles as in the tessellation if there is one, else as the sorted union of all origin and
+           destination IDs. IDs are compared as strings, a whole float like an integer.
+        2. Put each flow at ``[origin, destination]``; a repeated pair keeps its last value.
 
         Returns
         -------
@@ -287,7 +292,7 @@ class FlowDataFrame(BaseDataFrame):
         if len(self.df) == 0:
             return np.zeros((0, 0))
 
-        nw_df = nw.from_native(self.df, eager_only=True)
+        nw_df = _from_native(self.df)
         origins = nw_df.get_column(ORIGIN).to_list()
         destinations = nw_df.get_column(DESTINATION).to_list()
         if self.tessellation is not None and self.tile_id in self.tessellation:
@@ -303,7 +308,8 @@ class FlowDataFrame(BaseDataFrame):
         return matrix
 
     @staticmethod
-    def _key(value) -> str:
+    def _key(value: object) -> str:
+        """Return a tile ID as the string it is matched by (``2.0`` and ``2`` are the same tile)."""
         if isinstance(value, float) and value.is_integer():
             return str(int(value))
         return str(value)

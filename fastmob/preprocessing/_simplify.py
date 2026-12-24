@@ -1,6 +1,13 @@
+"""Drop points from trajectories while staying close to the original path.
+
+``simplify(method=...)`` is the entry point. The method's ``_prepare_*`` function supplies the settings and
+``simplify_trajectory_indexed`` flags the points to keep.
+"""
+
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 
@@ -8,81 +15,58 @@ from fastmob._core import (
     SimplifyConfig,
     simplify_trajectory_indexed,
 )
-from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_indexed_user_ranges,
     _detect_trajectory_columns,
-    _extract_timestamps,
+    _drop_null_datetimes,
+    _from_native,
     _narwhals_safe_value,
+    _timestamp_arrow,
     _to_arrow_columns,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto
 
-# Bare extractor supplies numeric timestamps to the simplification kernel.
-# Ordering receives the original Arrow timestamp array separately. lat/lng go
-# to Arrow unconditionally.
-# TODO(cleanup): identical empty dispatcher is copied in several modules; share one helper from fastmob.core.dispatch.
-_TIMESTAMP_EXTRACTOR = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
 
 
-def _prepare_douglas_peucker(epsilon_km: float = 0.001, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for Douglas-Peucker simplification.
-
-    @usedBy `simplify()` via `SIMPLIFY_METHODS["douglas_peucker"]`.
-    """
+def _prepare_douglas_peucker(epsilon_km: float = 0.001, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``simplify(method="douglas_peucker")``."""
     return "douglas_peucker", {"epsilon_km": epsilon_km}
 
 
-def _prepare_top_down_time_ratio(epsilon_km: float = 0.001, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for Top-Down Time Ratio simplification.
-
-    @usedBy `simplify()` via `SIMPLIFY_METHODS["top_down_time_ratio"]`.
-    """
+def _prepare_top_down_time_ratio(epsilon_km: float = 0.001, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``simplify(method="top_down_time_ratio")``."""
     return "top_down_time_ratio", {"epsilon_km": epsilon_km}
 
 
-def _prepare_min_distance(min_distance_km: float = 0.01, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for MinDistance simplification.
-
-    @usedBy `simplify()` via `SIMPLIFY_METHODS["min_distance"]`.
-    """
+def _prepare_min_distance(min_distance_km: float = 0.01, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``simplify(method="min_distance")``."""
     return "min_distance", {"min_distance_km": min_distance_km}
 
 
-def _prepare_min_time_delta(min_time_delta_s: float = 60.0, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for MinTimeDelta simplification.
-
-    @usedBy `simplify()` via `SIMPLIFY_METHODS["min_time_delta"]`.
-    """
+def _prepare_min_time_delta(min_time_delta_s: float = 60.0, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``simplify(method="min_time_delta")``."""
     return "min_time_delta", {"min_time_delta_s": min_time_delta_s}
 
 
-def _prepare_max_distance(epsilon_km: float = 0.001, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for MaxDistance simplification.
-
-    @usedBy `simplify()` via `SIMPLIFY_METHODS["max_distance"]`.
-    """
+def _prepare_max_distance(epsilon_km: float = 0.001, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``simplify(method="max_distance")``."""
     return "max_distance", {"epsilon_km": epsilon_km}
 
 
-def _prepare_chan_chin(epsilon_km: float = 0.001, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for Chan-Chin simplification.
-
-    @usedBy `simplify()` via `SIMPLIFY_METHODS["chan_chin"]`.
-    """
+def _prepare_chan_chin(epsilon_km: float = 0.001, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``simplify(method="chan_chin")``."""
     return "chan_chin", {"epsilon_km": epsilon_km}
 
 
-def _prepare_imai_iri(epsilon_km: float = 0.001, **_: Any) -> tuple[str, dict]:
-    """Build Rust config params for Imai-Iri simplification.
-
-    @usedBy `simplify()` via `SIMPLIFY_METHODS["imai_iri"]`.
-    """
+def _prepare_imai_iri(epsilon_km: float = 0.001, **_: object) -> tuple[str, dict[str, float]]:
+    """Kernel settings for ``simplify(method="imai_iri")``."""
     return "imai_iri", {"epsilon_km": epsilon_km}
 
 
-SIMPLIFY_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
+SIMPLIFY_METHODS: dict[str, Callable[..., tuple[str, dict[str, float]]]] = {
     "douglas_peucker": _prepare_douglas_peucker,
     "top_down_time_ratio": _prepare_top_down_time_ratio,
     "min_distance": _prepare_min_distance,
@@ -94,7 +78,7 @@ SIMPLIFY_METHODS: dict[str, Callable[..., tuple[str, dict]]] = {
 
 
 def simplify(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     method: str = "douglas_peucker",
     *,
     datetime_col: str | None = None,
@@ -102,35 +86,36 @@ def simplify(
     lng_col: str | None = None,
     uid_col: str | None = None,
     is_sorted: bool = False,
-    **method_kwargs: Any,
-) -> Any:
+    **method_kwargs: float,
+) -> IntoDataFrame:
     """Simplify a trajectory by dropping points using a named algorithm.
+
+    1. Order each user's points by time.
+    2. Run the chosen algorithm on each user's points; the first and last one are always kept.
+    3. Return the kept rows, in their input order, with ``Float64`` coordinates.
+
+    Rows with a missing coordinate or time are dropped.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    method:
-        Name of the simplification algorithm to run. One of
-        ``"douglas_peucker"``, ``"top_down_time_ratio"``, ``"min_distance"``,
-        ``"min_time_delta"``, ``"max_distance"``, ``"chan_chin"``, or
-        ``"imai_iri"``.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
-    is_sorted:
-        Whether the trajectory is already sorted by user and time. Setting
-        this to True can speed up processing but may lead to incorrect
-        results if the data is not properly preprocessed.
-    **method_kwargs:
-        Method-specific parameters, forwarded to the matching
-        ``SIMPLIFY_METHODS[method]`` preparer. See each algorithm below for
-        its accepted keyword(s) and default.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    method : str, optional
+        ``"douglas_peucker"`` (default), ``"top_down_time_ratio"``, ``"min_distance"``, ``"min_time_delta"``,
+        ``"max_distance"``, ``"chan_chin"`` or ``"imai_iri"``.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+    is_sorted : bool, optional
+        Whether the rows of each user are already in time order. True skips the sort; results are wrong if the
+        claim is not.
+    **method_kwargs : float
+        The algorithm's tolerance; unknown keywords are ignored.
 
         - ``douglas_peucker``: ``epsilon_km`` (default ``0.001``) — maximum
           perpendicular distance, in km, a dropped point may deviate from
@@ -145,7 +130,8 @@ def simplify(
           points.
         - ``max_distance``: ``epsilon_km`` (default ``0.001``) — maximum
           perpendicular distance, in km, allowed in this single-pass
-          streaming approximation of Douglas-Peucker.
+          streaming approximation of Douglas-Peucker. MovingPandas'
+          version can exceed it, so it keeps fewer points.
         - ``chan_chin``: ``epsilon_km`` (default ``0.001``) — maximum
           perpendicular distance, in km, allowed between an original point
           and its nearest retained segment.
@@ -196,43 +182,35 @@ def simplify(
         raise ValueError(f"unknown simplify method: {method!r}; choose from {sorted(SIMPLIFY_METHODS)}")
     method_name, params = SIMPLIFY_METHODS[method](**method_kwargs)
 
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df = _from_native(unwrap_native(traj))
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
+    df = _drop_null_datetimes(df, datetime_col)
 
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
-
-    arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, None if is_sorted else datetime_col, uid_col))
+    arrow_columns = _to_arrow_columns(df, (lat_col, lng_col, uid_col))
     lats_data = arrow_columns[lat_col]
     lngs_data = arrow_columns[lng_col]
-    timestamp_arrow = arrow_columns.get(datetime_col)
     uid_values = arrow_columns.get(uid_col) if uid_col is not None else None
-    timestamps = _extract_timestamps(df, datetime_col)
-    times_data = _TIMESTAMP_EXTRACTOR.get_ops(df)["extract_data"](timestamps)
+    times_data = _timestamp_arrow(df, datetime_col, as_ms=True)
 
     config = SimplifyConfig(method=method_name, **params)
 
-    if is_sorted:
-        _, sorted_indices, ends = _build_indexed_user_ranges(df, uid_col, uid_values=uid_values)
-        raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
-    else:
-        _, sorted_indices, ends = _build_indexed_user_ranges(
-            df,
-            uid_col,
-            timestamps=timestamp_arrow,
-            uid_values=uid_values,
-        )
-        raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
-
-    del arrow_columns, lats_data, lngs_data, timestamp_arrow, uid_values, timestamps, times_data, sorted_indices, ends
+    _, sorted_indices, ends = _build_user_ranges_auto(
+        len(df),
+        uid_values,
+        # With is_sorted no timestamps are used for ordering, so each user's rows keep their stored order.
+        None if is_sorted else _timestamp_arrow(df, datetime_col),
+        coordinates=(lats_data, lngs_data),
+    )
+    raw_mask = simplify_trajectory_indexed(lats_data, lngs_data, times_data, sorted_indices, ends, config)
+    del arrow_columns, lats_data, lngs_data, uid_values, times_data, sorted_indices, ends
 
     keep_mask = _narwhals_safe_value(_as_arrow(raw_mask))
     result = df.filter(nw.new_series("__keep__", keep_mask, backend=df.implementation)).to_native()

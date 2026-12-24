@@ -1,27 +1,28 @@
 from __future__ import annotations
 
-from typing import Any
-
-import narwhals as nw
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import (
-    home_location_indexed,
-    home_location_presorted,
     max_distance_from_point_indexed,
     max_distance_from_point_presorted,
 )
-from fastmob.core.base import unwrap_native
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
-    _extract_hours,
-    _to_native,
+    _drop_null_datetimes,
+    _from_native,
+    _hour_of_day,
+    _skip_missing_coordinates,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+
+from ._shared import _to_user_frame
+from .home_location import _modal_coordinates_in_hours
 
 
 def max_distance_from_home(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     start_night: int = 22,
     end_night: int = 7,
@@ -29,7 +30,7 @@ def max_distance_from_home(
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the maximum Haversine distance (km) from each user's home location.
 
     The maximum distance from home :math:`dh_{max}(u)` of an individual
@@ -44,65 +45,50 @@ def max_distance_from_home(
     the home location of :math:`u` (see `home_location`), and
     :math:`dist` is the Haversine distance.
 
+    1. Resolves the column names, casts the coordinates to ``Float64`` and takes the local clock
+       hour of each row. Rows with a missing (null or NaN) coordinate are skipped, with a warning.
+    2. Groups the rows by user, in place when they are already grouped with finite coordinates,
+       else through an index.
+    3. Finds each user's home as `home_location` does, then the farthest of their points from it.
+
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
     start_night : int, optional
-        Hour (0–23) at which the nighttime window begins.  Forwarded to
-        `home_location`.  Default: 22.
+        Hour (0–23) at which the nighttime window begins, as in `home_location`. Default 22.
     end_night : int, optional
-        Hour (0–23) at which the nighttime window ends (exclusive).  Forwarded
-        to `home_location`.  Default: 7.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+        Hour (0–23) at which the nighttime window ends (exclusive), as in `home_location`: larger
+        than ``start_night``, the window is that part of one day; equal values raise. Default 7.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "max_distance_from_home"]``.
-        Distance values are in kilometres.  The returned backend matches the
-        input backend.
+    dataframe
+        One row per user with columns ``[uid_col, "max_distance_from_home"]`` (without the uid
+        column for a single individual), distances in kilometres, in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import max_distance_from_home
-    >>> result = max_distance_from_home(df)
-    >>> print(result.round({"max_distance_from_home": 3}).head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 23:00", "2020-01-02 12:00"]),
+    ...     "lat": [0.0, 0.0],
+    ...     "lng": [0.0, 2.0],
+    ... })
+    >>> print(max_distance_from_home(traj).round(1).to_string(index=False))
      uid  max_distance_from_home
-       0               11286.959
-       1               12800.565
-       2               11282.764
+       1                   222.4
 
     References
     ----------
@@ -113,40 +99,27 @@ def max_distance_from_home(
     home_location : Inferred home location from nighttime visits.
     maximum_distance : Largest single jump length per user.
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df = _from_native(unwrap_native(traj))
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
+    df = _drop_null_datetimes(df, datetime_col)
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
-    df, hours = _extract_hours(df, datetime_col)
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    hours_data = hours.to_arrow()
-    uid_values, indices, ends = _build_user_ranges_auto(df, uid_col, coordinates=(lats_data, lngs_data))
+    hours = _as_arrow(_hour_of_day(df, datetime_col))
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    uid_values, indices, ends = _build_user_ranges_auto(len(df), _uid_arrow(df, uid_col), coordinates=(lats, lngs))
+    home_lats, home_lngs = _modal_coordinates_in_hours(lats, lngs, hours, indices, ends, start_night, end_night)
     if indices is None:
-        home_lats, home_lngs = home_location_presorted(
-            lats_data, lngs_data, hours_data, ends, float(start_night), float(end_night)
-        )
-        max_distances = _as_arrow(max_distance_from_point_presorted(home_lats, home_lngs, lats_data, lngs_data, ends))
-        if uid_col is None:
-            return _to_native({"max_distance_from_home": max_distances}, df)
-        return _to_native({uid_col: uid_values, "max_distance_from_home": max_distances}, df)
+        distances = max_distance_from_point_presorted(home_lats, home_lngs, lats, lngs, ends)
+    else:
+        distances = max_distance_from_point_indexed(home_lats, home_lngs, lats, lngs, indices, ends)
 
-    home_lats, home_lngs = home_location_indexed(
-        lats_data, lngs_data, hours_data, indices, ends, float(start_night), float(end_night)
-    )
-    max_distances = _as_arrow(
-        max_distance_from_point_indexed(home_lats, home_lngs, lats_data, lngs_data, indices, ends)
-    )
-
-    if uid_col is None:
-        return _to_native({"max_distance_from_home": max_distances}, df)
-    return _to_native({uid_col: uid_values, "max_distance_from_home": max_distances}, df)
+    return _to_user_frame(df, uid_col, uid_values, {"max_distance_from_home": _as_arrow(distances)})

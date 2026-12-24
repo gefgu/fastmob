@@ -1,4 +1,9 @@
-"""Small opt-in profiling helpers for Python API wrappers."""
+"""Opt-in stage timing, for use while profiling a change.
+
+`StageTimer` is a development tool: add it to a function to find where the time goes, then take it out again.
+No module under ``fastmob/`` may import it in committed code (ruff rule ``TID251``, configured in
+``pyproject.toml``).
+"""
 
 from __future__ import annotations
 
@@ -8,7 +13,42 @@ import time
 
 
 class StageTimer:
-    """Collect and emit named wall-clock stages when an environment flag is set."""
+    """Time the consecutive stages of a function and print them when an environment variable is set.
+
+    1. Starts the clock when created.
+    2. `checkpoint` records the time since the previous checkpoint (or since creation) under a stage name.
+    3. `emit` prints one line to stderr with every stage and the total.
+
+    Nothing is recorded or printed unless ``environment_variable`` is set (to any value, the empty string included)
+    when the timer is created.
+
+    Parameters
+    ----------
+    environment_variable : str
+        Name of the variable that switches the timer on, for example ``"FASTMOB_PROFILE_WAITING_TIMES"``.
+    label : str
+        Prefix of the printed line.
+
+    Examples
+    --------
+    Temporary instrumentation inside the function being profiled::
+
+        from fastmob.utils._profiling import StageTimer
+
+        timer = StageTimer("FASTMOB_PROFILE", "[waiting_times]")
+        uid_values, indices, ends = _build_user_ranges_auto(n_rows, uids, timestamps)
+        timer.checkpoint("user_ranges")
+        flat_values = waiting_times_indexed(timestamps, indices, ends)
+        timer.checkpoint("kernel")
+        timer.emit()
+
+    Running with ``FASTMOB_PROFILE=1`` then prints a line such as
+    ``[waiting_times]: user_ranges=0.012000s kernel=0.003000s total=0.015000s``.
+
+    >>> timer = StageTimer("FASTMOB_PROFILE_UNSET_VARIABLE", "[demo]")
+    >>> timer.checkpoint("work")
+    >>> timer.emit()  # silent: the variable is not set
+    """
 
     def __init__(self, environment_variable: str, label: str) -> None:
         self._enabled = os.environ.get(environment_variable) is not None

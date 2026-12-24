@@ -25,13 +25,13 @@ known place as the `lat` and `lng` of its H3 cell centre.
 | --- | --- | --- |
 | [`location_frequency_risk`](#fastmob.privacy.location_frequency_risk) | Assess re-identification risk from locations and their visit counts. | [Other attacker models](../learn/privacy-risk.md#other-attacker-models) |
 | [`location_probability_risk`](#fastmob.privacy.location_probability_risk) | Assess re-identification risk from locations and visit probabilities. | [Other attacker models](../learn/privacy-risk.md#other-attacker-models) |
-| [`location_proportion_risk`](#fastmob.privacy.location_proportion_risk) | Assess re-identification risk from locations and their share of the most visited place. | [Other attacker models](../learn/privacy-risk.md#other-attacker-models) |
+| [`location_proportion_risk`](#fastmob.privacy.location_proportion_risk) | Assess re-identification risk from locations and their relative visit frequencies. | [Other attacker models](../learn/privacy-risk.md#other-attacker-models) |
 
 **Home and work**
 
 | API | Description | Example |
 | --- | --- | --- |
-| [`home_work_risk`](#fastmob.privacy.home_work_risk) | Assess re-identification risk from a person's two most visited places. | [Other attacker models](../learn/privacy-risk.md#other-attacker-models) |
+| [`home_work_risk`](#fastmob.privacy.home_work_risk) | Assess re-identification risk from a person's home and work places. | [Other attacker models](../learn/privacy-risk.md#other-attacker-models) |
 <!-- api-table:end -->
 
 ::: fastmob.privacy.location_risk

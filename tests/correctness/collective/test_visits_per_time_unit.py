@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import narwhals as nw
 import pandas as pd
 import pytest
 from fastmob.measures.collective.visits_per_time_unit import visits_per_time_unit
@@ -139,3 +140,31 @@ def test_visits_per_time_unit_sorted_chronologically(hourly_traj):
     result = visits_per_time_unit(hourly_traj, freq="1h")
     datetimes = list(result["datetime"])
     assert datetimes == sorted(datetimes)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+@pytest.mark.parametrize("zone", [None, "America/New_York"])
+@pytest.mark.parametrize("all_dropped", [False, True], ids=["empty", "all rows dropped"])
+def test_visits_per_time_unit_resampling_without_rows(backend, zone, all_dropped):
+    """A frequency counted by pandas gives the same empty result as one counted by the backend."""
+    times = pd.Series(pd.to_datetime(["2024-01-01"])).dt.tz_localize(zone)
+    frame = pd.DataFrame({"datetime": times, "lat": [float("nan")], "lng": [0.0]})
+    if not all_dropped:
+        frame = frame.iloc[:0]
+    if backend == "polars":
+        frame = pytest.importorskip("polars").from_pandas(frame)
+    elif backend == "pyarrow":
+        frame = pytest.importorskip("pyarrow").Table.from_pandas(frame, preserve_index=False)
+    call = nw.from_native(visits_per_time_unit(frame, freq="1W"), eager_only=True)
+    truncated = nw.from_native(visits_per_time_unit(frame, freq="1d"), eager_only=True)
+
+    assert len(call) == 0
+    assert call.columns == ["datetime", "n_visits"]
+    assert call.schema["datetime"] == truncated.schema["datetime"]
+
+
+def test_visits_per_time_unit_rejects_an_unknown_frequency_without_rows():
+    frame = pd.DataFrame({"datetime": pd.to_datetime([]), "lat": [], "lng": []})
+
+    with pytest.raises(ValueError, match="requency"):
+        visits_per_time_unit(frame, freq="bogus")

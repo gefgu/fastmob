@@ -9,8 +9,27 @@ import urllib.request
 from pathlib import Path
 
 
-def cache_dir(name: str, cache: str | os.PathLike | None = None) -> Path:
-    """Return (and create) the writable directory a dataset loader stores downloads in."""
+def temp_cache_dir(name: str, cache: str | os.PathLike | None = None) -> Path:
+    """Return (and create) the writable directory a dataset loader stores downloads in.
+
+    Parameters
+    ----------
+    name : str
+        Dataset name, used as the folder name.
+    cache : str or path, optional
+        Root to use instead of ``fastmob_data`` in the system temporary directory.
+
+    Returns
+    -------
+    pathlib.Path
+        ``<root>/<name>``.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> temp_cache_dir("demo", tempfile.mkdtemp()).name
+    'demo'
+    """
     root = Path(cache) if cache is not None else Path(tempfile.gettempdir()) / "fastmob_data"
     path = root / name
     path.mkdir(parents=True, exist_ok=True)
@@ -18,9 +37,12 @@ def cache_dir(name: str, cache: str | os.PathLike | None = None) -> Path:
 
 
 class HttpRangeFile(io.RawIOBase):
-    """Seekable read-only file over HTTP range requests, so a zip archive can be read in part."""
+    """Seekable read-only file over HTTP range requests, so a zip archive can be read in part.
 
-    def __init__(self, url: str):
+    Raises OSError on construction when the server does not accept range requests.
+    """
+
+    def __init__(self, url: str) -> None:
         super().__init__()
         self.url = url
         self.pos = 0

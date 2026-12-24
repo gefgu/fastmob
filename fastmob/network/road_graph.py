@@ -1,107 +1,185 @@
+"""A road or rail graph prepared for fast routing."""
+
 from __future__ import annotations
 
-import narwhals as nw
+from typing import TYPE_CHECKING
+
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from fastmob.utils._common import _as_arrow, _from_native
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+    from numpy.typing import ArrayLike
+
+    from fastmob._core import RoadNetworkHandle
+
 
 class RoadNetwork:
-    """A road (or rail) network prepared once (contraction hierarchy) and
-    reused for many point-to-point physical-distance queries.
+    """A road (or rail) network, prepared once and queried many times.
 
-    Bundles the snap-target nodes together with the routing handle (unlike
-    a split ``handle`` + separate ``nodes_df`` pair), since a caller always
-    needs both to go from raw lat/lng to a routed distance.
+    Preparing builds a contraction hierarchy: shortcuts that make each later route query fast. Make one with
+    `RoadNetwork.build`, not with the constructor.
+
+    The routes are the fastest ones (least travel time at the edge speeds).
+
+    Attributes
+    ----------
+    nodes_df : pyarrow.Table
+        The nodes, sorted by ``node_idx``. Snap points to them with `snap_locations_to_graph`.
+    edges_df : pyarrow.Table
+        The directed edges.
     """
 
-    def __init__(self, nodes_df: pa.Table, edges_df: pa.Table, handle: object) -> None:
+    def __init__(self, nodes_df: pa.Table, edges_df: pa.Table, handle: RoadNetworkHandle) -> None:
         self.nodes_df = nodes_df
         self.edges_df = edges_df
         self._handle = handle
 
     @classmethod
-    def build(cls, edges_df, nodes_df) -> RoadNetwork:
-        """Prepare a contraction hierarchy from a road/rail graph's edges.
+    def build(cls, edges_df: IntoDataFrame, nodes_df: IntoDataFrame) -> RoadNetwork:
+        """Prepare a network from its edges and nodes.
+
+        1. Sort the nodes by ``node_idx``, so that row ``i`` is node ``i``.
+        2. Build the contraction hierarchy in Rust. This is the slow step.
 
         Parameters
         ----------
-        edges_df:
-            Columns ``from_node``, ``to_node``, ``weight_ds``, ``length_m``
-            (as returned by `fastmob.network.builder.fetch_road_network`
-            / `fetch_rail_network`); any Narwhals-compatible backend.
-        nodes_df:
-            Columns ``node_idx``, ``lat``, ``lng`` -- used later for snapping
-            via `fastmob.network.snap.snap_locations_to_graph` (stored
-            as a pyarrow.Table here regardless of input backend, sorted by
-            ``node_idx``); any Narwhals-compatible backend.
+        edges_df : DataFrame
+            One row per directed edge, in any eager backend:
+
+            - ``from_node``, ``to_node``: ``int64`` node ids.
+            - ``weight_ds``: ``int64`` travel time in deciseconds.
+            - ``length_m``: ``float64`` length in metres.
+
+            `fetch_road_network` and `fetch_rail_network` return this shape.
+        nodes_df : DataFrame
+            One row per node: ``node_idx`` (0, 1, 2, ...), ``lat`` and ``lng`` in degrees.
+
+        Returns
+        -------
+        RoadNetwork
+            The prepared network.
+
+        Examples
+        --------
+        >>> import pyarrow as pa
+        >>> from fastmob.network import RoadNetwork
+        >>> nodes = pa.table({"node_idx": [0, 1, 2], "lat": [0.0, 0.0, 0.0], "lng": [0.0, 0.001, 0.002]})
+        >>> edges = pa.table(
+        ...     {"from_node": [0, 1], "to_node": [1, 2], "weight_ds": [100, 100], "length_m": [111.0, 111.0]}
+        ... )
+        >>> RoadNetwork.build(edges, nodes).nodes_df.num_rows
+        3
         """
         from fastmob._core import RoadNetworkHandle
 
-        # `node_idx` is the dense 0-based id `from_node`/`to_node` reference;
-        # sort defensively so `node_lat[i]`/`node_lng[i]` line up with node id
-        # `i` regardless of the input row order.
-        nodes_sorted = nw.from_native(nodes_df, eager_only=True).sort("node_idx")
-        edges = nw.from_native(edges_df, eager_only=True)
+        nodes_sorted = _from_native(nodes_df).sort("node_idx")
+        edges = _from_native(edges_df)
         handle = RoadNetworkHandle(
-            edges.get_column("from_node").to_arrow(),
-            edges.get_column("to_node").to_arrow(),
-            edges.get_column("weight_ds").to_arrow(),
-            edges.get_column("length_m").to_arrow(),
-            nodes_sorted.get_column("lat").to_arrow(),
-            nodes_sorted.get_column("lng").to_arrow(),
+            _as_arrow(edges.get_column("from_node")),
+            _as_arrow(edges.get_column("to_node")),
+            _as_arrow(edges.get_column("weight_ds")),
+            _as_arrow(edges.get_column("length_m")),
+            _as_arrow(nodes_sorted.get_column("lat")),
+            _as_arrow(nodes_sorted.get_column("lng")),
         )
         return cls(nodes_sorted.to_arrow(), edges.to_arrow(), handle)
 
-    def batch_distances(self, from_nodes, to_nodes) -> tuple[pa.Array, pa.Array]:
-        """Batch route-length (metres) query for `(from_node, to_node)` pairs.
+    def _node_ids(self, values: ArrayLike, name: str) -> pa.Array:
+        """Return node ids as ``int64``, raising a ValueError for an id the network does not have.
 
-        The route is the fastest one (minimum travel time at the edge speeds), so
-        the distance is the length of that route, which is not always the
-        shortest possible distance.
+        A negative id stands for an unsnapped point and is kept. The kernels abort on an id past the last node.
+
+        Examples
+        --------
+        >>> ids = network._node_ids([0, -1], "from_nodes")  # doctest: +SKIP
+        """
+        ids = pa.array(values, type=pa.int64())
+        largest = pc.max(ids).as_py()
+        if largest is not None and largest >= self.nodes_df.num_rows:
+            raise ValueError(
+                f"{name} contains node id {largest}, but the network has nodes 0 to {self.nodes_df.num_rows - 1}."
+            )
+        return ids
+
+    def batch_distances(self, from_nodes: ArrayLike, to_nodes: ArrayLike) -> tuple[pa.Array, pa.Array]:
+        """Measure the route length between many pairs of nodes.
+
+        The length is that of the fastest route, which is not always the shortest one.
 
         Parameters
         ----------
         from_nodes : array-like of int
-            Node indexes (``node_idx``) of the origins. Negative ids mean an
-            unsnapped point.
+            Origin node ids. A negative id means an unsnapped point.
         to_nodes : array-like of int
-            Node indexes of the destinations, one per origin.
+            Destination node ids, one per origin.
 
         Returns
         -------
         distances_m : pyarrow.Array
             Route length in metres for each pair.
         connected : pyarrow.Array
-            Boolean array. ``False`` for negative or unsnapped node ids and for
-            pairs in disconnected parts of the graph; fall back to the
-            straight-line (Haversine) distance for those.
+            False where there is no route: an unsnapped id, or nodes in separate parts of the graph. The
+            distance is then 0; use the straight-line distance instead.
+
+        Examples
+        --------
+        >>> import pyarrow as pa
+        >>> from fastmob.network import RoadNetwork
+        >>> nodes = pa.table({"node_idx": [0, 1, 2], "lat": [0.0, 0.0, 0.0], "lng": [0.0, 0.001, 0.002]})
+        >>> edges = pa.table(
+        ...     {"from_node": [0, 1], "to_node": [1, 2], "weight_ds": [100, 100], "length_m": [111.0, 111.0]}
+        ... )
+        >>> distances, connected = RoadNetwork.build(edges, nodes).batch_distances([0, 2], [2, 0])
+        >>> distances.to_pylist(), connected.to_pylist()
+        ([222.0, 0.0], [True, False])
         """
         distances, connected = self._handle.batch_distances(
-            pa.array(from_nodes, type=pa.int64()), pa.array(to_nodes, type=pa.int64())
+            self._node_ids(from_nodes, "from_nodes"), self._node_ids(to_nodes, "to_nodes")
         )
         return pa.array(distances), pa.array(connected)
 
-    def batch_routes(self, from_nodes, to_nodes, max_waypoints: int = 50) -> pa.Table:
-        """Batch route-geometry query for `(from_node, to_node)` pairs.
+    def batch_routes(self, from_nodes: ArrayLike, to_nodes: ArrayLike, max_waypoints: int = 50) -> pa.Table:
+        """Trace the route between many pairs of nodes.
 
-        Returns a flat pyarrow.Table with one row per waypoint: columns
-        ``query_id`` (0-based index into `from_nodes`/`to_nodes`), ``lat``,
-        ``lng``, ``cum_weight_ds`` (cumulative travel-time weight from the
-        route's start), following the same flat-output + boundary convention
-        used by other variable-rows-per-group measures in this library
-        (rather than one Python object per query). A query with `connected
-        == False` (unsnapped/disconnected) contributes zero rows; join back
-        on ``query_id`` against a `connected` array from `batch_distances`
-        if you need to distinguish "no route" from "route with no
-        waypoints" (the latter cannot happen: every connected route has at
-        least its two endpoints).
+        1. Route every pair in Rust.
+        2. Thin each route to at most ``max_waypoints`` points, keeping the first and last.
+        3. Return all routes in one table, one row per point.
 
-        Waypoints are decimated to at most `max_waypoints` per query
-        (always keeping the first and last), so a caller wanting the full,
-        undecimated node path should pass a large `max_waypoints`.
+        Parameters
+        ----------
+        from_nodes : array-like of int
+            Origin node ids. A negative id means an unsnapped point.
+        to_nodes : array-like of int
+            Destination node ids, one per origin.
+        max_waypoints : int, optional
+            Most points per route. Pass a large number to get every node. Default 50.
+
+        Returns
+        -------
+        pyarrow.Table
+            - ``query_id``: index of the pair in ``from_nodes``.
+            - ``lat``, ``lng``: the point.
+            - ``cum_weight_ds``: travel time from the start of the route, in deciseconds.
+
+            A pair without a route has no rows; `batch_distances` says which pairs those are.
+
+        Examples
+        --------
+        >>> import pyarrow as pa
+        >>> from fastmob.network import RoadNetwork
+        >>> nodes = pa.table({"node_idx": [0, 1, 2], "lat": [0.0, 0.0, 0.0], "lng": [0.0, 0.001, 0.002]})
+        >>> edges = pa.table(
+        ...     {"from_node": [0, 1], "to_node": [1, 2], "weight_ds": [100, 100], "length_m": [111.0, 111.0]}
+        ... )
+        >>> routes = RoadNetwork.build(edges, nodes).batch_routes([0, 2], [2, 0])
+        >>> routes.column("query_id").to_pylist(), routes.column("cum_weight_ds").to_pylist()
+        ([0, 0, 0], [0, 100, 200])
         """
         lats, lngs, cum_weight_ds, _connected, starts, ends = self._handle.batch_routes(
-            pa.array(from_nodes, type=pa.int64()), pa.array(to_nodes, type=pa.int64()), max_waypoints
+            self._node_ids(from_nodes, "from_nodes"), self._node_ids(to_nodes, "to_nodes"), max_waypoints
         )
         lats, lngs, cum_weight_ds = pa.array(lats), pa.array(lngs), pa.array(cum_weight_ds)
         starts, ends = pa.array(starts), pa.array(ends)

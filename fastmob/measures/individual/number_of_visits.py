@@ -1,112 +1,99 @@
 from __future__ import annotations
 
-from typing import Any
+import numpy as np
+from narwhals.typing import IntoDataFrame
 
-import narwhals as nw
+from fastmob._core import number_of_visits_grouped, number_of_visits_presorted
+from fastmob.core.base import BaseDataFrame, unwrap_native
+from fastmob.utils._common import _as_arrow, _detect_trajectory_columns, _from_native, _skip_missing_coordinates
+from fastmob.utils._user_ranges import _build_presorted_user_ends, _build_user_codes, _uid_arrow
 
-from fastmob._core import number_of_visits_indexed, number_of_visits_presorted
-from fastmob.core.base import unwrap_native
-from fastmob.utils._common import (
-    _build_user_ranges_auto,
-    _detect_trajectory_columns,
-    _to_native,
-)
+from ._shared import _to_user_frame
 
 
 def number_of_visits(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the total number of trajectory points (visits) for each user.
 
-    A "visit" is defined as one row in the trajectory dataframe after null
-    removal. The result is the row count per user — identical to the skmob
+    A "visit" is one row of the trajectory dataframe, as in the skmob
     ``number_of_visits`` individual measure.
+
+    1. Resolves the column names and casts the coordinates to ``Float64``.
+       Rows with a missing (null or NaN) coordinate are skipped, with a warning.
+    2. Groups the rows by user: where their runs end when they are already grouped with finite
+       coordinates, else a code per row.
+    3. Counts each user's rows that have a position.
 
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime, latitude, and longitude columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any eager Narwhals backend, with datetime, latitude and longitude
+        columns. Without a user-ID column the whole frame is one individual.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
+
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "number_of_visits"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``[uid_col, "number_of_visits"]`` (without the uid column
+        for a single individual), in the input's backend.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import number_of_visits
-    >>> result = number_of_visits(df)
-    >>> print(result.head().to_string(index=False))
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 2],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00", "2020-01-01 08:00"]),
+    ...     "lat": [0.0, 0.0, 1.0],
+    ...     "lng": [0.0, 1.0, 1.0],
+    ... })
+    >>> print(number_of_visits(traj).to_string(index=False))
      uid  number_of_visits
-       0              2099
-       1              1210
-       2              1691
+       1                 2
+       2                 1
+
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df = _from_native(unwrap_native(traj))
+    df, _, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
+    df = _skip_missing_coordinates(df, lat_col, lng_col)
 
-    uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
-        coordinates=(df.get_column(lat_col).to_arrow(), df.get_column(lng_col).to_arrow()),
+    uid_arrow = _uid_arrow(df, uid_col)
+    presorted = _build_presorted_user_ends(
+        len(df),
+        uid_arrow,
+        coordinates=(_as_arrow(df.get_column(lat_col)), _as_arrow(df.get_column(lng_col))),
+        check_grouped=True,
     )
-    if indices is None:
+    if presorted is not None:
+        uid_values, ends = presorted
         counts = number_of_visits_presorted(len(df), ends)
-        if uid_col is None:
-            return _to_native({"number_of_visits": counts}, df)
-        return _to_native({uid_col: uid_values, "number_of_visits": counts}, df)
+    else:
+        uid_values, codes, num_groups = _build_user_codes(len(df), uid_arrow)
+        valid_mask = (~df.get_column(lat_col).is_null() & ~df.get_column(lng_col).is_null()).to_numpy()
+        if codes is None:
+            counts = np.full(num_groups, np.count_nonzero(valid_mask), dtype=np.uint64)
+        else:
+            counts = number_of_visits_grouped(codes, num_groups, valid_mask)
 
-    valid_mask = (~df.get_column(lat_col).is_null() & ~df.get_column(lng_col).is_null()).to_numpy()
-    counts = number_of_visits_indexed(len(df), indices, ends, valid_mask)
-
-    if uid_col is None:
-        return _to_native({"number_of_visits": counts}, df)
-    return _to_native({uid_col: uid_values, "number_of_visits": counts}, df)
+    return _to_user_frame(df, uid_col, uid_values, {"number_of_visits": counts})

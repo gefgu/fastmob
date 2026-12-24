@@ -97,3 +97,36 @@ def test_rejects_non_global_locations_and_unknown_assignments():
 def test_coerce_rejects_non_staypoint_data():
     with pytest.raises(ValueError, match="finished_at"):
         Staypoints.coerce(pd.DataFrame({"uid": ["u1"], "started_at": [pd.Timestamp("2024-01-01")]}))
+
+
+def test_interest_network_requires_a_locations_catalogue() -> None:
+    with pytest.raises(TypeError, match="Locations instance"):
+        interest_network(Staypoints(_staypoint_frame()), _locations().df)
+
+
+def test_interest_network_requires_a_user_column() -> None:
+    frame = _staypoint_frame().drop(columns="uid")
+
+    with pytest.raises(ValueError, match="user-ID column"):
+        interest_network(Staypoints(frame), _locations())
+
+
+def test_interest_network_reads_a_custom_location_id_column() -> None:
+    places = _locations().df.rename(columns={"location_id": "place"})
+    locations = Locations(places, location_id_col="place", scope="global")
+    stays = _staypoint_frame().rename(columns={"location_id": "place"})
+
+    result = interest_network(Staypoints(stays), locations)
+
+    expected = interest_network(Staypoints(_staypoint_frame()), _locations())
+    assert result.to_dict("records") == expected.to_dict("records")
+    assert list(result.columns) == ["location_id_a", "location_id_b", "n_people"]
+
+
+def test_interest_network_of_unassigned_stays_has_no_edges() -> None:
+    frame = _staypoint_frame().assign(location_id=pd.array([None] * 7, dtype="Int64"))
+
+    result = interest_network(Staypoints(frame), _locations())
+
+    assert result.empty
+    assert list(result.columns) == ["location_id_a", "location_id_b", "n_people"]

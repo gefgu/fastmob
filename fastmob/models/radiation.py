@@ -3,14 +3,13 @@ from __future__ import annotations
 import secrets
 
 import narwhals as nw
-import pyarrow as pa
-import pyarrow.compute as pc
 
 from fastmob import _core
+from fastmob.constants import RELEVANCE, TOT_OUTFLOW
 from fastmob.core import FlowDataFrame, Locations
 
-RELEVANCE = "relevance"
-TOT_OUTFLOW = "tot_outflow"
+from ._outputs import _flow_frame
+from ._validation import require_model_locations
 
 
 class Radiation:
@@ -43,31 +42,30 @@ class Radiation:
 
     Attributes
     ----------
-    name : str
+    name_ : str
         Human-readable label of this model instance.
 
     Notes
     -----
-    Generation accepts `Locations` with global location IDs
-    and numeric centre coordinates.
+    The places are given as a global ``Locations`` catalogue (``Locations.from_tessellation`` builds one from a
+    table with a tile id, a latitude and longitude, a relevance column and, to generate flows, a total outflow
+    column).
 
     Examples
     --------
     >>> import pandas as pd
     >>> from fastmob.core import Locations
     >>> from fastmob.models import Radiation
-    >>> locations = Locations(pd.DataFrame({
+    >>> locations = Locations.from_tessellation(pd.DataFrame({
     ...     "tile_id": [0, 1, 2, 3],
     ...     "lat": [40.71, 41.88, 37.77, 33.44],
     ...     "lng": [-74.01, -87.62, -122.42, -112.07],
     ...     "relevance": [1_000_000, 2_700_000, 880_000, 1_600_000],
     ...     "tot_outflow": [100_000, 250_000, 90_000, 150_000],
     ... }))
-    >>> radiation = Radiation()
-    >>> rad_flows = radiation.generate(locations, tot_outflows_column="tot_outflow",
-    ...                                relevance_column="relevance",
-    ...                                out_format="flows_sample")
-    >>> print(rad_flows.head())
+    >>> flows = Radiation().generate(locations, out_format="flows_sample", random_state=0)
+    >>> int(flows.df["flow"].sum())
+    590000
 
     References
     ----------
@@ -83,18 +81,23 @@ class Radiation:
     Gravity
     """
 
-    def __init__(self, name="Radiation model"):
+    def __init__(self, name: str = "Radiation model") -> None:
         self.name_ = name
 
     def generate(
         self,
         locations: Locations,
-        tot_outflows_column=TOT_OUTFLOW,
-        relevance_column=RELEVANCE,
-        out_format="flows",
+        tot_outflows_column: str = TOT_OUTFLOW,
+        relevance_column: str = RELEVANCE,
+        out_format: str = "flows",
         random_state: int | None = None,
-    ):
+    ) -> FlowDataFrame:
         """Generate synthetic flows with the Radiation model.
+
+        1. Take the coordinates, relevances and outflows of the locations.
+        2. Compute the probabilities, or sample trips from them, in Rust
+           (``fastmob-core/src/models/radiation.rs``).
+        3. Replace the row positions by location ids.
 
         Parameters
         ----------
@@ -110,36 +113,49 @@ class Radiation:
             Name of the column containing the location relevance (e.g. population).
             The default is ``"relevance"``.
         out_format : str, optional
-            Format of the output. Accepted values:
+            What the ``flow`` column holds:
 
-            - ``"flows"`` — expected (average) flows between each pair of locations.
-            - ``"flows_sample"`` — randomly sampled integer flows drawn from a
-              multinomial distribution.
-            - ``"probabilities"`` — raw trip probability from each origin to each
+            - ``"flows"``: expected (average) flows between each pair of locations.
+            - ``"flows_sample"``: integer flows drawn from the trip probabilities; pairs that draw no
+              trip have no row.
+            - ``"probabilities"``: raw trip probability from each origin to each
               destination (does not require ``tot_outflows_column``).
 
             The default is ``"flows"``.
+        random_state : int or None, optional
+            Seed of ``"flows_sample"``. The default is ``None`` (non-deterministic).
 
         Returns
         -------
-        DataFrame
-            A dataframe with columns ``origin``, ``destination``, and ``flow``
-            (or ``probability``). A ``to_matrix()`` method converts this to a 2-D
-            array indexed by location order.
+        FlowDataFrame
+            Columns ``origin``, ``destination`` and ``flow``, grouped by origin with the nearest
+            destinations first. Origins without outflow have no rows.
 
         Raises
         ------
+        TypeError
+            If ``locations`` is not a ``Locations`` catalogue.
         KeyError
             If ``out_format`` requires a total-outflow column but it is absent from
             ``locations``.
         ValueError
-            If ``out_format`` is not one of the accepted values.
+            If ``out_format`` is not one of the accepted values, ``random_state`` is negative, or the
+            relevance column is missing.
+
+        Examples
+        --------
+        >>> import pandas as pd
+        >>> from fastmob.core import Locations
+        >>> from fastmob.models import Radiation
+        >>> places = pd.DataFrame(
+        ...     {"tile_id": [0, 1, 2], "lat": [45.0, 45.1, 45.3], "lng": [7.0, 7.4, 7.1],
+        ...      "relevance": [5, 3, 2], "tot_outflow": [100, 60, 40]}
+        ... )
+        >>> flows = Radiation().generate(Locations.from_tessellation(places), out_format="probabilities")
+        >>> [round(float(total), 6) for total in flows.to_matrix().sum(axis=1)]
+        [1.0, 1.0, 1.0]
         """
-        if not isinstance(locations, Locations):
-            raise TypeError(
-                "Spatial generation models require Locations(scope='global'); use Locations.from_tessellation(...) for legacy inputs"
-            )
-        prepared = locations.model_input()
+        prepared = require_model_locations(locations)
 
         if out_format not in ["flows", "flows_sample", "probabilities"]:
             raise ValueError(
@@ -154,6 +170,7 @@ class Radiation:
                 )
             outflows = prepared.values(tot_outflows_column)
         else:
+            # The kernel skips origins without outflow, and probabilities do not depend on its value.
             outflows = (
                 nw.new_series("tot_outflow", [1.0] * len(prepared.frame), backend=prepared.frame.implementation)
                 .cast(nw.Float64)
@@ -173,15 +190,6 @@ class Radiation:
                 prepared.longitudes,
                 prepared.values(relevance_column),
                 outflows,
-                "flows" if out_format == "flows" else "probabilities",
+                out_format,
             )
-        ids_arrow = pa.array(prepared.location_ids().to_arrow())
-        frame = nw.from_dict(
-            {
-                "origin": pc.take(ids_arrow, pa.array(origins)),
-                "destination": pc.take(ids_arrow, pa.array(destinations)),
-                "flow": pa.array(values),
-            },
-            backend=prepared.frame.implementation,
-        ).to_native()
-        return FlowDataFrame(frame, locations=locations, tile_id=locations.location_id_col)
+        return _flow_frame(locations, prepared, origins, destinations, values)

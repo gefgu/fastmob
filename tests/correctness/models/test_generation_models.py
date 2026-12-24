@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import datetime
 import importlib
 import sys
+import time
 
 import numpy as np
 import pandas as pd
@@ -54,7 +56,8 @@ def _distance_matrix(tessellation: pd.DataFrame) -> np.ndarray:
     distance_matrix = np.zeros((n, n), dtype=float)
     for i in range(n):
         for j in range(i + 1, n):
-            distance = float(_core.haversine_km(lats[i], lngs[i], lats[j], lngs[j]))
+            points = (lats[i], lngs[i], lats[j], lngs[j])
+            distance = np.asarray(_core.haversine_m_batch(*(np.asarray([value]) for value in points)))[0] / 1000.0
             distance_matrix[i, j] = distance
             distance_matrix[j, i] = distance
     return distance_matrix
@@ -65,17 +68,15 @@ def _native_frame(df):
 
 
 def _always_away_diary_generator() -> MarkovDiaryGenerator:
-    from fastmob import _core
-
     n_states = 48
-    probs = np.zeros(n_states * n_states, dtype=float)
+    probs = np.zeros((n_states, n_states), dtype=float)
     for h in range(24):
         next_h = (h + 1) % 24
-        probs[(h * 2 + 1) * n_states + (next_h * 2)] = 1.0
-        probs[(h * 2) * n_states + (next_h * 2)] = 1.0
+        probs[h * 2 + 1, next_h * 2] = 1.0
+        probs[h * 2, next_h * 2] = 1.0
 
     mdg = MarkovDiaryGenerator()
-    mdg._cdf_matrix_flat = _core.markov_diary_build_cdf(probs)
+    mdg._cdf_matrix_flat = probs.cumsum(axis=1).ravel()
     return mdg
 
 
@@ -128,55 +129,6 @@ def test_gravity_generate_matches_formula(deterrence_func_type, args, deterrence
     )
 
 
-def test_core_gravity_kernel_matches_formula():
-    pytest.importorskip("fastmob._core")
-    from fastmob import _core
-
-    tess = _tessellation()
-    expected = _expected_gravity(tess, lambda x: _powerlaw_deterrence(x, -2.0), "singly constrained", "flows")
-
-    flat = _core.model_gravity_matrix_numpy(
-        tess["lat"].to_numpy(dtype=float),
-        tess["lng"].to_numpy(dtype=float),
-        tess["relevance"].to_numpy(dtype=float),
-        tess["tot_outflow"].to_numpy(dtype=float),
-        "power_law",
-        -2.0,
-        1.5,
-        2.0,
-        "singly constrained",
-        "flows",
-    )
-
-    np.testing.assert_allclose(np.asarray(flat).reshape((len(tess), len(tess))), expected)
-
-
-def test_core_gravity_od_row_kernel_matches_formula():
-    pytest.importorskip("fastmob._core")
-    from fastmob import _core
-
-    tess = _tessellation()
-    expected = _expected_gravity(
-        tess,
-        lambda x: _powerlaw_deterrence(x, -2.0),
-        "singly constrained",
-        "probabilities",
-    )[1]
-
-    actual = _core.model_gravity_od_row_numpy(
-        1,
-        tess["lat"].to_numpy(dtype=float),
-        tess["lng"].to_numpy(dtype=float),
-        tess["relevance"].to_numpy(dtype=float),
-        "power_law",
-        -2.0,
-        1.5,
-        2.0,
-    )
-
-    np.testing.assert_allclose(np.asarray(actual), expected)
-
-
 def test_gravity_flows_sample_is_seeded():
     locations = _locations(_tessellation())
     model = Gravity(gravity_type="singly constrained")
@@ -200,42 +152,6 @@ def test_radiation_generate_shapes(out_format):
     if out_format == "probabilities":
         sums = result.groupby("origin")["flow"].sum().to_numpy()
         np.testing.assert_allclose(sums, np.ones_like(sums))
-
-
-def test_core_radiation_kernel_matches_arrow_generate_path():
-    """The raw NumPy `_core` kernel and the Arrow-native `Radiation.generate()`
-    path wrap the same Rust math; there is no separate Python reference
-    implementation to compare against any more, so this checks the two entry
-    points agree with each other instead.
-    """
-    pytest.importorskip("fastmob._core")
-    from fastmob import _core
-
-    tess = _tessellation()
-    expected = _native_frame(Radiation().generate(_locations(tess), out_format="probabilities"))
-
-    origins, destinations, probabilities = _core.model_radiation_probabilities(
-        tess["lat"].to_numpy(dtype=float),
-        tess["lng"].to_numpy(dtype=float),
-        tess["relevance"].to_numpy(dtype=float),
-        np.ones(len(tess), dtype=float),
-    )
-    actual = pd.DataFrame(
-        {
-            "origin": [tess.loc[i, "tile_id"] for i in origins],
-            "destination": [tess.loc[i, "tile_id"] for i in destinations],
-            "flow": probabilities,
-        }
-    )
-
-    pd.testing.assert_frame_equal(
-        actual.sort_values(["origin", "destination"]).reset_index(drop=True),
-        expected.sort_values(["origin", "destination"]).reset_index(drop=True),
-        check_dtype=False,
-        check_frame_type=False,
-        rtol=1e-12,
-        atol=1e-12,
-    )
 
 
 def test_gravity_accepts_narwhals_compatible_tessellation():
@@ -662,3 +578,81 @@ def test_geosim_revalidates_waiting_time_parameters_when_generating():
             n_agents=2,
             random_state=0,
         )
+
+
+def test_sts_epr_follows_the_slot_length_of_the_diary_generator():
+    """A half-hour diary must move the agents on half hours, over the whole period."""
+    start = pd.Timestamp("2020-01-01 00:00:00")
+    end = pd.Timestamp("2020-01-03 00:00:00")
+    slots = pd.date_range(start, periods=48 * 7, freq="30min")
+    visits = pd.DataFrame({"uid": 1, "datetime": slots, "location": np.arange(len(slots)) % 2})
+    diary = MarkovDiaryGenerator(granularity_minutes=30)
+    diary.fit(visits, n_individuals=1)
+
+    result = STS_epr().generate(
+        start, end, _locations(_tessellation(5)), diary, n_agents=1, random_state=0, relevance_column="relevance"
+    )
+
+    times = pd.to_datetime(result["datetime"])
+    assert (times.dt.minute == 30).any()
+    assert times.max() >= end - pd.Timedelta(hours=2)
+
+
+def test_geosim_move_choices_do_not_depend_on_waiting_times():
+    """With two places, half the agents explore on their first move, however long they waited before it."""
+    start = pd.Timestamp("2020-01-01")
+    model = GeoSim(rho=0.5, gamma=0.2, alpha=0.0, tau=5.0, min_wait_time_hours=10.0)
+    n_agents = 4000
+
+    result = model.generate(
+        start, start + pd.Timedelta(hours=1000), _locations(_tessellation(2)), n_agents=n_agents, random_state=42
+    ).df
+
+    moves = result.groupby("uid").cumcount()
+    starts = result[moves == 0].set_index("uid")
+    first = result[moves == 1].set_index("uid")
+    waits_h = (first["datetime"] - starts["datetime"]).dt.total_seconds() / 3600
+    explored = first["lat"] != starts["lat"]
+
+    assert len(first) == n_agents
+    assert 0.45 < explored.mean() < 0.55
+    assert waits_h[explored].mean() == pytest.approx(waits_h[~explored].mean(), abs=0.5)
+
+
+@pytest.mark.parametrize("model", ["markov_diary", "epr", "ditras", "geosim", "sts_epr"])
+def test_generators_read_naive_datetimes_as_utc(model, monkeypatch):
+    """A naive ``datetime.datetime`` was read in the machine's time zone, which shifted the whole output."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("cannot change the process time zone on this platform")
+    monkeypatch.setenv("TZ", "Etc/GMT+5")
+    time.tzset()
+    try:
+        # Naive on purpose.
+        start, end = datetime.datetime(2020, 1, 1), datetime.datetime(2020, 1, 3)  # noqa: DTZ001
+        locations = _locations(_tessellation(3))
+        if model == "markov_diary":
+            diary = MarkovDiaryGenerator().generate(24, start, random_state=0)
+            times = diary["datetime"].to_pylist()
+        else:
+            if model == "epr":
+                result = DensityEPR().generate(start, end, locations, n_agents=2, random_state=0)
+            elif model == "ditras":
+                result = Ditras(MarkovDiaryGenerator()).generate(start, end, locations, n_agents=2, random_state=0)
+            elif model == "geosim":
+                result = GeoSim().generate(start, end, locations, n_agents=2, random_state=0)
+            else:
+                result = STS_epr().generate(
+                    start,
+                    end,
+                    locations,
+                    _fitted_diary_generator(),
+                    n_agents=2,
+                    random_state=0,
+                    relevance_column="relevance",
+                )
+            times = list(result["datetime"])
+        assert min(times) == start
+        assert max(times) <= end
+    finally:
+        monkeypatch.undo()
+        time.tzset()

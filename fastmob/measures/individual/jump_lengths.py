@@ -1,101 +1,85 @@
 from __future__ import annotations
 
-from typing import Any
-
 import narwhals as nw
+import numpy as np
+import pyarrow as pa
+from narwhals.typing import IntoDataFrame, IntoFrame
 
-from fastmob._core import jump_lengths_indexed, jump_lengths_presorted
-from fastmob.core.base import unwrap_native
-from fastmob.core.dispatch import TrajectoryDispatcher
+from fastmob._core import jump_lengths_indexed, jump_lengths_try_presorted
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
-    _float_arrow,
+    _drop_null_datetimes,
+    _from_native,
     _grouped_arrow_values,
-    _to_native,
-    _with_datetime_column,
+    _is_arrow_backed,
+    _timestamp_arrow,
 )
+from fastmob.utils._user_ranges import _run_in_place_or_indexed, _uid_arrow
 
-_DISPATCHER = TrajectoryDispatcher(arrow_ops={}, numpy_ops={})
+from ._shared import _to_user_frame
 
 
 def jump_lengths(
-    traj: Any,
+    traj: IntoFrame | BaseDataFrame,
     merge: bool = False,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-):
+) -> IntoDataFrame | np.ndarray | pa.Array:
     """Compute jump lengths (km) for each user in the trajectory.
 
     A *jump length* is the Haversine distance (in km) between consecutive
     GPS fixes for the same user, sorted by datetime.
 
+    1. Collects a lazy input, resolves the column names and casts the coordinates to ``Float64``.
+    2. Groups the rows by user in time order. Rows already stored that way, with finite
+       coordinates, are read in place (``jump_lengths_try_presorted``); otherwise they are read
+       through an index that skips rows without a valid coordinate (``jump_lengths_indexed``).
+    3. Returns the flat distances (``merge=True``) or one list of them per user.
+
     Parameters
     ----------
-    traj : dataframe
-        Trajectory data; any Narwhals-compatible eager dataframe (pandas,
-        polars, …).  Must have columns for datetime, latitude, and longitude.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
+    traj : dataframe or TrajDataFrame
+        Trajectory data in any Narwhals backend, eager or lazy, with datetime, latitude and
+        longitude columns. Without a user-ID column the whole frame is one individual.
     merge : bool, optional
-        When True, return flat jump lengths across all users using a
-        backend-appropriate array object.  When False (default), return a
+        When True, return flat jump lengths across all users. When False (default), return a
         per-user dataframe.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    lat_col : str or None, optional
-        Explicit latitude column name.  Auto-detected when None.
-    lng_col : str or None, optional
-        Explicit longitude column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
 
     Returns
     -------
-    pandas or Polars DataFrame, or array-like
-        When ``merge=False``: a dataframe with columns ``[uid_col, "jump_lengths"]``
-        where each row holds an array-like sequence of jump lengths for one
-        user.  The returned backend matches the input backend.
-        When ``merge=True``: flat jump lengths as a NumPy array for NumPy-backed
-        inputs or a PyArrow array for Arrow-backed inputs.
-
+    dataframe, numpy.ndarray or pyarrow.Array
+        With ``merge=False``, a dataframe in the input's backend with columns
+        ``[uid_col, "jump_lengths"]``, each cell holding one user's distances (without the uid
+        column for a single individual). With ``merge=True``, the flat distances: a PyArrow
+        array for Polars and PyArrow inputs, a NumPy array otherwise.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import jump_lengths
-    >>> result = jump_lengths(df)
-    >>> preview = result.assign(n_jumps=result["jump_lengths"].str.len())
-    >>> print(preview[["uid", "n_jumps"]].head().to_string(index=False))
-     uid  n_jumps
-       0     2098
-       1     1209
-       2     1690
+    >>> traj = pd.DataFrame({
+    ...     "uid": [1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01 08:00", "2020-01-01 09:00", "2020-01-01 10:00"]),
+    ...     "lat": [0.0, 0.0, 0.0],
+    ...     "lng": [0.0, 1.0, 3.0],
+    ... })
+    >>> jump_lengths(traj, merge=True).round(1).tolist()
+    [111.2, 222.4]
+    >>> list(jump_lengths(traj).columns)
+    ['uid', 'jump_lengths']
 
     References
     ----------
@@ -108,7 +92,7 @@ def jump_lengths(
     maximum_distance : Largest single jump length per user.
     distance_straight_line : Sum of all jump lengths per user.
     """
-    df = nw.from_native(unwrap_native(traj))
+    df = _from_native(unwrap_native(traj), eager_only=False)
     if isinstance(df, nw.LazyFrame):
         df = df.collect()
 
@@ -119,31 +103,24 @@ def jump_lengths(
         lng_col=lng_col,
         uid_col=uid_col,
         cast_float_coordinates=True,
+        source=traj,
     )
-    df = _with_datetime_column(df, datetime_col)
-    lats_data = _float_arrow(df.get_column(lat_col))
-    lngs_data = _float_arrow(df.get_column(lng_col))
+    df = _drop_null_datetimes(df, datetime_col)
 
-    timestamps = df.get_column(datetime_col).to_arrow()
-    uid_values, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+    lats = _as_arrow(df.get_column(lat_col))
+    lngs = _as_arrow(df.get_column(lng_col))
+    timestamps = _timestamp_arrow(df, datetime_col)
+    uid_values, (value_starts, value_ends, flat_values) = _run_in_place_or_indexed(
+        len(df),
+        _uid_arrow(df, uid_col),
         timestamps,
-        coordinates=(lats_data, lngs_data),
+        lambda ends: jump_lengths_try_presorted(lats, lngs, timestamps, ends),
+        lambda indices, ends: jump_lengths_indexed(lats, lngs, indices, ends),
     )
-    if indices is None:
-        v_starts, v_ends, flat_values = jump_lengths_presorted(lats_data, lngs_data, ends)
-    else:
-        v_starts, v_ends, flat_values = jump_lengths_indexed(lats_data, lngs_data, indices, ends)
-
     flat_values = _as_arrow(flat_values)
 
     if merge:
-        if _DISPATCHER.get_backend_key(df) == "numpy":
-            return flat_values.to_numpy(zero_copy_only=False)
-        return flat_values
+        return flat_values if _is_arrow_backed(df) else flat_values.to_numpy(zero_copy_only=False)
 
-    jump_values = _grouped_arrow_values(v_starts, v_ends, flat_values, value_offsets=True)
-    if uid_col is None:
-        return _to_native({"jump_lengths": jump_values}, df)
-    return _to_native({uid_col: uid_values, "jump_lengths": jump_values}, df)
+    jump_values = _grouped_arrow_values(value_starts, value_ends, flat_values, value_offsets=True)
+    return _to_user_frame(df, uid_col, uid_values, {"jump_lengths": jump_values})

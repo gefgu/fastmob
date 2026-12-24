@@ -112,7 +112,7 @@ For citing a specific software release, see the [citation guide](https://gefgu.g
 
 For a fastmob release, set the version in `fastmob-py/Cargo.toml`, run the
 release checks, and tag the tested commit `fastmob-v<version>` (for example,
-`fastmob-v0.3.4`). Push that tag to trigger the wheel builds and PyPI release.
+`fastmob-v0.4.0`). Push that tag to trigger the wheel builds and PyPI release.
 Tags named only `v<version>` do not trigger the fastmob release workflow.
 
 ## Status and support

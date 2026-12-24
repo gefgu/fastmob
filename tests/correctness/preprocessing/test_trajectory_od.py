@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import narwhals as nw
 import pandas as pd
 import pytest
 from fastmob import FlowDataFrame
@@ -135,6 +136,7 @@ def test_trajectory_to_trips_pairs_chronologically_within_each_user():
 
     assert len(trips.df) == 3
     assert list(trips.df.columns) == [
+        "uid",
         "trip_id",
         "started_at",
         "finished_at",
@@ -245,3 +247,28 @@ def test_direct_trip_cpc_matches_materialized_od_cpc(resolution):
     assert common_part_of_commuters(real_trips, predicted_trips) == pytest.approx(
         common_part_of_commuters(real_flows, predicted_flows)
     )
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow"])
+def test_trajectory_to_trips_keeps_the_user_column(backend):
+    df = _rows([("u2", [SF_NORTH, SF_DOWNTOWN]), ("u1", [SF_DOWNTOWN, SF_MISSION, SF_NORTH])])
+    df = df.sample(frac=1, random_state=3).rename(columns={"uid": "user_id"})
+    if backend == "polars":
+        df = pytest.importorskip("polars").from_pandas(df)
+    elif backend == "pyarrow":
+        df = pytest.importorskip("pyarrow").Table.from_pandas(df, preserve_index=False)
+
+    trips = trajectory_to_trips(df, resolution=7)
+
+    table = nw.from_native(trips.df, eager_only=True)
+    assert trips.uid_col == "user_id"
+    assert table.columns[0] == "user_id"
+    assert table.sort("trip_id").get_column("user_id").to_list() == ["u1", "u1", "u2"]
+
+
+@pytest.mark.parametrize("visits", [[("u1", [SF_DOWNTOWN])], [("u1", [SF_DOWNTOWN, SF_DOWNTOWN])]])
+def test_trajectory_to_trips_without_a_trip_keeps_the_user_column(visits):
+    trips = trajectory_to_trips(_rows(visits), resolution=7)
+
+    assert len(trips.df) == 0
+    assert next(iter(trips.df.columns)) == "uid"

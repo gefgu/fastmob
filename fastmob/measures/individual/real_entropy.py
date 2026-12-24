@@ -2,32 +2,33 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-import narwhals as nw
 import pyarrow.compute as pc
+from narwhals.typing import IntoDataFrame
 
 from fastmob._core import real_entropy_users as _real_entropy_users_rust
-from fastmob.core.base import unwrap_native
+from fastmob.constants import LOCATION_CANDIDATES, TIMESTAMP_CANDIDATES, USER_ID_CANDIDATES
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
-    LOCATION_CANDIDATES,
-    TIMESTAMP_CANDIDATES,
-    USER_ID_CANDIDATES,
-    _build_indexed_user_ranges,
-    _extract_timestamp_arrow,
+    _as_arrow,
+    _column_attribute,
+    _drop_null_datetimes,
     _factorize_arrow_values,
+    _from_dict,
+    _from_native,
     _pick_existing_column,
+    _timestamp_arrow,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_indexed_user_ranges, _uid_arrow
 
 
 def real_entropy(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     *,
     datetime_col: str | None = None,
     location_id_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Return the real (true) entropy of mobility for each user.
 
     Real entropy is estimated using the Kontoyiannis (1998) Lempel-Ziv
@@ -38,58 +39,46 @@ def real_entropy(
     unlike random entropy (which ignores order) and uncorrelated entropy
     (which ignores temporal correlations).
 
+    1. Resolves the column names and drops rows with a null datetime or location.
+    2. Indexes the rows by user in time order and replaces the location ids by integer codes.
+    3. Runs the Rust estimator (``real_entropy_users``) on each user's sequence, in bits and not
+       normalized.
+
     Parameters
     ----------
-    traj : dataframe
-        Trajectory dataframe; any Narwhals-compatible eager backend (pandas,
-        polars, …).  Must have datetime and location-ID columns.
-        A user-ID column is optional; when absent the whole frame is treated
-        as a single individual.
-    datetime_col : str or None, optional
-        Explicit datetime column name.  Auto-detected when None.
-    location_id_col : str or None, optional
-        Explicit location-ID column name.  Auto-detected when None.
-    uid_col : str or None, optional
-        Explicit user-ID column name.  Auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Visits in any eager Narwhals backend, with datetime and location-ID columns. Without a
+        user-ID column the whole frame is one individual.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    location_id_col : str, optional
+        Location-ID column; auto-detected when None.
+    uid_col : str, optional
+        User-ID column; auto-detected when None.
 
     Returns
     -------
-    pandas or Polars DataFrame
-        One row per user with columns ``[uid_col, "real_entropy"]``.
-        The returned backend matches the input backend.
+    dataframe
+        One row per user with columns ``["real_entropy", uid_col]``, in that order (without the
+        uid column for a single individual), in the input's backend.
 
+    Raises
+    ------
+    ValueError
+        When no datetime or location-ID column is found.
 
     Examples
     --------
     >>> import pandas as pd
-    >>> import fastmob
-    >>> url = fastmob.data.BRIGHTKITE_SAMPLE
-    >>> df = pd.read_csv(
-    ...     url,
-    ...     sep="\\t",
-    ...     header=0,
-    ...     nrows=5000,
-    ...     names=["uid", "datetime", "lat", "lng", "location id"],
-    ... )
-    >>> df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
-    >>> df["location_id"] = df["location id"].astype("string")
-    >>> df = df.dropna(subset=["uid", "datetime", "lat", "lng"])[
-    ...     ["uid", "datetime", "lat", "lng", "location_id"]
-    ... ]
-    >>> print(df.head().to_string(index=False))
-     uid                  datetime       lat         lng                              location_id
-       0 2010-10-16 06:02:04+00:00 39.891383 -105.070814         7a0f88982aa015062b95e3b4843f9ca2
-       0 2010-10-16 03:48:54+00:00 39.891077 -105.068532         dd7cd3d264c2d063832db506fba8bf79
-       0 2010-10-14 18:25:51+00:00 39.750469 -104.999073 9848afcc62e500a01cf6fbf24b797732f8963683
-       0 2010-10-14 00:21:47+00:00 39.752713 -104.996337         2ef143e12038c870038df53e0478cefc
-       0 2010-10-13 23:31:51+00:00 39.752508 -104.996637         424eb3dd143292f9e013efa00486c907
     >>> from fastmob import real_entropy
-    >>> result = real_entropy(df)
-    >>> print(result.round({"real_entropy": 3}).head().to_string(index=False))
-     uid  real_entropy
-       0         4.905
-       1         2.200
-       2         4.683
+    >>> visits = pd.DataFrame({
+    ...     "uid": [1, 1, 1, 1],
+    ...     "datetime": pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03", "2020-01-04"]),
+    ...     "location_id": ["home", "work", "home", "gym"],
+    ... })
+    >>> print(real_entropy(visits).round(3).to_string(index=False))
+     real_entropy  uid
+              1.6    1
 
     References
     ----------
@@ -100,24 +89,25 @@ def real_entropy(
     random_entropy : Maximum possible entropy assuming uniform visitation.
     uncorrelated_entropy : Entropy weighted by visit frequency (ignores temporal order).
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
+    df = _from_native(unwrap_native(traj))
+    datetime_col = datetime_col or _column_attribute(traj, "datetime_col")
+    uid_col = uid_col or _column_attribute(traj, "uid_col")
     datetime_col = datetime_col or _pick_existing_column(df.columns, TIMESTAMP_CANDIDATES)
     location_id_col = location_id_col or _pick_existing_column(df.columns, LOCATION_CANDIDATES)
     uid_col = uid_col or _pick_existing_column(df.columns, USER_ID_CANDIDATES)
     if datetime_col is None or location_id_col is None:
         raise ValueError("real_entropy requires datetime and location_id columns")
-    df = _with_datetime_column(df, datetime_col)
-    df = df.drop_nulls(subset=[datetime_col, location_id_col])
+    df = _drop_null_datetimes(_with_datetime_column(df, datetime_col), datetime_col)
+    df = df.drop_nulls(subset=[location_id_col])
 
-    timestamps = _extract_timestamp_arrow(df, datetime_col)
-    uid_values, indices, ends = _build_indexed_user_ranges(df, uid_col, timestamps)
+    timestamps = _timestamp_arrow(df, datetime_col)
+    uid_values, indices, ends = _build_indexed_user_ranges(len(df), _uid_arrow(df, uid_col), timestamps)
 
-    location_codes, _ = _factorize_arrow_values(df.get_column(location_id_col).to_arrow(), sort=False)
-    ordered_location_codes = pc.take(location_codes, indices)
-    entropies = _real_entropy_users_rust(ordered_location_codes, ends, False)
+    location_codes, _ = _factorize_arrow_values(_as_arrow(df.get_column(location_id_col)), sort=False, labels=False)
+    entropies = _real_entropy_users_rust(pc.take(location_codes, indices), ends, False)
 
-    result_dict: dict[str, Any] = {"real_entropy": entropies}
+    columns = {"real_entropy": entropies}
     if uid_col is not None:
-        result_dict[uid_col] = uid_values
+        columns[uid_col] = uid_values
 
-    return nw.from_dict(result_dict, backend=df.implementation).to_native()
+    return _from_dict(columns, df.implementation).to_native()

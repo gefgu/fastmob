@@ -12,8 +12,9 @@ use pyo3_arrow::PyArray as ArrowPyArray;
 use crate::adapters::trajectory::{
     run_indexed_timed_coordinate_arrow_ms, run_presorted_timed_coordinate_arrow_ms,
 };
-use crate::utils::{f64_results_into_arrow, i64_results_into_arrow};
+use crate::utils::{f64_results_into_arrow, seconds_into_ms_arrow, u64_from_usize};
 
+/// Settings of trajectory interpolation.
 #[pyclass(name = "InterpolationConfig", from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PyInterpolationConfig(pub CoreInterpolationConfig);
@@ -40,38 +41,38 @@ impl PyInterpolationConfig {
     }
 }
 
-fn arrow_f64_output(py: Python<'_>, values: Vec<f64>) -> PyResult<Py<PyAny>> {
-    Ok(Py::new(py, f64_results_into_arrow(values))?.into_any())
+/// `(latitudes, longitudes, timestamps_ms, user_indices)`.
+type InterpolateOutput<'py> = (
+    ArrowPyArray,
+    ArrowPyArray,
+    ArrowPyArray,
+    Bound<'py, PyArray1<u64>>,
+);
+
+fn interpolated_into_py(
+    py: Python<'_>,
+    (lats, lngs, times_s, user_indices): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<usize>),
+) -> InterpolateOutput<'_> {
+    (
+        f64_results_into_arrow(lats),
+        f64_results_into_arrow(lngs),
+        seconds_into_ms_arrow(times_s),
+        u64_from_usize(user_indices).into_pyarray(py),
+    )
 }
 
-/// Converts kernel-internal seconds (`f64`) back to milliseconds (`i64`) at the
-/// FFI boundary, matching `fastmob.utils._common._extract_timestamps`'s default unit.
-fn arrow_ms_output(py: Python<'_>, seconds: Vec<f64>) -> PyResult<Py<PyAny>> {
-    let ms: Vec<i64> = seconds
-        .into_iter()
-        .map(|s| (s * 1000.0).round() as i64)
-        .collect();
-    Ok(Py::new(py, i64_results_into_arrow(ms))?.into_any())
-}
-
-type InterpolateOutput<'py> = (Py<PyAny>, Py<PyAny>, Py<PyAny>, Bound<'py, PyArray1<u64>>);
-
-fn u64_indices(values: Vec<usize>) -> Vec<u64> {
-    values.into_iter().map(|value| value as u64).collect()
-}
-
+/// Resample every user's trajectory.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub fn interpolate_trajectory_indexed<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    sorted_indices: pyo3_arrow::PyArray,
-    ends: pyo3_arrow::PyArray,
+    sorted_indices: ArrowPyArray,
+    ends: ArrowPyArray,
     config: PyInterpolationConfig,
 ) -> PyResult<InterpolateOutput<'py>> {
-    let (out_lats, out_lngs, out_times, out_user_indices) = run_indexed_timed_coordinate_arrow_ms(
+    let points = run_indexed_timed_coordinate_arrow_ms(
         py,
         latitudes,
         longitudes,
@@ -91,45 +92,35 @@ pub fn interpolate_trajectory_indexed<'py>(
         },
     )?
     .map_err(PyValueError::new_err)?;
-    Ok((
-        arrow_f64_output(py, out_lats)?,
-        arrow_f64_output(py, out_lngs)?,
-        arrow_ms_output(py, out_times)?,
-        u64_indices(out_user_indices).into_pyarray(py),
-    ))
+    Ok(interpolated_into_py(py, points))
 }
 
+/// [`interpolate_trajectory_indexed`] when rows are grouped by user and time-ordered.
 #[pyfunction]
 pub fn interpolate_trajectory_presorted<'py>(
     py: Python<'py>,
     latitudes: ArrowPyArray,
     longitudes: ArrowPyArray,
     timestamps_ms: ArrowPyArray,
-    ends: pyo3_arrow::PyArray,
+    ends: ArrowPyArray,
     config: PyInterpolationConfig,
 ) -> PyResult<InterpolateOutput<'py>> {
-    let (out_lats, out_lngs, out_times, out_user_indices) =
-        run_presorted_timed_coordinate_arrow_ms(
-            py,
-            latitudes,
-            longitudes,
-            timestamps_ms,
-            ends,
-            |view, ends| {
-                interpolate_trajectory_presorted_impl(
-                    view.latitudes,
-                    view.longitudes,
-                    view.times,
-                    ends,
-                    &config.0,
-                )
-            },
-        )?
-        .map_err(PyValueError::new_err)?;
-    Ok((
-        arrow_f64_output(py, out_lats)?,
-        arrow_f64_output(py, out_lngs)?,
-        arrow_ms_output(py, out_times)?,
-        u64_indices(out_user_indices).into_pyarray(py),
-    ))
+    let points = run_presorted_timed_coordinate_arrow_ms(
+        py,
+        latitudes,
+        longitudes,
+        timestamps_ms,
+        ends,
+        |view, ends| {
+            interpolate_trajectory_presorted_impl(
+                view.latitudes,
+                view.longitudes,
+                view.times,
+                ends,
+                &config.0,
+            )
+        },
+    )?
+    .map_err(PyValueError::new_err)?;
+    Ok(interpolated_into_py(py, points))
 }

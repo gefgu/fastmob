@@ -1,21 +1,31 @@
+"""Trajectory compression: replace consecutive nearby points by one representative point."""
+
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import narwhals as nw
 import numpy as np
 
-from fastmob._core import compress_trajectory_representatives_indexed, single_user_indices
-from fastmob.core.base import unwrap_native
+from fastmob._core import compress_trajectory_representatives_indexed
+from fastmob.core.base import BaseDataFrame, unwrap_native
 from fastmob.utils._common import (
     _as_arrow,
-    _build_user_ranges_auto,
     _detect_trajectory_columns,
+    _drop_null_datetimes,
+    _from_native,
     _with_datetime_column,
 )
+from fastmob.utils._user_ranges import _build_user_ranges_auto, _uid_arrow
+
+if TYPE_CHECKING:
+    from narwhals.typing import IntoDataFrame
+
+    from fastmob.utils._common import ColumnLike
 
 
-def _unpack_result(result: tuple[Any, Any, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _unpack_result(result: tuple[ColumnLike, ColumnLike, ColumnLike]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Convert the kernel's arrays to NumPy: representative row numbers, median latitudes, median longitudes."""
     return (
         np.asarray(_as_arrow(result[0]), dtype=np.intp),
         np.asarray(_as_arrow(result[1]), dtype=np.float64),
@@ -24,38 +34,40 @@ def _unpack_result(result: tuple[Any, Any, Any]) -> tuple[np.ndarray, np.ndarray
 
 
 def compress(
-    traj: Any,
+    traj: IntoDataFrame | BaseDataFrame,
     spatial_radius_km: float = 0.2,
     *,
     datetime_col: str | None = None,
     lat_col: str | None = None,
     lng_col: str | None = None,
     uid_col: str | None = None,
-) -> Any:
+) -> IntoDataFrame:
     """Compress trajectory by collapsing nearby points into single representative points.
 
-    All points within spatial_radius_km from an initial point are collapsed into
-    one point with median lat/lng and the initial point's timestamp.
+    1. Order each user's points by time.
+    2. Start a group at the first point; add the following points while they stay within ``spatial_radius_km`` of
+       it. The first point farther away starts the next group.
+    3. Keep one row per group: the first point's row, with the group's median latitude and longitude.
 
     Parameters
     ----------
-    traj:
-        Trajectory dataframe; any Narwhals-compatible eager backend.
-    spatial_radius_km:
-        Minimum distance (km) between consecutive output points.
-    datetime_col
-        Explicit column name overrides; auto-detected when None.
-    lat_col
-        Explicit column name overrides; auto-detected when None.
-    lng_col
-        Explicit column name overrides; auto-detected when None.
-    uid_col
-        Explicit column name overrides; auto-detected when None.
+    traj : dataframe or TrajDataFrame
+        Trajectory in any eager Narwhals backend.
+    spatial_radius_km : float, optional
+        Radius of a group around its first point, in km. Default 0.2.
+    datetime_col : str, optional
+        Datetime column; auto-detected when None.
+    lat_col : str, optional
+        Latitude column; auto-detected when None.
+    lng_col : str, optional
+        Longitude column; auto-detected when None.
+    uid_col : str, optional
+        User column; auto-detected when None.
+
     Returns
     -------
     DataFrame
-        Compressed trajectory in the same backend as input.
-
+        One row per group, in the input backend, ordered by user and time.
 
     Examples
     --------
@@ -98,35 +110,30 @@ def compress(
     - [Z2015] Zheng, Y. (2015) Trajectory data mining: an overview. ACM Transactions on Intelligent Systems and Technology 6(3), <a href="https://dl.acm.org/citation.cfm?id=2743025">https://dl.acm.org/citation.cfm?id=2743025</a>
 
     """
-    df = nw.from_native(unwrap_native(traj), eager_only=True)
-    datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
+    df = _from_native(unwrap_native(traj))
+    df, datetime_col, lat_col, lng_col, uid_col = _detect_trajectory_columns(
         df,
         datetime_col=datetime_col,
         lat_col=lat_col,
         lng_col=lng_col,
         uid_col=uid_col,
+        cast_float_coordinates=True,
+        source=traj,
     )
+    df = _drop_null_datetimes(df, datetime_col)
     df = _with_datetime_column(df, datetime_col)
 
-    df = df.with_columns(
-        nw.col(lat_col).cast(nw.Float64),
-        nw.col(lng_col).cast(nw.Float64),
-    )
-
-    lats_data = df.get_column(lat_col).to_arrow()
-    lngs_data = df.get_column(lng_col).to_arrow()
-    timestamp_arrow = df.get_column(datetime_col).to_arrow()
-    uid_values = df.get_column(uid_col).to_arrow() if uid_col is not None else None
+    lats_data = _as_arrow(df.get_column(lat_col))
+    lngs_data = _as_arrow(df.get_column(lng_col))
+    timestamp_arrow = _as_arrow(df.get_column(datetime_col))
+    uid_values = _uid_arrow(df, uid_col)
     _, indices, ends = _build_user_ranges_auto(
-        df,
-        uid_col,
+        len(df),
+        uid_values,
         timestamp_arrow,
         coordinates=(lats_data, lngs_data),
-        uid_values=uid_values,
     )
     del timestamp_arrow, uid_values
-    if indices is None:
-        indices, _ = single_user_indices(len(df))
     result_raw = compress_trajectory_representatives_indexed(lats_data, lngs_data, indices, ends, spatial_radius_km)
     del lats_data, lngs_data, indices, ends
 
