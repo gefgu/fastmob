@@ -33,9 +33,9 @@ def _launch_links(notebook: Path) -> str:
     return (
         f"{BINDER_MARKER}\n\n"
         f"[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)]"
-        f"(https://colab.research.google.com/github/gefgu/fastmob/blob/main/{quote(repository_path)}) "
+        f"(https://colab.research.google.com/github/Fastkit-Mobility/fastmob/blob/main/{quote(repository_path)}) "
         f"[![Launch Binder](https://mybinder.org/badge_logo.svg)]"
-        f"(https://mybinder.org/v2/gh/gefgu/fastmob/main?labpath={encoded_path})\n"
+        f"(https://mybinder.org/v2/gh/Fastkit-Mobility/fastmob/main?labpath={encoded_path})\n"
     )
 
 

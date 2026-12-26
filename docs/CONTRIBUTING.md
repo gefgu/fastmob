@@ -5,13 +5,13 @@ tests, documentation fixes and benchmark evidence are all welcome, and small,
 focused pull requests are the fastest to review.
 
 This page is the short version. Everything else lives in the
-[**Development guide**](https://gefgu.github.io/fastmob/about/development/)
+[**Development guide**](https://fastkit-mobility.github.io/fastmob/about/development/)
 (source: [`docs/src/about/development.md`](src/about/development.md)), which is the
 single place where the details are maintained.
 
 ## Reporting bugs
 
-Open an [issue](https://github.com/gefgu/fastmob/issues) with your versions, the
+Open an [issue](https://github.com/Fastkit-Mobility/fastmob/issues) with your versions, the
 dataframe backend, a minimal input, the expected and actual result, and the complete
 error. See [Reporting bugs](src/about/development.md#reporting-bugs) for the exact
 list.
@@ -54,4 +54,4 @@ updates. The full list is in the
 ## Contact
 
 Questions and ideas are welcome in the
-[GitHub issues](https://github.com/gefgu/fastmob/issues).
+[GitHub issues](https://github.com/Fastkit-Mobility/fastmob/issues).

@@ -11,7 +11,7 @@ This page is the short concept version. [How Fastkit-Mobility is fast](../featur
 | Backend | The dataframe library you pass in: pandas, Polars or PyArrow. The result comes back in the same one. |
 | Narwhals | The thin layer that lets one code path read any backend without converting the whole table. |
 | Arrow | The columnar memory format shared with the Rust core, so no copy is made when a call crosses into it. |
-| Core | The parallel Rust library ([fastmob-core](https://github.com/gefgu/fastmob-core)) that holds the kernels. |
+| Core | The parallel Rust library ([fastmob-core](https://github.com/Fastkit-Mobility/fastmob-core)) that holds the kernels. |
 | User index | The row range of each person in a table grouped by user and sorted by time. |
 
 <div class="figure">

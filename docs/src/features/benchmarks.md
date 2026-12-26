@@ -34,7 +34,7 @@ The numbers are environment-specific, so read them as benchmark evidence for the
 | Timeouts | 900 s for measures (3,600 s for `uncorrelated_location_entropy`). Preprocessing used 900 s per case (10,800 s for the full-GeoLife run); MovingPandas was rerun with 32,000 s and its Douglas-Peucker simplification still exceeded it. No SparkMobility case timed out. |
 | Datasets | Brightkite (about 4M check-ins; scikit-mobility received 3,999,891 rows, Fastkit-Mobility 4,000,000), GeoLife (24.9M points in full) and YJMob100K (111.5M rows in full). |
 
-Memory ratios are shown only when Fastkit-Mobility uses at least 5 MB, because smaller values sit inside the measurement noise. Raw results, scripts and per-library environments are in the [`fastmob_benchmarks`](https://github.com/gefgu/fastmob_benchmarks) repository.
+Memory ratios are shown only when Fastkit-Mobility uses at least 5 MB, because smaller values sit inside the measurement noise. Raw results, scripts and per-library environments are in the [`fastmob_benchmarks`](https://github.com/Fastkit-Mobility/fastmob_benchmarks) repository.
 
 ## One function, every library
 
