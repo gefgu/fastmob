@@ -59,10 +59,10 @@ Reference catalogues are grouped by task in `docs/reference_groups.json`;
 
 This repository owns the Python API, its PyO3 extension in `fastmob-py/`, and
 the ecosystem documentation. Kernels live in
-[fastmob-core](https://github.com/gefgu/fastmob-core). The Polars API lives in
-[fastmob-rs](https://github.com/gefgu/fastmob-rs). The optional chart implementation
-lives in [fastmob-vis](https://github.com/gefgu/fastmob-vis).
-[fastmob_benchmarks](https://github.com/gefgu/fastmob_benchmarks) owns performance
+[fastmob-core](https://github.com/Fastkit-Mobility/fastmob-core). The Polars API lives in
+[fastmob-rs](https://github.com/Fastkit-Mobility/fastmob-rs). The optional chart implementation
+lives in [fastmob-vis](https://github.com/Fastkit-Mobility/fastmob-vis).
+[fastmob_benchmarks](https://github.com/Fastkit-Mobility/fastmob_benchmarks) owns performance
 workloads, profiling, figures generated from benchmark results, and comparison
 environments. Python correctness tests and their reference fixtures live here.
 

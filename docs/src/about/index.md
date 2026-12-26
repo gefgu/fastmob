@@ -7,8 +7,8 @@ for what it can do.
 
 [![PyPI](https://img.shields.io/pypi/v/fastmob)](https://pypi.org/project/fastmob/)
 [![Python](https://img.shields.io/pypi/pyversions/fastmob)](https://pypi.org/project/fastmob/)
-[![License](https://img.shields.io/pypi/l/fastmob)](https://github.com/gefgu/fastmob/blob/main/LICENSE)
-[![GitHub](https://img.shields.io/github/stars/gefgu/fastmob?style=social)](https://github.com/gefgu/fastmob)
+[![License](https://img.shields.io/pypi/l/fastmob)](https://github.com/Fastkit-Mobility/fastmob/blob/main/LICENSE)
+[![GitHub](https://img.shields.io/github/stars/Fastkit-Mobility/fastmob?style=social)](https://github.com/Fastkit-Mobility/fastmob)
 
 Released 2026-10-28 ([release notes](../release_notes/index.md)) · Alpha · pandas and Polars via Narwhals
 
@@ -23,9 +23,9 @@ Fastkit-Mobility has its own trajectory hierarchy, models and network tools.
 ## License and credits
 
 Fastkit-Mobility is released under the
-[BSD 3-Clause license](https://github.com/gefgu/fastmob/blob/main/LICENSE).
+[BSD 3-Clause license](https://github.com/Fastkit-Mobility/fastmob/blob/main/LICENSE).
 Third-party code and algorithms, including MoveTK (Apache-2.0), are credited in
-[THIRD_PARTY_NOTICES.md](https://github.com/gefgu/fastmob/blob/main/fastmob-core/THIRD_PARTY_NOTICES.md).
+[THIRD_PARTY_NOTICES.md](https://github.com/Fastkit-Mobility/fastmob/blob/main/licenses/fastmob-core/THIRD_PARTY_NOTICES.md).
 
 Some figures come from the Fastkit-Mobility paper (Santos, Viana, Pappalardo, Silva) and from the author's
 [blog](https://gustavohsantos.com/blog/) (© Gustavo H. Santos, reused here by the author). Map tiles in them are
@@ -68,7 +68,7 @@ To cite a specific release of the software, use:
   year    = {2026},
   version = {0.3.4},
   url     = {https://github.com/
-             gefgu/fastmob}
+             Fastkit-Mobility/fastmob}
 }
 ```
 
@@ -78,7 +78,7 @@ Gustavo Henrique Bruno dos Santos ([@gefgu](https://github.com/gefgu)).
 
 ## Contribute and report issues
 
-- [Source code and issue tracker](https://github.com/gefgu/fastmob/issues)
+- [Source code and issue tracker](https://github.com/Fastkit-Mobility/fastmob/issues)
 - [Development guide](development.md)
 
 A useful bug report includes the Fastkit-Mobility and Python versions, the dataframe backend and its version, a minimal input, the expected and actual output, and the full traceback.

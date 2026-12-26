@@ -40,10 +40,10 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
-Homepage = "https://github.com/gefgu/fastmob"
-Documentation = "https://gefgu.github.io/fastmob/"
-Repository = "https://github.com/gefgu/fastmob"
-Issues = "https://github.com/gefgu/fastmob/issues"
+Homepage = "https://github.com/Fastkit-Mobility/fastmob"
+Documentation = "https://fastkit-mobility.github.io/fastmob/"
+Repository = "https://github.com/Fastkit-Mobility/fastmob"
+Issues = "https://github.com/Fastkit-Mobility/fastmob/issues"
 
 [project.optional-dependencies]
 # Public extras are organised around user-facing capabilities. Development,

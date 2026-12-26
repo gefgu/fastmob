@@ -8,12 +8,12 @@ Datasets, packages, community and background reading for Fastkit-Mobility.
 <h3>PyPI →</h3>
 <p><code>pip install fastmob</code></p>
 </a>
-<a class="feature-card" href="https://github.com/gefgu/fastmob">
+<a class="feature-card" href="https://github.com/Fastkit-Mobility/fastmob">
 <img class="feature-card__icon" src="../assets/images/icons/icon-code.svg" alt="">
 <h3>Source code →</h3>
 <p>Rust kernels, Python API and tests.</p>
 </a>
-<a class="feature-card" href="https://github.com/gefgu/fastmob/issues">
+<a class="feature-card" href="https://github.com/Fastkit-Mobility/fastmob/issues">
 <img class="feature-card__icon" src="../assets/images/icons/icon-shield.svg" alt="">
 <h3>Get help →</h3>
 <p>Report bugs and ask questions.</p>

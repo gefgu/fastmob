@@ -9,7 +9,7 @@ The resulting parquet files are committed here; fastmob's normal test
 suite never invokes pymove itself at test time, only the committed cache
 -- unlike TransBigData, PyMove needs Python <=3.10 and a pandas<1.4 pin
 incompatible with Fastmob's normal .venv. See the PyMove environment in
-`fastmob_benchmarks <https://github.com/gefgu/fastmob_benchmarks>`_.
+`fastmob_benchmarks <https://github.com/Fastkit-Mobility/fastmob_benchmarks>`_.
 
 Cache schema (``tests/shared/pymove_reference/<dataset>/``):
     doc_example_poi/

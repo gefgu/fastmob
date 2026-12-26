@@ -11,11 +11,11 @@ request that is ready for review.
     - Want a new feature? See [Enhancement requests](#enhancement-requests).
     - Ready to write code? Jump to [Contribute to the code](#contribute-to-the-code).
     - A condensed checklist lives in
-      [`CONTRIBUTING.md`](https://github.com/gefgu/fastmob/blob/main/docs/CONTRIBUTING.md).
+      [`CONTRIBUTING.md`](https://github.com/Fastkit-Mobility/fastmob/blob/main/docs/CONTRIBUTING.md).
 
 ## Reporting bugs
 
-Open an issue on [GitHub](https://github.com/gefgu/fastmob/issues) and include:
+Open an issue on [GitHub](https://github.com/Fastkit-Mobility/fastmob/issues) and include:
 
 - the `fastmob` and Python versions
   (`python -c "import sys, importlib.metadata as m; print(sys.version, m.version('fastmob'))"`),
@@ -45,7 +45,7 @@ documentation.
 
 ### Version control, Git and GitHub
 
-The code lives at [github.com/gefgu/fastmob](https://github.com/gefgu/fastmob). If
+The code lives at [github.com/Fastkit-Mobility/fastmob](https://github.com/Fastkit-Mobility/fastmob). If
 you are new to Git, the
 [GitHub quickstart](https://docs.github.com/en/get-started/quickstart) is a good
 primer.
@@ -83,7 +83,7 @@ primer.
 To pick up changes from the main repository while your branch is open:
 
 ```bash
-git remote add upstream https://github.com/gefgu/fastmob.git   # once
+git remote add upstream https://github.com/Fastkit-Mobility/fastmob.git   # once
 git fetch upstream
 git merge upstream/main
 ```
@@ -127,7 +127,7 @@ python -c "import fastmob._core, importlib.metadata as m; print(m.version('fastm
 Libraries that Fastkit-Mobility is compared against (scikit-mobility, MovingPandas,
 ...) have dependency stacks that conflict with a modern environment, so they live in
 **separate environments** that you only create when you need them. The recipes and
-pins are kept in the [`fastmob_benchmarks`](https://github.com/gefgu/fastmob_benchmarks)
+pins are kept in the [`fastmob_benchmarks`](https://github.com/Fastkit-Mobility/fastmob_benchmarks)
 repository. For the scikit-mobility comparison tests, create that environment
 (Python 3.10, for example `bash scripts/setup_benchmark_env.sh skmob --python 3.10`
 from that repository) as `.venv-skmob` in this repository's root, then build the
@@ -142,7 +142,7 @@ Data flows through four layers:
    works for every backend, and column names are auto-detected.
 3. Arrow-compatible data crosses into the PyO3 extension `fastmob._core`
    (`fastmob-py`), which calls the pure-Rust kernels of the
-   [`fastmob-core`](https://github.com/gefgu/fastmob-core) crate.
+   [`fastmob-core`](https://github.com/Fastkit-Mobility/fastmob-core) crate.
 4. The result is rebuilt in the caller's original backend.
 
 ```text
@@ -166,12 +166,12 @@ fastmob/
 
 The rest of the ecosystem lives in separate repositories:
 
-- [`fastmob-core`](https://github.com/gefgu/fastmob-core): the pure-Rust kernels,
+- [`fastmob-core`](https://github.com/Fastkit-Mobility/fastmob-core): the pure-Rust kernels,
   used here as a crates.io dependency pinned in `fastmob-py/Cargo.toml`.
-- [`fastmob-rs`](https://github.com/gefgu/fastmob-rs): the Polars-based Rust API.
-- [`fastmob-vis`](https://github.com/gefgu/fastmob-vis): the optional chart package
+- [`fastmob-rs`](https://github.com/Fastkit-Mobility/fastmob-rs): the Polars-based Rust API.
+- [`fastmob-vis`](https://github.com/Fastkit-Mobility/fastmob-vis): the optional chart package
   behind the `vis` extra.
-- [`fastmob_benchmarks`](https://github.com/gefgu/fastmob_benchmarks): performance
+- [`fastmob_benchmarks`](https://github.com/Fastkit-Mobility/fastmob_benchmarks): performance
   workloads, profiling, comparison environments and published results.
 
 **Where does my change go?**
@@ -303,7 +303,7 @@ the dataset, command, hardware, library versions, timing method and what the res
 means. Never present one machine's result as a universal guarantee.
 
 Performance workloads, profiling and figures live in the separate
-[`fastmob_benchmarks`](https://github.com/gefgu/fastmob_benchmarks) repository, so add
+[`fastmob_benchmarks`](https://github.com/Fastkit-Mobility/fastmob_benchmarks) repository, so add
 or update benchmarks there rather than here. Its `METHODOLOGY.md` defines the protocol
 (fresh process per case, untimed warm-up, peak memory, output digests that catch
 disagreeing results).
@@ -391,4 +391,4 @@ the reviewed behaviour changes.
 ## Contact
 
 Questions and ideas are welcome in the
-[GitHub issues](https://github.com/gefgu/fastmob/issues).
+[GitHub issues](https://github.com/Fastkit-Mobility/fastmob/issues).

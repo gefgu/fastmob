@@ -24,4 +24,4 @@
 - `fastmob[vis]` installs a `fastmob-vis` release from the compatible 0.1.x line.
 - Pin `fastmob==X.Y.Z` for reproducible research.
 
-Upgrade trouble? [Open an issue](https://github.com/gefgu/fastmob/issues) or see all [GitHub releases](https://github.com/gefgu/fastmob/releases).
+Upgrade trouble? [Open an issue](https://github.com/Fastkit-Mobility/fastmob/issues) or see all [GitHub releases](https://github.com/Fastkit-Mobility/fastmob/releases).

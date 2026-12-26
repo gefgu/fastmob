@@ -14,7 +14,7 @@ people move. Clean GPS traces, find stops and trips, measure travel patterns,
 and simulate mobility using familiar Python dataframes. Its Rust engine handles
 compute-intensive work while you work with pandas or Polars.
 
-[Get started](https://gefgu.github.io/fastmob/learn/) · [Explore the examples](https://gefgu.github.io/fastmob/learn/) · [API reference](https://gefgu.github.io/fastmob/reference/) · [Benchmarks](https://gefgu.github.io/fastmob/features/benchmarks/)
+[Get started](https://fastkit-mobility.github.io/fastmob/learn/) · [Explore the examples](https://fastkit-mobility.github.io/fastmob/learn/) · [API reference](https://fastkit-mobility.github.io/fastmob/reference/) · [Benchmarks](https://fastkit-mobility.github.io/fastmob/features/benchmarks/)
 
 <p align="center">
   <a href="docs/src/assets/video/fastkit-mobility-30s.mp4">
@@ -30,7 +30,7 @@ compute-intensive work while you work with pandas or Polars.
 </p>
 
 One day of GeoLife GPS data: grey points are GPS fixes, gold circles are detected
-stops (staypoints), and coloured lines show movement between them (triplegs). Follow the [complete GeoLife example](https://gefgu.github.io/fastmob/learn/notebooks/stay-point-detection-geolife/).
+stops (staypoints), and coloured lines show movement between them (triplegs). Follow the [complete GeoLife example](https://fastkit-mobility.github.io/fastmob/learn/notebooks/stay-point-detection-geolife/).
 
 ## Try it
 
@@ -64,15 +64,15 @@ print(radius_of_gyration(df))
 ```
 
 In this small example, Bob's observed locations are more spread out than
-Alice's. Explore more [individual and collective measures](https://gefgu.github.io/fastmob/learn/individual-and-collective-measures/).
+Alice's. Explore more [individual and collective measures](https://fastkit-mobility.github.io/fastmob/learn/individual-and-collective-measures/).
 
 ## What can you study?
 
-- **Clean and segment traces:** filter noisy GPS data and separate movement from stops. [Learn how](https://gefgu.github.io/fastmob/learn/clean-and-segment/).
-- **Find stops and recurring places:** identify where people spend time and group repeated visits to locations. [Learn how](https://gefgu.github.io/fastmob/learn/staypoints-and-locations/).
-- **Measure movement:** study individual ranges and travel patterns, or flows across a population. [Explore measures](https://gefgu.github.io/fastmob/learn/individual-and-collective-measures/).
-- **Work with transport networks:** route and match GPS traces to road and rail networks. [Explore network analysis](https://gefgu.github.io/fastmob/learn/network-analysis/).
-- **Model mobility:** generate synthetic trajectories or flows and compare models with observations. [Explore models](https://gefgu.github.io/fastmob/reference/models/).
+- **Clean and segment traces:** filter noisy GPS data and separate movement from stops. [Learn how](https://fastkit-mobility.github.io/fastmob/learn/clean-and-segment/).
+- **Find stops and recurring places:** identify where people spend time and group repeated visits to locations. [Learn how](https://fastkit-mobility.github.io/fastmob/learn/staypoints-and-locations/).
+- **Measure movement:** study individual ranges and travel patterns, or flows across a population. [Explore measures](https://fastkit-mobility.github.io/fastmob/learn/individual-and-collective-measures/).
+- **Work with transport networks:** route and match GPS traces to road and rail networks. [Explore network analysis](https://fastkit-mobility.github.io/fastmob/learn/network-analysis/).
+- **Model mobility:** generate synthetic trajectories or flows and compare models with observations. [Explore models](https://fastkit-mobility.github.io/fastmob/reference/models/).
 
 
 ## Performance and compatibility
@@ -90,8 +90,8 @@ Brightkite check-ins. Fastkit-Mobility uses pandas; the comparison is with
 scikit-mobility. Times are averages of three runs on an Intel Core i7-10700 with
 Python 3.12, and the chart uses a logarithmic scale. The scikit-mobility input
 contained 3,999,891 rows and the Fastkit-Mobility input 4,000,000. Results depend
-on the operation, data and environment. See the [raw benchmark record](https://github.com/gefgu/fastmob_benchmarks/blob/main/benchmarks/measures/results/py312_intel_core_i7_10700_16c_brightkite4M/measures_benchmarks.json)
-and [more comparisons](https://gefgu.github.io/fastmob/features/benchmarks/).
+on the operation, data and environment. See the [raw benchmark record](https://github.com/Fastkit-Mobility/fastmob_benchmarks/blob/main/benchmarks/measures/results/py312_intel_core_i7_10700_16c_brightkite4M/measures_benchmarks.json)
+and [more comparisons](https://fastkit-mobility.github.io/fastmob/features/benchmarks/).
 
 <p align="center">
   <img src="docs/src/assets/video/fastkit-mobility-race.gif" alt="Animated replay of the jump_lengths benchmark: Fastkit-Mobility with pandas finishes in 0.187 s while MoveTK, TransBigData, trackintel, HuMobi, scikit-mobility, Tracktable, PTRAIL and MovingPandas are still running, and six Fastkit-Mobility measures complete" width="800">
@@ -102,13 +102,13 @@ speed (Intel Core i7-10700). The six Fastkit-Mobility measures on the right are
 assembled from separately recorded timings. Rivals are timed with start-up cost
 subtracted.
 
-For citing a specific software release, see the [citation guide](https://gefgu.github.io/fastmob/about/#cite-fastkit-mobility).
+For citing a specific software release, see the [citation guide](https://fastkit-mobility.github.io/fastmob/about/#cite-fastkit-mobility).
 
 ## More resources
 
-- [Guides and tutorials](https://gefgu.github.io/fastmob/learn/) · [API reference](https://gefgu.github.io/fastmob/reference/) · [Release notes](https://gefgu.github.io/fastmob/release_notes/)
+- [Guides and tutorials](https://fastkit-mobility.github.io/fastmob/learn/) · [API reference](https://fastkit-mobility.github.io/fastmob/reference/) · [Release notes](https://fastkit-mobility.github.io/fastmob/release_notes/)
 - [Contributing and development setup](docs/CONTRIBUTING.md)
-- [Report an issue](https://github.com/gefgu/fastmob/issues): include package versions, dataframe backend, a minimal example, expected behavior and the full error.
+- [Report an issue](https://github.com/Fastkit-Mobility/fastmob/issues): include package versions, dataframe backend, a minimal example, expected behavior and the full error.
 
 For a fastmob release, set the version in `fastmob-py/Cargo.toml`, run the
 release checks, and tag the tested commit `fastmob-v<version>` (for example,
@@ -141,7 +141,7 @@ If you use Fastkit-Mobility in research, please cite the
 
 ## Fastmob repositories
 
-- [Rust kernels](https://github.com/gefgu/fastmob-core)
-- [Rust API preview](https://github.com/gefgu/fastmob-rs)
-- [Visualization](https://github.com/gefgu/fastmob-vis)
-- [Benchmarks and reproduction scripts](https://github.com/gefgu/fastmob_benchmarks)
+- [Rust kernels](https://github.com/Fastkit-Mobility/fastmob-core)
+- [Rust API preview](https://github.com/Fastkit-Mobility/fastmob-rs)
+- [Visualization](https://github.com/Fastkit-Mobility/fastmob-vis)
+- [Benchmarks and reproduction scripts](https://github.com/Fastkit-Mobility/fastmob_benchmarks)

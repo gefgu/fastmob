@@ -4,7 +4,7 @@ version = "0.3.4"
 edition = "2024"
 description = "PyO3 extension for fastmob mobility analysis."
 license = "BSD-3-Clause"
-repository = "https://github.com/gefgu/fastmob"
+repository = "https://github.com/Fastkit-Mobility/fastmob"
 
 [lib]
 name = "fastmob"
