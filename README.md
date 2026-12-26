@@ -90,7 +90,7 @@ Brightkite check-ins. Fastkit-Mobility uses pandas; the comparison is with
 scikit-mobility. Times are averages of three runs on an Intel Core i7-10700 with
 Python 3.12, and the chart uses a logarithmic scale. The scikit-mobility input
 contained 3,999,891 rows and the Fastkit-Mobility input 4,000,000. Results depend
-on the operation, data and environment. See the [raw benchmark record](https://github.com/Fastkit-Mobility/fastmob_benchmarks/blob/main/benchmarks/measures/results/py312_intel_core_i7_10700_16c_brightkite4M/measures_benchmarks.json)
+on the operation, data and environment. See the [raw benchmark record](https://github.com/Fastkit-Mobility/fastmob_benchmarks/blob/85b2465258c230b539aa919693fe2109e3dcc15e/benchmarks/measures/results/py312_intel_core_i7_10700_16c_brightkite4M/measures_benchmarks.json)
 and [more comparisons](https://fastkit-mobility.github.io/fastmob/features/benchmarks/).
 
 <p align="center">
